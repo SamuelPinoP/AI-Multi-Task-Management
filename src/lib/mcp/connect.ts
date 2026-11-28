@@ -64,8 +64,18 @@ export type ConnectApp = {
   steps: ConnectStep[];
 };
 
-/** Requests that work with the read tools apps get today (#478); the first ends every app's steps. */
-export const EXAMPLE_REQUESTS = ["What's due this week?", "What's on my calendar tomorrow?", "How am I doing on this week's goals?"] as const;
+/**
+ * Requests for the read tools (#478), shown after every app's steps. Each names AI Multi: Codex
+ * finds a server's tools only by searching for words in the request, so without the name it said
+ * it had no calendar or task list (#578). The first is the one it answered with AI Multi's tools
+ * every time, because it says "tasks": "What's due this week in AI Multi?" sent it looking for a
+ * course site. "an AI Multi task" reads as "AI multitasking", which Codex took for a coding job.
+ */
+export const EXAMPLE_REQUESTS = [
+  "Which tasks are due this week in AI Multi?",
+  "What's on my AI Multi calendar tomorrow?",
+  "How am I doing on this week's goals in AI Multi?",
+] as const;
 
 const ALLOW = "Click Allow on the AI Multi page that opens in your browser.";
 

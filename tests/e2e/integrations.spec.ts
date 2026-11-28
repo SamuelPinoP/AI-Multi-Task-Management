@@ -46,8 +46,9 @@ test("an account copies the server's address and follows each app's steps", asyn
   await expect(claudeSteps.getByRole("listitem")).toHaveCount(3);
   await expect(claudeSteps).toContainText("In Claude, open Settings, then Connectors, and click Add custom connector.");
   await expect(claudeSteps.locator("code")).toHaveText(serverUrl);
+  // Each names AI Multi: coding agents such as Codex use its tools only when the request does (#578).
   await expect(assistants.getByText(/^Then try asking/)).toHaveText(
-    "Then try asking “What's due this week?”, “What's on my calendar tomorrow?” or “How am I doing on this week's goals?”",
+    "Then try asking “Which tasks are due this week in AI Multi?”, “What's on my AI Multi calendar tomorrow?” or “How am I doing on this week's goals in AI Multi?”",
   );
 
   // One app's steps at a time: Claude Code's replace Claude's, with a command to copy.

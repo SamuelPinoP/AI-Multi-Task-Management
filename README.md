@@ -280,9 +280,26 @@ and none registered; VS Code's document passes the same checks. Each is under
 1 KB: `https://claude.ai/oauth/claude-code-client-metadata`,
 `https://chatgpt.com/oauth/codex/<install>/client.json`,
 `https://opencode.ai/oauth/opencode/client.json` and
-`https://vscode.dev/oauth/client-metadata.json`. Coding agents need the request
-to name AI Multi: in a new Codex session, "What's due this week?" got "I don't
-have access to your calendar or task list" (#578).
+`https://vscode.dev/oauth/client-metadata.json`.
+
+Coding agents need the request to name AI Multi (#578). Codex 0.150.1 doesn't
+tell its model which MCP servers are connected: the model finds their tools only
+by searching its tool list for words in the request, and otherwise tries its
+computer-use tool or suggests a plugin to install. So in a new session, "What's
+due this week?" got "I don't have access to your calendar or task list". On
+November 28 each request below had a new session (`codex exec`, `gpt-5.6-terra`,
+read-only), against an account with tasks due that day, the next day and the
+next week, an event the next day and a goal for the week:
+
+| Request | Used AI Multi's tools |
+| --- | --- |
+| "Which tasks are due this week in AI Multi?", the Integrations page's first example | 3 of 3 |
+| "What's due this week in AI Multi?" | 0 of 2: it looked for a course site |
+| "What's on my AI Multi calendar tomorrow?", the second example | 1 of 3 |
+| "Which events are on my calendar tomorrow in AI Multi?" | 0 of 1 |
+| "How am I doing on this week's goals in AI Multi?", the third example, and three other wordings of it | 0 of 5 |
+| "Which projects in AI Multi are at risk?" | 1 of 2 |
+| "Use the ai-multi MCP server:" before the calendar or the goals question | 2 of 2 |
 
 ## Project chat attachment storage
 
