@@ -62,10 +62,23 @@ export type ConnectApp = {
   /** The row's button on computers; on phones every row says Connect. */
   action: string;
   steps: ConnectStep[];
+  /** Requests to try after the steps, for an app that needs its own; the others show EXAMPLE_REQUESTS. */
+  examples?: readonly string[];
 };
 
-/** Requests that work with the read tools apps get today (#478); the first ends every app's steps. */
-export const EXAMPLE_REQUESTS = ["What's due this week?", "What's on my calendar tomorrow?", "How am I doing on this week's goals?"] as const;
+/**
+ * Requests for the read tools (#478), shown after the steps of every app without its own. Each
+ * names AI Multi: Codex finds a server's tools only by searching for words in the request, so
+ * without the name it said it had no calendar or task list (#578). The first is the one it
+ * answered with AI Multi's tools every time, because it says "tasks": "What's due this week in AI
+ * Multi?" sent it looking for a course site. "an AI Multi task" reads as "AI multitasking", which
+ * Codex took for a coding job. Codex gets requests of its own, which name its MCP server.
+ */
+export const EXAMPLE_REQUESTS = [
+  "Which tasks are due this week in AI Multi?",
+  "What's on my AI Multi calendar tomorrow?",
+  "How am I doing on this week's goals in AI Multi?",
+] as const;
 
 const ALLOW = "Click Allow on the AI Multi page that opens in your browser.";
 
@@ -177,6 +190,13 @@ export function connectApps(serverUrl: string): ConnectApp[] {
         { text: "Run this in your terminal:", code: `codex mcp add ${MCP_SERVER_NAME} --url ${serverUrl}` },
         { text: "Then sign in:", code: `codex mcp login ${MCP_SERVER_NAME}` },
         { text: ALLOW },
+      ],
+      // Asked plainly about the calendar or goals, Codex mostly offered Google Calendar or said it had no
+      // access; naming its MCP server sent it straight to AI Multi's tools (#578, the README's "Real AI apps").
+      examples: [
+        `Use the ${MCP_SERVER_NAME} MCP server: which tasks are due this week?`,
+        `Use the ${MCP_SERVER_NAME} MCP server: what's on my calendar tomorrow?`,
+        `Use the ${MCP_SERVER_NAME} MCP server: how am I doing on this week's goals?`,
       ],
     },
     {

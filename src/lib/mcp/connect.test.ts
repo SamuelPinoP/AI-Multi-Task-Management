@@ -101,7 +101,29 @@ test("every app gets three steps with the server's address, and nobody copies a 
 
   // Each ends with the consent page (#477), where the person clicks Allow.
   for (const { name, steps } of apps) assert.match(steps[2].text, /Allow/, name);
+});
+
+test("every example request names AI Multi, which coding agents need before they use its tools (#578)", () => {
   assert.equal(EXAMPLE_REQUESTS.length, 3);
+  for (const request of EXAMPLE_REQUESTS) {
+    // Without the name, a new Codex session answered "What's due this week?" with "I don't have access to your calendar".
+    assert.match(request, /\bAI Multi\b/, request);
+    // "an AI Multi task" reads as "AI multitasking": Codex took "Create an AI Multi task: …" for a coding job.
+    assert.doesNotMatch(request, /\bAI Multi tasks?\b/i, request);
+  }
+  // Codex searches its tools for words in the request: "Which tasks are due this week in AI Multi?" listed
+  // the tasks, while "What's due this week in AI Multi?" went looking for a course site.
+  assert.match(EXAMPLE_REQUESTS[0], /\btasks\b/);
+});
+
+test("Codex's own examples start with the ai-multi MCP server, which sends it straight to AI Multi's tools (#578)", () => {
+  const apps = connectApps(SERVER_URL);
+  const codex = apps.find((app) => app.id === "codex")!;
+  // Asked plainly about the calendar or goals, Codex mostly offered Google Calendar or said it had no access.
+  assert.equal(codex.examples?.length, 3);
+  for (const request of codex.examples ?? []) assert.ok(request.startsWith(`Use the ${MCP_SERVER_NAME} MCP server: `), request);
+  // Every other app shows the shared examples.
+  for (const app of apps) if (app !== codex) assert.equal(app.examples, undefined, app.name);
 });
 
 test("Connected apps knows the listed apps by the name they registered or the address they return to (#477)", () => {
