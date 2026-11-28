@@ -46,8 +46,9 @@ test("an account copies the server's address and follows each app's steps", asyn
   await expect(claudeSteps.getByRole("listitem")).toHaveCount(3);
   await expect(claudeSteps).toContainText("In Claude, open Settings, then Connectors, and click Add custom connector.");
   await expect(claudeSteps.locator("code")).toHaveText(serverUrl);
+  // Each names AI Multi: coding agents such as Codex use its tools only when the request does (#578).
   await expect(assistants.getByText(/^Then try asking/)).toHaveText(
-    "Then try asking “What's due this week?”, “What's on my calendar tomorrow?” or “How am I doing on this week's goals?”",
+    "Then try asking “Which tasks are due this week in AI Multi?”, “What's on my AI Multi calendar tomorrow?” or “How am I doing on this week's goals in AI Multi?”",
   );
 
   // One app's steps at a time: Claude Code's replace Claude's, with a command to copy.
@@ -67,6 +68,13 @@ test("an account copies the server's address and follows each app's steps", asyn
   await address.getByRole("button", { name: "Copy the server address" }).click();
   await expect(page.getByText("Server address copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(serverUrl);
+
+  // Codex's examples name its MCP server, which sends it straight to AI Multi's tools (#578).
+  await assistants.getByRole("button", { name: "Connect Codex", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Connect Codex", exact: true }).getByRole("listitem")).toHaveCount(3);
+  await expect(assistants.getByText(/^Then try asking/)).toHaveText(
+    "Then try asking “Use the ai-multi MCP server: which tasks are due this week?”, “Use the ai-multi MCP server: what's on my calendar tomorrow?” or “Use the ai-multi MCP server: how am I doing on this week's goals?”",
+  );
 
   // Cursor and VS Code install with one click, carrying the same address; phones say Connect on every row.
   await assistants.getByRole("button", { name: isMobile ? "Connect Cursor" : "Add to Cursor", exact: true }).click();
