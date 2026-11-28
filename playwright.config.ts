@@ -28,9 +28,10 @@ export default defineConfig({
   testDir: "./tests/e2e",
   globalSetup: ["./tests/e2e/github-stub.ts", "./tests/e2e/google-stub.ts"],
   timeout: 60_000,
-  // One worker: a cold dev server compiling routes for two workers at once
-  // aborts navigations, and the suite is small.
-  workers: 1,
+  // Two tests at once against the production build, as in CI (#582): it compiles
+  // nothing on demand. A cold dev server compiling routes for two workers at once
+  // aborts navigations, so it keeps one.
+  workers: serveProductionBuild ? 2 : 1,
   // On CI a failed test runs once more, so one slow moment on the runner
   // doesn't block a merge. A test that passes only on its retry still counts
   // as flaky: the GitHub reporter marks it with an error annotation and the
@@ -71,8 +72,9 @@ export default defineConfig({
           ? `${nextCli} build --webpack && ${nextCli} start ${serverArgs}`
           : `${nextCli} dev --webpack ${serverArgs}`,
         env: {
-          // APP_ADMIN_EMAIL in tests/e2e/helpers.ts: the account that may open the free-tier usage page (#286).
-          ADMIN_EMAILS: "usage-admin@example.test",
+          // appAdminEmail() in tests/e2e/helpers.ts: the accounts that may open the free-tier usage
+          // page (#286), one for each of up to four workers, so two tests at once never share one (#582).
+          ADMIN_EMAILS: [0, 1, 2, 3].map((worker) => `usage-admin-${worker}@example.test`).join(","),
           EMAIL_PROVIDER: "disabled",
           GUEST_LOGIN_ENABLED: "true",
           PROJECT_CHAT_DEFAULT_STORAGE_PROVIDER: "local",

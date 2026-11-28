@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { continueAsGuest, expectHome, openAccountMenu, queryDatabase, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
 
 // The owner-only Users page lists every account with dates and counts, never what people wrote. Like
-// the usage page (#286), only the accounts in ADMIN_EMAILS open it (the e2e server lists APP_ADMIN_EMAIL);
+// the usage page (#286), only the accounts in ADMIN_EMAILS open it (the e2e server lists each worker's appAdminEmail());
 // everyone else gets the same 404 as for a page that doesn't exist.
 
 // Prisma's timestamps are UTC "timestamp without time zone" columns.

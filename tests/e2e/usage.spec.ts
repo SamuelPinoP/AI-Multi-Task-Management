@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { continueAsGuest, openAccountMenu, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
 
 // #286: the free-tier usage page opens only for the accounts in ADMIN_EMAILS (the e2e server lists
-// APP_ADMIN_EMAIL). Everyone else gets the same 404 as for a page that doesn't exist, and no menu item.
+// each worker's appAdminEmail()). Everyone else gets the same 404 as for a page that doesn't exist, and no menu item.
 
 const USAGE_TITLE = "Free-tier usage";
 

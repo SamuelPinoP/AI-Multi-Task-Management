@@ -12,8 +12,9 @@ const serverMode = process.env.E2E_SERVER_MODE === "start" ? "start" : "dev";
 
 const e2eEnv = {
   ...process.env,
-  // APP_ADMIN_EMAIL in tests/e2e/helpers.ts: the account that may open the free-tier usage page (#286).
-  ADMIN_EMAILS: "usage-admin@example.test",
+  // appAdminEmail() in tests/e2e/helpers.ts: the accounts that may open the free-tier usage
+  // page (#286), one for each of up to four workers, so two tests at once never share one (#582).
+  ADMIN_EMAILS: [0, 1, 2, 3].map((worker) => `usage-admin-${worker}@example.test`).join(","),
   EMAIL_PROVIDER: "disabled",
   GUEST_LOGIN_ENABLED: "true",
   PLAYWRIGHT_BASE_URL: baseURL,
