@@ -116,6 +116,16 @@ test("every example request names AI Multi, which coding agents need before they
   assert.match(EXAMPLE_REQUESTS[0], /\btasks\b/);
 });
 
+test("Codex's own examples start with the ai-multi MCP server, which sends it straight to AI Multi's tools (#578)", () => {
+  const apps = connectApps(SERVER_URL);
+  const codex = apps.find((app) => app.id === "codex")!;
+  // Asked plainly about the calendar or goals, Codex mostly offered Google Calendar or said it had no access.
+  assert.equal(codex.examples?.length, 3);
+  for (const request of codex.examples ?? []) assert.ok(request.startsWith(`Use the ${MCP_SERVER_NAME} MCP server: `), request);
+  // Every other app shows the shared examples.
+  for (const app of apps) if (app !== codex) assert.equal(app.examples, undefined, app.name);
+});
+
 test("Connected apps knows the listed apps by the name they registered or the address they return to (#477)", () => {
   assert.equal(knownAppId({ name: "Claude Code (ai-multi)", address: "localhost" }), "claude-code");
   assert.equal(knownAppId({ name: "Codex", address: "localhost" }), "codex");

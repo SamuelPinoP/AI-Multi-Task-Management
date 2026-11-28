@@ -69,6 +69,13 @@ test("an account copies the server's address and follows each app's steps", asyn
   await expect(page.getByText("Server address copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(serverUrl);
 
+  // Codex's examples name its MCP server, which sends it straight to AI Multi's tools (#578).
+  await assistants.getByRole("button", { name: "Connect Codex", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Connect Codex", exact: true }).getByRole("listitem")).toHaveCount(3);
+  await expect(assistants.getByText(/^Then try asking/)).toHaveText(
+    "Then try asking “Use the ai-multi MCP server: which tasks are due this week?”, “Use the ai-multi MCP server: what's on my calendar tomorrow?” or “Use the ai-multi MCP server: how am I doing on this week's goals?”",
+  );
+
   // Cursor and VS Code install with one click, carrying the same address; phones say Connect on every row.
   await assistants.getByRole("button", { name: isMobile ? "Connect Cursor" : "Add to Cursor", exact: true }).click();
   const cursorLink = new URL((await page.getByRole("list", { name: "Connect Cursor" }).getByRole("link", { name: "Add to Cursor" }).getAttribute("href"))!);

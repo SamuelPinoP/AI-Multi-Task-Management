@@ -299,7 +299,7 @@ next week, an event the next day and a goal for the week:
 | "Which events are on my calendar tomorrow in AI Multi?" | 0 of 1 |
 | "How am I doing on this week's goals in AI Multi?", the third example, and three other wordings of it | 0 of 5 |
 | "Which projects in AI Multi are at risk?" | 1 of 2 |
-| "Use the ai-multi MCP server:" before the calendar or the goals question | 2 of 2 |
+| "Use the ai-multi MCP server:" before the tasks, calendar or goals question, as Codex's own examples on the Integrations page do | 8 of 8 |
 
 ## Project chat attachment storage
 
