@@ -107,6 +107,7 @@ function AppRow({ app, open, onToggle, serverUrl }: { app: ConnectApp; open: boo
   const stepsId = `connect-${app.id}`;
   // Every row's button names its app for screen readers, unless its words already do ("Add to Cursor").
   const named = (words: string) => (words.includes(app.name) ? null : <span className="sr-only"> {app.name}</span>);
+  const examples = app.examples ?? EXAMPLE_REQUESTS;
   return (
     <li className="border-b border-line bg-surface">
       <div className={rowClass}>
@@ -151,9 +152,9 @@ function AppRow({ app, open, onToggle, serverUrl }: { app: ConnectApp; open: boo
           </ol>
           <p className="pl-[2.125rem] text-[0.8125rem] leading-[1.1875rem] text-muted">
             Then try asking{" "}
-            {EXAMPLE_REQUESTS.map((request, index) => (
+            {examples.map((request, index) => (
               <Fragment key={request}>
-                {index === 0 ? null : index === EXAMPLE_REQUESTS.length - 1 ? " or " : ", "}
+                {index === 0 ? null : index === examples.length - 1 ? " or " : ", "}
                 <span className="text-ink">“{request}”</span>
               </Fragment>
             ))}
