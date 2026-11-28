@@ -635,9 +635,13 @@ chat attachments against the app's own R2 cap, everything in R2 (attachments
 plus the database backups, from one list request) against R2's free 10 GB, the
 database's size against Neon Free's storage, and emails sent in the last 24
 hours against the email provider's daily limit (`EmailHourlyCount`, written by
-every send). Bars turn amber at 70% and red at 90%. It links to the Vercel,
-Neon and Cloudflare dashboards for what the app can't read itself. The limits,
-with the day each was checked and its source, are in
+every send). With the optional `NEON_API_KEY` and `NEON_PROJECT_ID`, it also
+shows this month's Neon compute in CU-hours against the free 100, with where
+the month ends up at this pace, read from Neon's API (which never wakes the
+database) at most every 10 minutes. Bars turn amber at 70% (60% for compute,
+since Neon suspends the database past it) and red at 90%. It links to the
+Vercel, Neon and Cloudflare dashboards for what the app can't read itself. The
+limits, with the day each was checked and its source, are in
 `src/lib/free-tier-limits.ts`.
 
 Only the accounts in the optional `ADMIN_EMAILS` variable (comma-separated,

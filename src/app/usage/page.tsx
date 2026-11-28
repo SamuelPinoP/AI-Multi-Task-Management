@@ -5,7 +5,7 @@ import { LimitSource, UsageMeter } from "@/components/usage-meter";
 import { requireAppAdminPage } from "@/lib/app-admin";
 import { cn } from "@/lib/cn";
 import { FREE_TIER_LIMITS, USAGE_DASHBOARDS, type FreeTierLimit } from "@/lib/free-tier-limits";
-import { getUsageReport } from "@/lib/usage";
+import { getUsageReport, type UsageReport } from "@/lib/usage";
 import {
   formatBytes,
   formatCount,
@@ -32,9 +32,41 @@ function Card({ id, icon, title, children }: { id: string; icon: ReactNode; titl
 
 const iconClass = "h-4 w-4 shrink-0 text-muted";
 
-/** The day Neon's billing period ends, which it counts in UTC: "Dec 1". */
-function periodEnd(instant: Date) {
-  return formatInstant(instant, "UTC", { month: "short", day: "numeric" });
+/**
+ * This month's Neon compute (#498) against the free CU-hours, amber from 60%, and where the month
+ * ends up at this pace: the warning that comes days before Neon would suspend the database.
+ */
+function ComputeMeter({ compute }: { compute: Extract<UsageReport["compute"], { status: "measured" }> }) {
+  const limit = FREE_TIER_LIMITS.neonCompute;
+  const projected = compute.projectedCuHours;
+  // Neon's billing period ends at midnight UTC.
+  const periodEnd = formatInstant(compute.periodEnd, "UTC", { month: "short", day: "numeric" });
+  return (
+    <UsageMeter
+      label="CU-hours this month"
+      used={compute.cuHours}
+      limit={limit.value}
+      format={formatCuHours}
+      warningPercent={NEON_COMPUTE_WARNING_PERCENT}
+    >
+      {projected === null ? null : projected > limit.value ? (
+        <p className="font-medium text-warning">
+          At this pace, about {formatCuHours(projected)} CU-hours by {periodEnd}, past the free {formatLimitValue(limit)}.
+        </p>
+      ) : (
+        <p>
+          At this pace, about {formatCuHours(projected)} CU-hours by {periodEnd}.
+        </p>
+      )}
+      <p>
+        Compute time from Neon&apos;s API, read at most every 10 minutes. Past the limit, Neon suspends the database until the
+        month&apos;s count starts over.
+      </p>
+      <p>
+        <LimitSource limit={limit} />
+      </p>
+    </UsageMeter>
+  );
 }
 
 /** A provider whose numbers only its own dashboard has, with the free limits to compare them with. */
@@ -129,30 +161,7 @@ export default async function UsagePage() {
             </p>
           </UsageMeter>
           {compute.status === "measured" ? (
-            <UsageMeter
-              label="CU-hours this month"
-              used={compute.cuHours}
-              limit={FREE_TIER_LIMITS.neonCompute.value}
-              format={formatCuHours}
-              warningPercent={NEON_COMPUTE_WARNING_PERCENT}
-            >
-              {compute.projectedCuHours !== null ? (
-                <p className={compute.projectedCuHours > FREE_TIER_LIMITS.neonCompute.value ? "font-medium text-warning" : undefined}>
-                  At this pace, about {formatCuHours(compute.projectedCuHours)} CU-hours by {periodEnd(compute.periodEnd)}
-                  {compute.projectedCuHours > FREE_TIER_LIMITS.neonCompute.value
-                    ? `, past the free ${formatLimitValue(FREE_TIER_LIMITS.neonCompute)}`
-                    : ""}
-                  .
-                </p>
-              ) : null}
-              <p>
-                Compute time from Neon&apos;s API, read at most every 10 minutes. Past the limit, Neon suspends the database until
-                the month&apos;s count starts over.
-              </p>
-              <p>
-                <LimitSource limit={FREE_TIER_LIMITS.neonCompute} />
-              </p>
-            </UsageMeter>
+            <ComputeMeter compute={compute} />
           ) : compute.status === "unavailable" ? (
             <p className="text-sm font-medium text-warning">
               Neon&apos;s API couldn&apos;t be read (NEON_API_KEY, NEON_PROJECT_ID), so this month&apos;s compute is on Neon&apos;s
