@@ -6,7 +6,15 @@ import { requireAppAdminPage } from "@/lib/app-admin";
 import { cn } from "@/lib/cn";
 import { FREE_TIER_LIMITS, USAGE_DASHBOARDS, type FreeTierLimit } from "@/lib/free-tier-limits";
 import { getUsageReport } from "@/lib/usage";
-import { formatBytes, formatCount, formatLimitValue } from "@/lib/usage-core";
+import {
+  formatBytes,
+  formatCount,
+  formatCuHours,
+  formatLimitValue,
+  NEON_COMPUTE_WARNING_PERCENT,
+  USAGE_DANGER_PERCENT,
+  USAGE_WARNING_PERCENT,
+} from "@/lib/usage-core";
 import { formatInstant } from "@/lib/user-time";
 import { getUserTimeZone } from "@/lib/user-time-server";
 
@@ -23,6 +31,11 @@ function Card({ id, icon, title, children }: { id: string; icon: ReactNode; titl
 }
 
 const iconClass = "h-4 w-4 shrink-0 text-muted";
+
+/** The day Neon's billing period ends, which it counts in UTC: "Dec 1". */
+function periodEnd(instant: Date) {
+  return formatInstant(instant, "UTC", { month: "short", day: "numeric" });
+}
 
 /** A provider whose numbers only its own dashboard has, with the free limits to compare them with. */
 function DashboardRow({ name, href, limits }: { name: string; href: string; limits: FreeTierLimit[] }) {
@@ -55,7 +68,7 @@ function DashboardRow({ name, href, limits }: { name: string; href: string; limi
 export default async function UsagePage() {
   await requireAppAdminPage();
   const [report, timeZone] = await Promise.all([getUsageReport(), getUserTimeZone()]);
-  const { storage, email, totals } = report;
+  const { storage, compute, email, totals } = report;
   const measuredAt = formatInstant(report.measuredAt, timeZone, { hour: "numeric", minute: "2-digit" });
 
   return (
@@ -108,13 +121,44 @@ export default async function UsagePage() {
       </Card>
 
       <Card id="usage-database" icon={<Database aria-hidden="true" className={iconClass} />} title="Database">
-        <div className="mt-4">
+        <div className="mt-4 space-y-5">
           <UsageMeter label="Database size" used={report.databaseBytes} limit={FREE_TIER_LIMITS.neonStorage.value} format={formatBytes}>
             <p>What Postgres reports for this database. Past the limit, Neon refuses changes that would make it bigger.</p>
             <p>
               <LimitSource limit={FREE_TIER_LIMITS.neonStorage} />
             </p>
           </UsageMeter>
+          {compute.status === "measured" ? (
+            <UsageMeter
+              label="CU-hours this month"
+              used={compute.cuHours}
+              limit={FREE_TIER_LIMITS.neonCompute.value}
+              format={formatCuHours}
+              warningPercent={NEON_COMPUTE_WARNING_PERCENT}
+            >
+              {compute.projectedCuHours !== null ? (
+                <p className={compute.projectedCuHours > FREE_TIER_LIMITS.neonCompute.value ? "font-medium text-warning" : undefined}>
+                  At this pace, about {formatCuHours(compute.projectedCuHours)} CU-hours by {periodEnd(compute.periodEnd)}
+                  {compute.projectedCuHours > FREE_TIER_LIMITS.neonCompute.value
+                    ? `, past the free ${formatLimitValue(FREE_TIER_LIMITS.neonCompute)}`
+                    : ""}
+                  .
+                </p>
+              ) : null}
+              <p>
+                Compute time from Neon&apos;s API, read at most every 10 minutes. Past the limit, Neon suspends the database until
+                the month&apos;s count starts over.
+              </p>
+              <p>
+                <LimitSource limit={FREE_TIER_LIMITS.neonCompute} />
+              </p>
+            </UsageMeter>
+          ) : compute.status === "unavailable" ? (
+            <p className="text-sm font-medium text-warning">
+              Neon&apos;s API couldn&apos;t be read (NEON_API_KEY, NEON_PROJECT_ID), so this month&apos;s compute is on Neon&apos;s
+              dashboard below.
+            </p>
+          ) : null}
         </div>
       </Card>
 
@@ -172,7 +216,10 @@ export default async function UsagePage() {
           />
           {/* Anonymous visit counts (#428). Production only, never the admins' own visits. */}
           <DashboardRow name="Web Analytics" href={USAGE_DASHBOARDS.vercelAnalytics} limits={[FREE_TIER_LIMITS.vercelWebAnalyticsEvents]} />
-          <DashboardRow name="Neon" href={USAGE_DASHBOARDS.neon} limits={[FREE_TIER_LIMITS.neonCompute]} />
+          {/* Measured in the Database card when Neon's API answers (#498). */}
+          {compute.status === "measured" ? null : (
+            <DashboardRow name="Neon" href={USAGE_DASHBOARDS.neon} limits={[FREE_TIER_LIMITS.neonCompute]} />
+          )}
           <DashboardRow
             name="Cloudflare R2"
             href={USAGE_DASHBOARDS.r2}
@@ -182,7 +229,8 @@ export default async function UsagePage() {
       </Card>
 
       <p className="text-xs text-muted">
-        Bars turn amber at 70% of a limit and red at 90%. Each limit, with the day it was checked and its source, is in{" "}
+        Bars turn amber at {USAGE_WARNING_PERCENT}% of a limit ({NEON_COMPUTE_WARNING_PERCENT}% for compute, since Neon suspends the
+        database past it) and red at {USAGE_DANGER_PERCENT}%. Each limit, with the day it was checked and its source, is in{" "}
         <code className="whitespace-nowrap">src/lib/free-tier-limits.ts</code>.
       </p>
     </div>

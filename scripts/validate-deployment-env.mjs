@@ -155,6 +155,16 @@ if (invalidAdminEmails.length > 0) {
   );
 }
 
+// This month's Neon compute on the usage page (#498) needs both; without them the page links to
+// Neon's dashboard, so a half-set pair is a warning, not a failed build.
+const neonApiKey = cleanEnvValue("NEON_API_KEY");
+const neonProjectId = cleanEnvValue("NEON_PROJECT_ID");
+if (neonApiKey && !neonProjectId) {
+  warnings.push("NEON_API_KEY is set without NEON_PROJECT_ID, so the usage page can't read compute. Add the project's ID from Neon's console.");
+} else if (neonProjectId && !/^[a-z0-9-]{1,60}$/.test(neonProjectId)) {
+  warnings.push("NEON_PROJECT_ID doesn't look like a Neon project ID, such as shiny-wind-028834. Copy it from the project's Settings in Neon's console.");
+}
+
 const cronSecret = cleanEnvValue("CRON_SECRET");
 if (cronSecret !== undefined && cronSecret.length > 0 && cronSecret.length < 16) {
   errors.push("CRON_SECRET is too short. Use at least 16 random characters, or remove it.");
