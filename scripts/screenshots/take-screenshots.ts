@@ -35,7 +35,13 @@ const outputDir = path.join(root, "docs", "screenshots");
 const port = process.env.SCREENSHOTS_PORT || "3300";
 const baseURL = `http://localhost:${port}`;
 const shouldBuild = !process.argv.includes("--no-build");
-const databaseUrl = screenshotsDatabaseUrl(process.env.DATABASE_URL);
+let databaseUrl: string;
+try {
+  databaseUrl = screenshotsDatabaseUrl(process.env.DATABASE_URL);
+} catch (error) {
+  console.error((error as Error).message);
+  process.exit(1);
+}
 // An installed Chromium to start instead of Playwright's own, as in the e2e runs (docs/development.md).
 const executablePath = process.env.E2E_CHROMIUM_PATH || undefined;
 
