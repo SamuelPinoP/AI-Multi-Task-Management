@@ -24,6 +24,18 @@ async function linkCount(email: string) {
   return Number(rows[0].count);
 }
 
+/**
+ * The links that still work. The daily cleanup deletes expired ones, and with two tests at once it
+ * can run in the middle of this one (daily-cleanup.spec.ts, #582), so a test that expires a link counts these.
+ */
+async function workingLinkCount(email: string) {
+  const { rows } = await queryDatabase<{ count: string }>(
+    `SELECT count(*) FROM "EmailVerificationToken" t JOIN "User" u ON u.id = t."userId" WHERE u.email = $1 AND t."expiresAt" > ${UTC_NOW}`,
+    [email],
+  );
+  return Number(rows[0].count);
+}
+
 /** As if every link so far went out a few minutes ago, so the wait after the last one is over. */
 async function backdateLinks(email: string) {
   await queryDatabase(
@@ -109,7 +121,8 @@ test("logging in before confirming leads to Check your email, and only with the 
   await expect(page.getByText("Email sending is not configured.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   await expect(countdown(page)).toBeVisible();
-  expect(await linkCount(email)).toBe(2);
+  // The old link has expired, so the one that works is the new one.
+  expect(await workingLinkCount(email)).toBe(1);
 });
 
 test("Resend waits a minute after each email, survives a reload, and stops at 5 emails an hour", async ({ page }) => {

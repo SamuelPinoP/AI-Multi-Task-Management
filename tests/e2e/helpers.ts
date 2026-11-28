@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { allowanceFor, untilReset } from "../../src/lib/ai/allowance";
@@ -128,16 +128,23 @@ export async function confirmationLink(
   return `/api/auth/verify-email?${params}`;
 }
 
-/** The e2e server's ADMIN_EMAILS (scripts/run-playwright-e2e.mjs, playwright.config.ts): owner-only pages open for it (#286). */
-export const APP_ADMIN_EMAIL = "usage-admin@example.test";
+/**
+ * This worker's admin address: owner-only pages open for it (#286). The e2e server's ADMIN_EMAILS
+ * (scripts/run-playwright-e2e.mjs, playwright.config.ts) lists one for each of up to four workers,
+ * so two tests running at once never sign up as the same admin (#582).
+ */
+export function appAdminEmail() {
+  return `usage-admin-${test.info().parallelIndex}@example.test`;
+}
 
 /**
- * Signs up as the app's admin. An address has one account, so the one an earlier run made gets
- * a throwaway address first; only the new account is an admin.
+ * Signs up as this worker's admin. An address has one account, so the one an earlier test or run
+ * made gets a throwaway address first; only the new account is an admin.
  */
 export async function signUpAsAppAdmin(page: Page) {
-  await queryDatabase(`UPDATE "User" SET email = concat('retired-', id, '@example.test') WHERE email = $1`, [APP_ADMIN_EMAIL]);
-  return signUpAndLogIn(page, "App admin", { email: APP_ADMIN_EMAIL });
+  const email = appAdminEmail();
+  await queryDatabase(`UPDATE "User" SET email = concat('retired-', id, '@example.test') WHERE email = $1`, [email]);
+  return signUpAndLogIn(page, "App admin", { email });
 }
 
 /**
