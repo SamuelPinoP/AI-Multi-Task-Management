@@ -10,6 +10,7 @@ import {
   readPendingSignIn,
   verifyGoogleSignIn,
 } from "@/lib/google-auth";
+import { leaveGuestWorkspace } from "@/lib/guest-upgrade";
 import { alertAdminsOfNewAccount } from "@/lib/new-account-alert";
 import { clientIpFrom } from "@/lib/rate-limit-core";
 
@@ -52,6 +53,8 @@ export async function GET(request: NextRequest) {
   if ("retryAfterSeconds" in account) return fail("rate-limited", account.retryAfterSeconds);
 
   const { token, cookieExpiresAt } = await createSessionRecord(account.userId, { method: "GOOGLE", newAccount: account.created });
+  // Logging in to an existing account leaves the guest workspace behind (#544).
+  await leaveGuestWorkspace(current, account.userId);
   if (account.created) {
     // The owner hears about it once the response is on its way (#429). Google accounts start without a username.
     const { identity } = verified;

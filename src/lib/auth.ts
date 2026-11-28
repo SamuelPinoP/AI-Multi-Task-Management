@@ -157,8 +157,9 @@ export async function createSession(userId: string, signIn: SignInDetails) {
 }
 
 /**
- * Remembers that this browser has signed in to an account (#460), so `/` sends it to log in
- * instead of making a new guest workspace when its session has ended. It holds no identity.
+ * Remembers that this browser has signed in to an account (#460), so that `/` sends it to log in
+ * while guest workspaces are off. With them on, it lands in one like every visitor (#544). It
+ * holds no identity.
  */
 export const SIGNED_IN_BEFORE_COOKIE = "ai_multi_signed_in_before";
 

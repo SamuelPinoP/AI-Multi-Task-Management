@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIResponse, type BrowserContext, type Page } from "@playwright/test";
-import { continueAsGuest, expectHome, queryDatabase, signUpAndLogIn } from "./helpers";
+import { continueAsGuest, expectHome, queryDatabase, sessionUserId, signUpAndLogIn, userExists } from "./helpers";
 import { googleStubUrl } from "./google-stub";
 
 // #356: "Continue with Google" signs in, and the first time it creates the
@@ -93,6 +93,29 @@ test("a guest who continues with Google keeps the guest workspace", async ({ pag
   expect(await googleLinks(user.id)).toEqual([{ providerAccountId: account.sub, email: account.email }]);
   await page.goto("/tasks");
   await expect(page.getByText(title)).toBeVisible();
+});
+
+// #544: logging in to an account leaves the guest workspace behind; one that holds only its sample goes.
+test("a guest who logs in to an existing account with Google leaves no sample workspace behind", async ({ page, context, browser, baseURL }) => {
+  const account = googleAccount();
+  const elsewhere = await browser.newContext({ baseURL });
+  try {
+    const first = await elsewhere.newPage();
+    await atGoogle(elsewhere, { account });
+    await continueWithGoogle(first, "/signup");
+    await expectHome(first);
+  } finally {
+    await elsewhere.close();
+  }
+
+  await page.goto("/");
+  await expectHome(page);
+  const guest = await sessionUserId(context);
+  await atGoogle(context, { account });
+  await continueWithGoogle(page);
+  await expectHome(page);
+  expect(await sessionUserId(context)).toBe((await userFor(account.email)).id);
+  expect(await userExists(guest)).toBe(false);
 });
 
 test("Google sign-in continues to the page it was headed for", async ({ page, context }) => {

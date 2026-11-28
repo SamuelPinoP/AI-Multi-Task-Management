@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { allowanceFor, untilReset } from "../../src/lib/ai/allowance";
@@ -86,6 +86,23 @@ export async function queryDatabase<T extends Record<string, unknown> = Record<s
   } finally {
     await pool.end();
   }
+}
+
+/** The user a browser is signed in as, read through its session cookie: how a test finds a guest workspace, which no page names. */
+export async function sessionUserId(context: BrowserContext) {
+  const token = (await context.cookies()).find(({ name }) => name === "ai_multi_task_session")?.value;
+  expect(token, "session cookie").toBeTruthy();
+  const { rows } = await queryDatabase<{ userId: string }>(`SELECT "userId" FROM "Session" WHERE token = $1`, [
+    createHash("sha256").update(token!).digest("hex"),
+  ]);
+  expect(rows, "the session").toHaveLength(1);
+  return rows[0].userId;
+}
+
+/** Whether a user, guest workspace or account, is still in the database. */
+export async function userExists(id: string) {
+  const { rows } = await queryDatabase(`SELECT 1 FROM "User" WHERE id = $1`, [id]);
+  return rows.length === 1;
 }
 
 /**

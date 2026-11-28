@@ -158,11 +158,13 @@ export default async function HomePage() {
   // Signed up, but the email isn't confirmed yet (#350): back to "Check your email".
   if (user && mustConfirmEmail(user)) redirect(confirmEmailHref());
   if (!user) {
-    // Visitors land in the app (#460): a new one gets a guest workspace with sample content, started
-    // from the browser; one that has signed in here before goes to log in. With guest workspaces off,
-    // the start page offers sign-up and log-in instead, so "/" stays public either way (#358).
-    if ((await cookies()).has(SIGNED_IN_BEFORE_COOKIE)) redirect("/login");
-    return <GuestStart guests={isGuestLoginEnabled()} signup={isPublicSignupEnabled()} />;
+    // Visitors land in the app (#460): a guest workspace with sample content, started from the
+    // browser, for one that has signed in here before too, which logs in from there (#544). With
+    // guest workspaces off, the start page offers sign-up and log-in instead, so "/" stays public
+    // either way (#358), and a browser that has signed in before goes straight to log in.
+    const guests = isGuestLoginEnabled();
+    if (!guests && (await cookies()).has(SIGNED_IN_BEFORE_COOKIE)) redirect("/login");
+    return <GuestStart guests={guests} signup={isPublicSignupEnabled()} />;
   }
 
   // The user's wall clock, so "today" follows their time zone, not the server's (#125).
