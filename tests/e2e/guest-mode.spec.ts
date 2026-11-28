@@ -51,7 +51,10 @@ test("a guest sees what the workspace holds where the profile sits", async ({ pa
   await expect(dialog).toContainText("The AI assistant");
   await expect(dialog.getByRole("link", { name: "Sign up with email" })).toHaveAttribute("href", "/signup");
   await expect(dialog.getByRole("button", { name: "Log in", exact: true })).toBeVisible();
-  await expect(dialog).toContainText("You must be 18 or older.");
+  // A guest's Home has no legal text (#545): signing up is where they see what they agree to.
+  await expect(dialog).toContainText("You must be 18 or older. By continuing, you agree to the Terms of Service and the Privacy Policy.");
+  await expect(dialog.getByRole("link", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
+  await expect(dialog.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
 });
 
 test("past the limit, New task opens the sign-up pop-up instead", async ({ page, isMobile }) => {

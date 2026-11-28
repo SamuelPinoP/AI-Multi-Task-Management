@@ -53,6 +53,31 @@ test("Account menu switches the theme, a reload keeps it, and logs out", async (
   await expect(page).toHaveURL(/\/login/);
 });
 
+// The legal documents left a guest's Home for the settings menu (#545), so a guest, who has no Account
+// settings, reaches both from any page.
+test("the settings menu opens the Privacy Policy and the Terms of Service", async ({ page }) => {
+  await continueAsGuest(page);
+  await openAccountMenu(page);
+  await page.getByRole("group", { name: "Legal" }).getByRole("menuitem", { name: "Privacy Policy" }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Privacy Policy" })).toBeVisible();
+
+  await page.goBack();
+  await expectHome(page);
+  await openAccountMenu(page);
+  await page.getByRole("group", { name: "Legal" }).getByRole("menuitem", { name: "Terms of Service" }).click();
+  await expect(page).toHaveURL(/\/terms$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Terms of Service" })).toBeVisible();
+});
+
+test("an account's settings menu has both documents too", async ({ page }) => {
+  await signUpAndLogIn(page, "Legal menu");
+  await openAccountMenu(page);
+  const legal = page.getByRole("group", { name: "Legal" });
+  await expect(legal.getByRole("menuitem", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+  await expect(legal.getByRole("menuitem", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
+});
+
 test("Sidebar collapses and stays collapsed after a reload", async ({ page, isMobile }) => {
   test.skip(isMobile, "The sidebar is a menu sheet on phones.");
   await continueAsGuest(page);

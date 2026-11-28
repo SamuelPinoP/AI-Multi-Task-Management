@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest } from "./helpers";
+import { continueAsGuest, expectHome } from "./helpers";
 
 // #358: the Privacy Policy and Terms of Service, which Google's sign-in
 // Branding page links to (#356), open signed out and are linked where people
@@ -45,14 +45,24 @@ test("both documents open signed out, dated, with the contact address", async ({
   await expect(page).toHaveURL(/\/privacy$/);
 });
 
-test("the home page, log in and sign up link to both", async ({ page }) => {
-  // The home page that Google's Branding page names must link the privacy policy. A visitor lands in a
-  // guest workspace there (#460), and a guest's Home ends with a footer that links both.
+test("the home page links both before a workspace exists, a guest's Home doesn't, and log in and sign up do", async ({ browser, baseURL, page }) => {
+  // The home page that Google's Branding page names must link the privacy policy. What "/" serves with no
+  // cookies, before the browser starts a guest workspace (#460), is the start page, which links both.
+  const noCookies = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const start = await noCookies.newPage();
+    expect((await start.goto("/"))?.status()).toBe(200);
+    await expect(start.getByRole("heading", { level: 1, name: "AI Multi" })).toBeVisible();
+    await expectLegalLinks(start, start.getByRole("navigation", { name: "Legal" }));
+  } finally {
+    await noCookies.close();
+  }
+
+  // Then the guest's Home has no legal text (#545): both documents are in the settings menu (app-shell.spec.ts).
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "New task", exact: true }).first()).toBeVisible();
-  const footer = page.locator("footer");
-  await expect(footer.getByText("AI Multi, a free app by Samuel Pino.")).toBeVisible();
-  await expectLegalLinks(page, footer);
+  await expectHome(page);
+  await expect(page.getByText("AI Multi, a free app by Samuel Pino.")).toHaveCount(0);
+  await expect(page.locator("#main-content").getByRole("link", { name: /^(Privacy Policy|Terms of Service)$/ })).toHaveCount(0);
 
   await page.goto("/login");
   await expect(page.getByText("By continuing, you agree to the Terms of Service and the Privacy Policy.")).toBeVisible();

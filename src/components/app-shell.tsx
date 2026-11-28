@@ -55,6 +55,7 @@ import { ThemeToggle, useTheme } from "@/components/theme-provider";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -68,6 +69,7 @@ import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
 import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
+import { PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { calendarNavItem } from "@/lib/calendar-view";
@@ -668,9 +670,11 @@ function Sidebar({
   );
 }
 
+const legalItemClass = "text-xs text-muted data-[highlighted]:text-ink";
+
 /**
  * The profile menu, opened from the sidebar's bottom bar (#404): account
- * settings, theme, accent color, text size, shortcuts and log out, as before.
+ * settings, theme, accent color, text size, shortcuts, log out and the legal documents.
  * The visible words are the button's name; collapsed, they stay for screen readers.
  * In a guest's profile (#458) a gear opens it, and leaving the workspace asks first.
  */
@@ -777,7 +781,12 @@ function AccountMenu({
         ) : (
           trigger
         )}
-        <DropdownMenuContent side={variant === "chip" ? "bottom" : "top"} align="start" className="w-64">
+        {/* A long menu: on a short window at a large text size it scrolls rather than running off the screen. */}
+        <DropdownMenuContent
+          side={variant === "chip" ? "bottom" : "top"}
+          align="start"
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto"
+        >
           <DropdownMenuLabel className="text-ink">
             <span className="flex items-center gap-2">
               <span className="truncate text-sm font-semibold">{user.isGuest ? "Guest workspace" : user.name || user.email}</span>
@@ -853,6 +862,21 @@ function AccountMenu({
             <LogOut />
             {user.isGuest ? "Leave guest workspace" : "Log out"}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {/* The legal documents (#545), on every page and for guests too, who have no Account settings.
+              Small and last, like the links at the foot of a page: Home has none. */}
+          <DropdownMenuGroup aria-label="Legal" className="flex flex-wrap">
+            <DropdownMenuItem asChild className={legalItemClass}>
+              <Link href={PRIVACY_PATH} onClick={onNavigate}>
+                Privacy Policy
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className={legalItemClass}>
+              <Link href={TERMS_PATH} onClick={onNavigate}>
+                Terms of Service
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       {user.isGuest ? (
