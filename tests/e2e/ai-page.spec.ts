@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { continueAsGuest, queryDatabase, resetsInPattern, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
+import { continueAsGuest, gapBelow, queryDatabase, resetsInPattern, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
 
 // The AI page (#308) and its stored chats (#452), end to end against the real endpoint and database.
 // The server runs with AI_PROVIDER="fake" (src/lib/ai/providers/fake.ts): a message naming a tool
@@ -301,6 +301,31 @@ test("a chat is renamed and deleted from its ⋯ menu, and every chat with Delet
   await page.reload();
   chats = await openChats(page, isMobile);
   await expect(chats.getByText("Your chats will show here.")).toBeVisible();
+});
+
+test("a toast shows above the message box, so Send can be clicked while it's there (#597)", async ({ page }) => {
+  await signUpAndLogIn(page, "E2E AI toast");
+  expect((await page.request.post("/api/agent/notice", { data: { version: AI_NOTICE_VERSION } })).status()).toBe(200);
+  await page.goto("/ai");
+  await ask(page, "First question");
+  await expect(conversation(page).getByText("You asked: First question")).toBeVisible();
+
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const rename = page.getByRole("dialog", { name: "Rename chat" });
+  await rename.getByRole("textbox", { name: "Chat name" }).fill("Launch week");
+  await rename.getByRole("button", { name: "Save" }).click();
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Chat renamed" });
+  await expect(toast).toBeVisible();
+
+  // Once it has slid in, it sits above the box, and on phones above the tabs under it too.
+  const composer = page.locator("form").filter({ has: messageBox(page) });
+  await expect.poll(() => gapBelow(toast, composer)).toBeGreaterThanOrEqual(0);
+
+  // Send works while it shows: under it, the pointer kept it open and the click never landed (#597).
+  await expect(toast).toBeVisible();
+  await ask(page, "Second question");
+  await expect(conversation(page).getByText("You asked: Second question")).toBeVisible();
 });
 
 test("the chats list resizes from 220 to 360 px and folds to a rail, like the sidebar, and keeps both", async ({ page, isMobile }) => {

@@ -8,6 +8,60 @@ export { toast } from "sonner";
 
 const subscribeNever = () => () => {};
 
+// What toasts keep above (#597): elements given ref={keepToastsAbove}, while they show.
+const keptBelow = new Set<HTMLElement>();
+let sizes: ResizeObserver | null = null;
+let frame = 0;
+
+function measure() {
+  frame = 0;
+  let above = 0;
+  for (const element of keptBelow) {
+    const { top, height } = element.getBoundingClientRect();
+    // Hidden, like the tabs on a computer, an element has no height and keeps nothing.
+    if (height > 0) above = Math.max(above, window.innerHeight - top);
+  }
+  const root = document.documentElement;
+  if (above > 0) {
+    root.dataset.toastsAbove = "";
+    root.style.setProperty("--toasts-above", `${Math.ceil(above)}px`);
+  } else {
+    delete root.dataset.toastsAbove;
+    root.style.removeProperty("--toasts-above");
+  }
+}
+
+function remeasure() {
+  frame ||= window.requestAnimationFrame(measure);
+}
+
+/**
+ * A ref for what sits at the bottom of the screen, so toasts appear above it rather than over it
+ * (#597): a page's own message box, which a toast covered Send on, and the phone tabs. While one
+ * shows, how far its top is from the window's bottom goes in --toasts-above (the highest one's, with
+ * several), which globals.css adds to the toasts' offset. It follows the element as it grows with a
+ * longer message, and the window as it's resized. The AI bar and its ✦ keep their own rule there.
+ */
+export function keepToastsAbove(element: HTMLElement | null) {
+  if (!element) return;
+  keptBelow.add(element);
+  if (!sizes) {
+    sizes = new ResizeObserver(remeasure);
+    window.addEventListener("resize", remeasure);
+  }
+  sizes.observe(element);
+  return () => {
+    keptBelow.delete(element);
+    sizes?.unobserve(element);
+    if (!keptBelow.size) {
+      sizes?.disconnect();
+      sizes = null;
+      window.removeEventListener("resize", remeasure);
+    }
+    remeasure();
+  };
+}
+
 export function Toaster() {
   const { theme } = useTheme();
   // The server can't know the saved theme, so mount after hydration.

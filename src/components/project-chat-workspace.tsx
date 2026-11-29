@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttachmentGallery, ComposerAttachmentTray } from "@/components/project-chat-attachments";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
+import { keepToastsAbove } from "@/components/ui/toaster";
 import { useUserTimeZone } from "@/components/user-time-zone";
 import { searchChat } from "@/lib/chat-search";
 import { formatUnreadCount } from "@/lib/chats";
@@ -1138,7 +1139,9 @@ export function ProjectChatWorkspace({
         {/* The AI bar's place here (#308): over the thread, ending where the message box begins. */}
         <AiDockSlot inert={resultsCoverChat} className="col-start-1 row-start-2" />
 
+        {/* Toasts appear above the box, not over Send, once the AI is hidden too (#597). */}
         <form
+          ref={keepToastsAbove}
           inert={resultsCoverChat}
           className="col-start-1 row-start-3 border-t border-zinc-200 bg-white px-3 py-2 shadow-[0_-12px_35px_rgba(24,24,27,0.08)] dark:border-zinc-800 dark:bg-zinc-950 sm:px-5 lg:px-7"
           onSubmit={(event) => {
