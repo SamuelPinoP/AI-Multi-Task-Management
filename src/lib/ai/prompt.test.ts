@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AGENT_LIMITS } from "./agent-loop";
 import { systemPrompt } from "./prompt";
+
+const turns = AGENT_LIMITS.maxModelRequests;
 
 test("the prompt dates today in the person's time zone, for the dates the model works out (#310)", () => {
   // 3:30 PM UTC on Thursday: Friday has begun in Tokyo, while it's Thursday morning in Los Angeles.
   const realNow = new Date("2026-11-19T15:30:00.000Z");
-  assert.match(systemPrompt({ realNow, timeZone: "Asia/Tokyo" }), /It is Friday, November 20, 2026.* \(2026-11-20\) in the person's time zone, Asia\/Tokyo\./);
-  assert.match(systemPrompt({ realNow, timeZone: "America/Los_Angeles" }), /It is Thursday, November 19, 2026.* \(2026-11-19\) in the person's time zone, America\/Los_Angeles\./);
-  assert.match(systemPrompt({ realNow, timeZone: null }), /\(2026-11-19\) in the person's time zone, UTC\./);
-  assert.match(systemPrompt({ realNow, timeZone: null }), /"tomorrow at 3" is tomorrow's date at 15:00/);
+  assert.match(systemPrompt({ realNow, turns, timeZone: "Asia/Tokyo" }), /It is Friday, November 20, 2026.* \(2026-11-20\) in the person's time zone, Asia\/Tokyo\./);
+  assert.match(systemPrompt({ realNow, turns, timeZone: "America/Los_Angeles" }), /It is Thursday, November 19, 2026.* \(2026-11-19\) in the person's time zone, America\/Los_Angeles\./);
+  assert.match(systemPrompt({ realNow, turns, timeZone: null }), /\(2026-11-19\) in the person's time zone, UTC\./);
+  assert.match(systemPrompt({ realNow, turns, timeZone: null }), /"tomorrow at 3" is tomorrow's date at 15:00/);
 });
 
 test("the prompt gives this week's and next week's dates, Monday to Sunday, in the person's time zone (#504)", () => {
-  const weeks = (realNow: string, timeZone: string | null) => /Weeks run Monday to Sunday: this week is (.+?), and next week is (.+?)\. /.exec(systemPrompt({ realNow: new Date(realNow), timeZone }))?.slice(1);
+  const weeks = (realNow: string, timeZone: string | null) => /Weeks run Monday to Sunday: this week is (.+?), and next week is (.+?)\. /.exec(systemPrompt({ turns, realNow: new Date(realNow), timeZone }))?.slice(1);
   // Thursday, November 19, 2026 in Los Angeles, the evaluations' day: next week isn't the next 7 days.
   assert.deepEqual(weeks("2026-11-19T17:20:00.000Z", "America/Los_Angeles"), ["2026-11-16 to 2026-11-22 (2026-W47)", "2026-11-23 to 2026-11-29 (2026-W48)"]);
   // Sunday evening in UTC is already Monday in Tokyo, where a new week has begun.
@@ -23,7 +26,19 @@ test("the prompt gives this week's and next week's dates, Monday to Sunday, in t
 });
 
 test("the prompt says a task number such as AM-142 names a task, never a time or a date (#486)", () => {
-  const prompt = systemPrompt({ realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
   assert.match(prompt, /AM-142 is task number 142, never a time or a date/);
   assert.match(prompt, /give it to the tools wherever they take a task/);
+});
+
+test("the prompt asks for independent lookups in one turn and says how many turns a message gets, the last only answering or proposing (#603)", () => {
+  const prompt = systemPrompt({ realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles", turns: 3 });
+  assert.match(prompt, /make lookups that don't depend on each other in the same turn: you get at most 3 turns per message, and in the last one you can only answer or propose changes\./);
+});
+
+test("the prompt makes an idea, said as what should change, a ticket proposed right away, but not a change to the person's own task (#603)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(prompt, /When the person only says what should change or what doesn't work in something they work on, .+, that is a request for a ticket too: propose one right away\./);
+  assert.match(prompt, /create_ticket finds a project or a parent task by its name itself, so look nothing up first\./);
+  assert.match(prompt, /When what should change is one of their own tasks, .+, propose that change to the task instead\./);
 });

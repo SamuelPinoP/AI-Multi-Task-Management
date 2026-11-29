@@ -37,7 +37,8 @@ Six tools look things up for it, each limited to what the person can see:
 and `task_stats`. Seven more propose changes (#310): new projects, tasks,
 tickets and events, changes to a task, marking tasks done and moving them to
 the Trash. Proposing changes nothing: the chat shows every change as one card,
-and only the person applies the ones they tick. Asked for a ticket, it writes a
+and only the person applies the ones they tick. Asked for a ticket, or only
+told what should change (#603), it writes a
 complete one (#433), the way this repository's issues are written: a summary,
 background, testable acceptance criteria, what's out of scope, open questions,
 its estimate of the work and the person's own words. Every other task it
@@ -100,7 +101,7 @@ flowchart LR
 
 ### Evaluations
 
-`src/lib/ai/evals/` scores the agent on 81 cases (#311, #502, #504, #540). Each case is data: a
+`src/lib/ai/evals/` scores the agent on 83 cases (#311, #502, #504, #540, #603). Each case is data: a
 sample workspace, a fixed clock and time zone, the question, and what a good
 answer does, meaning the tools it calls and with which arguments, the facts it
 states, what it must not call or say, and whether it asks a question back.

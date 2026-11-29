@@ -6,11 +6,13 @@ import {
   EMPTY_ANSWER_MESSAGE,
   INVALID_ARGUMENTS_MESSAGE,
   INVALID_PROPOSAL_MESSAGE,
+  PROPOSED_MESSAGE,
   runAgentLoop,
   STEP_LIMIT_MESSAGE,
   type LoopEvent,
 } from "./agent-loop";
 import { DATA_NOTE } from "./prompt";
+import { newDraft, type ProposalDraft } from "./proposals";
 import { createScriptedProvider, type ScriptedTurn } from "./providers/fake";
 import { defineTool, toolDefinition, type AgentTool, type ToolContext, type ToolDb } from "./tools/define";
 import { ProviderError, type AgentMessage } from "./types";
@@ -41,7 +43,10 @@ function itemsTool(runs: Array<{ count: number; userId: string }>, fail = false)
   });
 }
 
-async function run(turns: ScriptedTurn[], options: { tools?: AgentTool[]; signal?: AbortSignal; deadlineMs?: number; messages?: AgentMessage[] } = {}) {
+async function run(
+  turns: ScriptedTurn[],
+  options: { tools?: AgentTool[]; signal?: AbortSignal; deadlineMs?: number; messages?: AgentMessage[]; draft?: ProposalDraft } = {},
+) {
   const runs: Array<{ count: number; userId: string }> = [];
   const provider = createScriptedProvider(turns);
   const events: LoopEvent[] = [];
@@ -51,7 +56,7 @@ async function run(turns: ScriptedTurn[], options: { tools?: AgentTool[]; signal
     system: "The system prompt",
     messages: options.messages ?? [{ role: "user", content: "What are my items?" }],
     tools: options.tools ?? [itemsTool(runs)],
-    context,
+    context: options.draft ? { ...context, draft: options.draft } : context,
     signal: options.signal ?? new AbortController().signal,
     limits: { ...AGENT_LIMITS, deadlineMs: options.deadlineMs ?? AGENT_LIMITS.deadlineMs },
     emit: (event) => events.push(event),
@@ -199,6 +204,79 @@ test("stops after the step limit without running tools it can't report on", asyn
   assert.equal(result.modelRequests, AGENT_LIMITS.maxModelRequests);
   assert.equal(runs.length, AGENT_LIMITS.maxModelRequests - 1);
   assert.equal(texts(events), STEP_LIMIT_MESSAGE);
+});
+
+/** A change tool as the real ones work (#310): it adds a step to the answer's draft, or proposes nothing and says why. */
+function taskProposer(ran: string[] = []) {
+  return defineTool({
+    name: "create_task",
+    label: "Preparing a new task",
+    description: "Proposes a new task.",
+    input: z.strictObject({ title: z.string().min(1).describe("Its title.") }),
+    access: "propose",
+    async run({ title }, toolContext) {
+      ran.push(title);
+      if (title === "Report") return { data: { proposed: null, reason: '2 tasks match "Report", so it isn\'t clear which one is meant.' }, sources: [] };
+      toolContext.draft?.steps.push({ kind: "create_task", ref: `new-${ran.length}`, title, description: null, dueDate: null, priority: "NONE", project: null, parent: null });
+      return { data: { proposed: `New task "${title}"` }, sources: [] };
+    },
+  });
+}
+
+const lookup: ScriptedTurn = { toolCalls: [{ name: "list_items", args: { count: 1 } }] };
+/** Lookups in every request but the last. */
+const lookups = Array.from({ length: AGENT_LIMITS.maxModelRequests - 1 }, () => lookup);
+const propose = (...titles: string[]): ScriptedTurn => ({ toolCalls: titles.map((title) => ({ name: "create_task", args: { title } })) });
+
+test("the last request offers only the tools that propose changes, since nothing looked up there could be read (#603)", async () => {
+  const { provider, result } = await run([...lookups, { text: "Item 1 is all there is." }], { tools: [itemsTool([]), taskProposer()] });
+  assert.equal(result.outcome, "answered");
+  const offered = provider.requests.map((request) => request.tools.map((tool) => tool.name));
+  assert.deepEqual(offered.slice(0, -1), lookups.map(() => ["list_items", "create_task"]));
+  assert.deepEqual(offered.at(-1), ["create_task"]);
+});
+
+test("changes proposed in the last request are kept, instead of ending at the step limit (#603)", async () => {
+  const ran: string[] = [];
+  const draft = newDraft();
+  const { events, result } = await run([...lookups, propose("Onboarding sample data")], { tools: [itemsTool([]), taskProposer(ran)], draft });
+  assert.equal(result.outcome, "answered");
+  assert.equal(result.modelRequests, AGENT_LIMITS.maxModelRequests);
+  assert.deepEqual(ran, ["Onboarding sample data"]);
+  assert.deepEqual(draft.steps.map((step) => step.kind === "create_task" && step.title), ["Onboarding sample data"]);
+  assert.deepEqual(result.toolCalls, [...lookups.map(() => "list_items"), "create_task"]);
+  assert.equal(texts(events), PROPOSED_MESSAGE, "the person is told to review it, as the model would have");
+
+  // The model's own words in that request are the answer; the line after earlier words gets a paragraph of its own.
+  const said = await run([...lookups, { ...propose("Onboarding sample data"), text: "Here's a ticket for it: review it below." }], {
+    tools: [itemsTool([]), taskProposer()],
+    draft: newDraft(),
+  });
+  assert.equal(texts(said.events), "Here's a ticket for it: review it below.");
+  const earlier = await run([{ ...lookup, text: "Let me check." }, ...lookups.slice(1), propose("Onboarding sample data")], {
+    tools: [itemsTool([]), taskProposer()],
+    draft: newDraft(),
+  });
+  assert.equal(texts(earlier.events), `Let me check.\n\n${PROPOSED_MESSAGE}`);
+});
+
+test("a last request that proposes nothing, or also looks something up, still ends at the step limit (#603)", async () => {
+  const tools = () => [itemsTool([]), taskProposer()];
+  // Several tasks match: the model would ask which one, but has no request left to.
+  const unclear = await run([...lookups, propose("Onboarding sample data", "Report")], { tools: tools(), draft: newDraft() });
+  assert.equal(unclear.result.outcome, "step_limit");
+  assert.equal(texts(unclear.events), STEP_LIMIT_MESSAGE);
+  // Invalid arguments, with no request left to correct them.
+  const invalid = await run([...lookups, propose("")], { tools: tools(), draft: newDraft() });
+  assert.equal(invalid.result.outcome, "step_limit");
+  assert.equal(texts(invalid.events), STEP_LIMIT_MESSAGE);
+  // A lookup, which would need reading back: neither call runs.
+  const mixed = await run([...lookups, { toolCalls: [...(propose("Onboarding sample data").toolCalls ?? []), ...(lookup.toolCalls ?? [])] }], {
+    tools: tools(),
+    draft: newDraft(),
+  });
+  assert.equal(mixed.result.outcome, "step_limit");
+  assert.deepEqual(mixed.result.toolCalls, lookups.map(() => "list_items"));
 });
 
 test("a provider error ends the loop at once with the error", async () => {

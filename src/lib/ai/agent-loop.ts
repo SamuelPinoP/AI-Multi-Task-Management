@@ -1,14 +1,16 @@
 // The agent loop (#307): ask the model, run the tools it calls, hand back
 // their results, and repeat until it answers. It is bounded three ways: a
 // fixed number of model requests per message, a deadline, and one second
-// chance for invalid tool arguments. Provider failures end it with the error,
-// never a hang; the caller decides what the person sees instead.
+// chance for invalid tool arguments. The last request can't read anything back,
+// so it gets only the tools that propose changes, and what it proposes is kept
+// (#603): the person reads proposals on the card. Provider failures end it with
+// the error, never a hang; the caller decides what the person sees instead.
 import { asData } from "@/lib/ai/prompt";
 import { describeInvalidArguments, toolDefinition, type AgentTool, type Source, type ToolContext } from "@/lib/ai/tools/define";
 import { ProviderError, type AgentMessage, type Provider, type TokenUsage, type ToolCall, type ToolResult } from "@/lib/ai/types";
 
 export type AgentLimits = {
-  /** Model requests per message: each round of tool calls takes one, and so does the answer. */
+  /** Model requests per message: each round of tool calls takes one, and so does the answer. The last can only answer or propose (#603). */
   maxModelRequests: number;
   /** For the whole message. Well under the route's maxDuration (60 s) and Vercel's limit. */
   deadlineMs: number;
@@ -30,6 +32,8 @@ export const INVALID_ARGUMENTS_MESSAGE = "I couldn't look that up. Try asking in
 /** When the model couldn't fill in a change (#433): a ticket that still doesn't pass its checks. */
 export const INVALID_PROPOSAL_MESSAGE = "I couldn't put those changes together. Try asking in a different way, or with fewer changes at once.";
 export const EMPTY_ANSWER_MESSAGE = "I don't have an answer for that. Try asking in a different way.";
+/** After changes proposed in a message's last request (#603), when the model wrote nothing there to say so. */
+export const PROPOSED_MESSAGE = "Here's my proposal: review it below and apply it.";
 
 /** What the loop shows the person while it runs. */
 export type LoopEvent =
@@ -77,6 +81,8 @@ export async function runAgentLoop({
   const requestSignal = AbortSignal.any([signal, deadline.signal]);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const definitions = tools.map(toolDefinition);
+  // For the last request, whose lookups the model could never read (#603).
+  const proposing = tools.filter((tool) => tool.access === "propose").map(toolDefinition);
   const history = [...messages];
   const result: LoopResult = {
     outcome: "answered",
@@ -88,6 +94,8 @@ export async function runAgentLoop({
   const stopped = (): LoopOutcome | null => (signal.aborted ? "cancelled" : deadline.signal.aborted ? "timed_out" : null);
   // What the last invalid call was for: a lookup, or a change to propose.
   let lastInvalid = "read" as AgentTool["access"];
+  // Whether the model has written anything yet, in any request of this message.
+  let wrote = false;
 
   async function runTool(call: ToolCall): Promise<ToolResult> {
     result.toolCalls.push(call.name);
@@ -115,17 +123,31 @@ export async function runAgentLoop({
     }
   }
 
+  /** Runs proposals in order until one proposes nothing: its arguments are invalid, or several items match, or none. */
+  async function proposeEach(calls: ToolCall[]) {
+    for (const call of calls) {
+      const steps = context.draft?.steps.length ?? 0;
+      const failures = result.validationFailures;
+      await runTool(call);
+      if (result.validationFailures > failures || (context.draft?.steps.length ?? 0) === steps) return false;
+    }
+    return true;
+  }
+
   try {
     while (true) {
       result.modelRequests += 1;
+      const last = result.modelRequests >= limits.maxModelRequests;
 
       let text = "";
       const calls: ToolCall[] = [];
       let providerState: unknown;
       try {
-        for await (const event of provider.stream({ model, system, messages: history, tools: definitions, maxOutputTokens: limits.maxOutputTokens, signal: requestSignal })) {
+        const offered = last && proposing.length ? proposing : definitions;
+        for await (const event of provider.stream({ model, system, messages: history, tools: offered, maxOutputTokens: limits.maxOutputTokens, signal: requestSignal })) {
           if (event.type === "text") {
             text += event.text;
+            if (event.text.trim()) wrote = true;
             emit(event);
           } else if (event.type === "tool_call") {
             calls.push(event.call);
@@ -160,17 +182,23 @@ export async function runAgentLoop({
         result.outcome = "answered";
         break;
       }
-      // More tools wanted, but no request left to read their results with: don't run them.
-      if (result.modelRequests >= limits.maxModelRequests) {
-        result.outcome = "step_limit";
-        emit({ type: "text", text: STEP_LIMIT_MESSAGE });
-        break;
-      }
-
       // Tools marked `runsFirst` go first (a new project, before the tasks that go in it); the
       // results keep the order of the calls.
       const order = calls.map((call, index) => ({ call, index }));
       order.sort((a, b) => Number(!byName.get(a.call.name)?.runsFirst) - Number(!byName.get(b.call.name)?.runsFirst));
+
+      // No request left to read results with. Proposals need none, since the person reads them on
+      // the card (#603): run them when they're all the model asked for, and keep them only when each
+      // proposed something. Anything else isn't run, and the message ends at the step limit.
+      if (last) {
+        const kept = calls.every((call) => byName.get(call.name)?.access === "propose") && (await proposeEach(order.map(({ call }) => call)));
+        result.outcome = stopped() ?? (kept ? "answered" : "step_limit");
+        if (result.outcome === "step_limit") emit({ type: "text", text: STEP_LIMIT_MESSAGE });
+        // Said in a paragraph of its own, unless the model said something itself.
+        if (result.outcome === "answered" && !text.trim()) emit({ type: "text", text: `${wrote ? "\n\n" : ""}${PROPOSED_MESSAGE}` });
+        break;
+      }
+
       const results: ToolResult[] = new Array(calls.length);
       for (const { call, index } of order) results[index] = await runTool(call);
       if (result.validationFailures > limits.maxValidationFailures) {

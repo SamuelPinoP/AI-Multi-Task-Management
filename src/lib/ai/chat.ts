@@ -6,7 +6,7 @@
 // server wiring is in ./server.ts and the route in src/app/api/agent/chat.
 import { z } from "zod";
 import type { AgentRunOutcome } from "@prisma/client";
-import { runAgentLoop, type AgentLimits, type LoopEvent, type LoopResult } from "@/lib/ai/agent-loop";
+import { AGENT_LIMITS, runAgentLoop, type AgentLimits, type LoopEvent, type LoopResult } from "@/lib/ai/agent-loop";
 import { allowanceFor, exhaustedCap, type Allowance } from "@/lib/ai/allowance";
 import { applyChatEvent, emptyAnswer } from "@/lib/ai/chat-client";
 import type { ChatRole, ChatSummary } from "@/lib/ai/chat-history-core";
@@ -254,15 +254,16 @@ export async function runAgentChat(
     send({ type: "start", mode: "agent", model: config.model, allowance });
     // The changes this message proposes (#310); the write tools add to it, and change nothing.
     const draft = newDraft();
+    const limits = deps.limits ?? AGENT_LIMITS;
     const loop = await runAgentLoop({
       provider,
       model: config.model,
-      system: systemPrompt({ realNow: now, timeZone: context.timeZone }),
+      system: systemPrompt({ realNow: now, timeZone: context.timeZone, turns: limits.maxModelRequests }),
       messages: modelMessages(input.history, input.question),
       tools: deps.tools,
       context: { ...context, draft, request: input.question },
       signal: deps.signal,
-      limits: deps.limits,
+      limits,
       emit: send,
     });
     record.modelRequests = loop.modelRequests;
