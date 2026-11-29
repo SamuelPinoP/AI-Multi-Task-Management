@@ -100,7 +100,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       # The blob report holds each test's result, video, trace and screenshot, for the last job to merge.
-      - run: npm run test:e2e -- --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} --reporter=list,github,blob tests/e2e/smoke.spec.ts tests/e2e/zz-shard-gate.spec.ts
+      - run: npm run test:e2e -- --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} --reporter=list,github,blob
       # Videos and traces are compressed already, so the uploads store them as they are (faster), and
       # a re-run replaces its shard's artifacts instead of failing on their names.
       - name: Upload the blob report
