@@ -3,6 +3,7 @@ import {
   createSessionRecord,
   getSafeRedirectPath,
   getSessionCookieOptions,
+  getSessionUser,
   mustConfirmEmail,
   signedInBeforeCookie,
   SESSION_COOKIE_NAME,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/auth";
 import { LOGIN_IDENTIFIER_COOKIE, LOGIN_IDENTIFIER_MAX_LENGTH } from "@/lib/auth-constants";
 import { confirmEmailHref } from "@/lib/auth-links";
+import { leaveGuestWorkspace } from "@/lib/guest-upgrade";
 import type { LoginFailure } from "@/lib/login-core";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, consumeRateLimit, resetRateLimit } from "@/lib/rate-limit";
@@ -101,6 +103,8 @@ export async function POST(request: Request) {
   }
 
   const { token, cookieExpiresAt } = await createSessionRecord(user.id, { method: "PASSWORD" });
+  // The account's session replaces a guest's, if this browser was in a guest workspace (#544).
+  await leaveGuestWorkspace(await getSessionUser(), user.id);
   const response = fromPopup
     ? NextResponse.json({ next: nextPath })
     : redirectTo(request, mustConfirmEmail(user) ? confirmEmailHref({ next: nextPath }) : nextPath);

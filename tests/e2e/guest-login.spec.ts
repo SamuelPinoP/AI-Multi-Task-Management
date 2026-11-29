@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { accountMenuButton, continueAsGuest, expectHome, signUpAndLogIn } from "./helpers";
+import { accountMenuButton, continueAsGuest, expectHome, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
 
 /*
  * The guest's log-in pop-up (#543): in a guest workspace, Log in opens over the page, like Sign up,
@@ -199,6 +199,57 @@ test("logging in from a guest's own project lands on Projects, and from the AI's
   await expect(guest).toHaveURL(/\/ai$/);
   await expect(guest.getByRole("textbox", { name: "Message the AI" })).toBeVisible();
   await other.close();
+});
+
+test("logging in deletes a guest workspace that holds only its sample, and keeps one the visitor changed", async ({ browser, baseURL, isMobile }) => {
+  test.skip(isMobile, "What's kept doesn't depend on the screen.");
+  const account = await makeAccount(browser, baseURL, "Pop-up leaves the guest");
+
+  /** A new visitor's sample workspace: `visit` uses it, then it logs in as the pop-up does. Whether the workspace is still there. */
+  async function keptAfterLogin(visit: (page: Page, guest: string) => Promise<void>) {
+    const context = await browser.newContext({ baseURL });
+    try {
+      const page = await context.newPage();
+      await page.goto("/");
+      await expectHome(page);
+      const guest = await sessionUserId(context);
+      await visit(page, guest);
+      const login = await page.request.post("/api/auth/login", {
+        form: { login: account.email, password: account.password, next: "/" },
+        headers: { accept: "application/json", "sec-fetch-site": "same-origin" },
+      });
+      expect(await login.json()).toEqual({ next: "/" });
+      return await userExists(guest);
+    } finally {
+      await context.close();
+    }
+  }
+  const sampleId = async (table: "Task" | "Note", title: string, guest: string) =>
+    (await queryDatabase<{ id: string }>(`SELECT id FROM "${table}" WHERE "userId" = $1 AND title = $2`, [guest, title])).rows[0].id;
+
+  // Only looked around, a project and the note opened: nothing of the visitor's, so it goes (#544).
+  const lookedAround = await keptAfterLogin(async (page, guest) => {
+    await page.goto("/projects");
+    await page.locator("#main-content").getByRole("link", { name: "Launch website", exact: true }).click();
+    await expect(page).toHaveURL(/\/projects\/[^/]+$/);
+    await page.goto(`/notes?openNote=${await sampleId("Note", "Launch checklist", guest)}`);
+    const editor = page.getByRole("dialog");
+    await expect(editor.getByLabel("Title")).toHaveValue("Launch checklist");
+    await editor.getByRole("button", { name: "Done" }).click();
+    await expect(editor).toBeHidden();
+  });
+  expect(lookedAround).toBe(false);
+
+  // A sample task done, or a note of the visitor's own: it stays for the daily cleanup, as before.
+  const sampleChanged = await keptAfterLogin(async (page, guest) => {
+    const ids = [await sampleId("Task", "Plan the next sprint", guest)];
+    expect((await page.request.patch("/api/tasks/bulk", { data: { ids, change: { status: "DONE" } } })).ok()).toBe(true);
+  });
+  expect(sampleChanged).toBe(true);
+  const madeANote = await keptAfterLogin(async (page) => {
+    expect((await page.request.post("/api/notes", { data: { title: uniqueName("A guest's note"), content: "" } })).ok()).toBe(true);
+  });
+  expect(madeANote).toBe(true);
 });
 
 test("the login route answers the pop-up in JSON, and only from this site", async ({ page, browser, baseURL, isMobile }) => {

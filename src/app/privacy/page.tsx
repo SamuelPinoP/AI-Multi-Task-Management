@@ -75,7 +75,7 @@ export default function PrivacyPage() {
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
           fingerprint of its secret. Other cookies and your browser&apos;s local storage remember your time zone, theme,
           accent color, text size, how you left the sidebar, chats and calendar, and whether this browser has signed in to
-          an account before, so it opens the log-in page instead of a guest workspace. All of these are needed for the app
+          an account before, so it opens the log-in page when guest workspaces are off. All of these are needed for the app
           to work the way you set it up. There are no advertising or analytics cookies. AI Multi also saves your time zone
           (such as &quot;Europe/Madrid&quot;) with your account, so AI apps you connect know which day it is for you.
         </p>

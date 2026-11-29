@@ -6,7 +6,15 @@ import { recentEmailCounts, type RecentEmailCounts } from "@/lib/email-counts";
 import { prisma } from "@/lib/prisma";
 import { projectChatQuotaConfig, projectChatS3TotalBytes } from "@/lib/project-chat-quota";
 import { configuredUploadProviders, projectChatS3Target } from "@/lib/project-chat-storage";
-import { emailSending, summarizeBackups, type BackupSummary, type EmailSending } from "@/lib/usage-core";
+import {
+  emailSending,
+  neonApiConfig,
+  projectPeriodUse,
+  readNeonCompute,
+  summarizeBackups,
+  type BackupSummary,
+  type EmailSending,
+} from "@/lib/usage-core";
 
 export type UsageReport = {
   measuredAt: Date;
@@ -22,6 +30,18 @@ export type UsageReport = {
       }
     | { status: "none"; providers: string[] };
   databaseBytes: number;
+  /** This month's compute from Neon's API (#498), when NEON_API_KEY and NEON_PROJECT_ID are set. */
+  compute:
+    | { status: "not-configured" }
+    | { status: "unavailable" }
+    | {
+        status: "measured";
+        cuHours: number;
+        /** Where the month ends up at this pace; null in its first day. */
+        projectedCuHours: number | null;
+        /** When Neon's count starts over. */
+        periodEnd: Date;
+      };
   email: { sending: EmailSending; counts: RecentEmailCounts };
   totals: { accounts: number; guests: number; projects: number; attachments: number };
 };
@@ -47,13 +67,34 @@ async function storageUsage(): Promise<UsageReport["storage"]> {
   return { status: "r2", attachmentBytes, attachmentCapBytes: projectChatQuotaConfig().totalBytes, backups };
 }
 
+/** Neon's answer is kept for 10 minutes (Next.js data cache), so reloading the page doesn't ask again. */
+const NEON_CACHE_SECONDS = 600;
+const NEON_TIMEOUT_MS = 5_000;
+
+async function computeUsage(now: Date): Promise<UsageReport["compute"]> {
+  const config = neonApiConfig(process.env);
+  if (!config) return { status: "not-configured" };
+  const compute = await readNeonCompute(config, (url, init) =>
+    fetch(url, { ...init, signal: AbortSignal.timeout(NEON_TIMEOUT_MS), next: { revalidate: NEON_CACHE_SECONDS } }),
+  );
+  if (!compute) return { status: "unavailable" };
+  return {
+    status: "measured",
+    cuHours: compute.cuHours,
+    projectedCuHours: projectPeriodUse(compute.cuHours, { start: compute.periodStart, end: compute.periodEnd }, now),
+    periodEnd: compute.periodEnd,
+  };
+}
+
 /**
  * Everything the free-tier usage page shows (#286), measured now: a few counts and sums, the
- * database's size and one R2 list request. Nothing polls; it runs only when the page opens.
+ * database's size, one R2 list request and, at most every 10 minutes, one request to Neon's API.
+ * Nothing polls; it runs only when the page opens.
  */
 export async function getUsageReport(now = new Date()): Promise<UsageReport> {
-  const [storage, [{ bytes: databaseBytes }], counts, accounts, guests, projects, attachments] = await Promise.all([
+  const [storage, compute, [{ bytes: databaseBytes }], counts, accounts, guests, projects, attachments] = await Promise.all([
     storageUsage(),
+    computeUsage(now),
     prisma.$queryRaw<{ bytes: bigint }[]>`SELECT pg_database_size(current_database()) AS bytes`,
     recentEmailCounts(prisma, now),
     prisma.user.count({ where: { isGuest: false } }),
@@ -66,6 +107,7 @@ export async function getUsageReport(now = new Date()): Promise<UsageReport> {
     measuredAt: now,
     storage,
     databaseBytes: Number(databaseBytes),
+    compute,
     email: { sending: emailSending(process.env), counts },
     totals: { accounts, guests, projects, attachments },
   };

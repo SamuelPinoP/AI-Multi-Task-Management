@@ -4,6 +4,13 @@ Live Demo: https://ai-multi-task-management-vercel.vercel.app
 
 AI Multi is a full-stack productivity and collaboration platform built with Next.js, TypeScript, Prisma, PostgreSQL, and Vercel. It supports authentication, notes, tasks, events, projects, Kanban project boards, project chat, file uploads, invitations, password reset, search, trash, planning views, recurrence, guest mode, and dark mode.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-desktop-dark.png">
+  <img src="docs/screenshots/home-desktop-light.png" alt="Home in AI Multi: a greeting with the date and what's due, the event on now and the one next, a suggested task, counts of tasks due today, overdue and done this week, the Focus list, project health and today's events.">
+</picture>
+
+More in [Screenshots](#screenshots).
+
 ## Key Features
 
 - Secure authentication with signup, a confirmed email before the first login, Sign in with Google, login with a username or email, logout, and password reset, in forms that browsers' password managers save and fill in. In a guest workspace, Sign up and Log in open as pop-ups over the page. Sessions stay signed in while used, up to a year, and can be ended on other devices
@@ -603,7 +610,9 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
 - guest workspaces that started more than 30 days ago and have no valid
   session (guests have no password, so nobody can open them again), with
   their tasks, notes, events, projects and stored chat files. A guest that is
-  in a real user's project, or whose project has a real member, is left alone;
+  in a real user's project, or whose project has a real member, is left alone.
+  One that still holds only its sample goes sooner, when its browser logs in to
+  an account (#544);
 - chat uploads that expired without being attached, with their stored files;
 - hourly email counts older than 35 days (see "Free-tier usage" below);
 - sign-ins older than a year (see "Users" below);
@@ -652,9 +661,13 @@ chat attachments against the app's own R2 cap, everything in R2 (attachments
 plus the database backups, from one list request) against R2's free 10 GB, the
 database's size against Neon Free's storage, and emails sent in the last 24
 hours against the email provider's daily limit (`EmailHourlyCount`, written by
-every send). Bars turn amber at 70% and red at 90%. It links to the Vercel,
-Neon and Cloudflare dashboards for what the app can't read itself. The limits,
-with the day each was checked and its source, are in
+every send). With the optional `NEON_API_KEY` and `NEON_PROJECT_ID`, it also
+shows this month's Neon compute in CU-hours against the free 100, with where
+the month ends up at this pace, read from Neon's API (which never wakes the
+database) at most every 10 minutes. Bars turn amber at 70% (60% for compute,
+since Neon suspends the database past it) and red at 90%. It links to the
+Vercel, Neon and Cloudflare dashboards for what the app can't read itself. The
+limits, with the day each was checked and its source, are in
 `src/lib/free-tier-limits.ts`.
 
 Only the accounts in the optional `ADMIN_EMAILS` variable (comma-separated,
@@ -719,14 +732,49 @@ Web Analytics page. Web Analytics must be turned on once in the Vercel project
 
 ## Screenshots
 
-### Dashboard
-![Dashboard screenshot](docs/screenshots/dashboard.png)
+Home is at the top of this page. The pictures come from a made-up demo workspace and follow your GitHub theme; `npm run screenshots` takes them again ([CONTRIBUTING.md](CONTRIBUTING.md#screenshots)).
 
-### Projects
-![Projects screenshot](docs/screenshots/projects.png)
+### Tasks
 
-### Project Chat
-![Project chat screenshot](docs/screenshots/project-chat.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tasks-desktop-dark.png">
+  <img src="docs/screenshots/tasks-desktop-light.png" alt="The Tasks page: tasks grouped by project, then by overdue, today, upcoming and done, each with its number, priority, due date and a Mark done button.">
+</picture>
+
+### A project
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-desktop-dark.png">
+  <img src="docs/screenshots/project-desktop-light.png" alt="A project's Overview: its description, status and priority, then health and insights with progress, overdue, done this week and stale tasks, and a burn-up chart.">
+</picture>
+
+### Project chat
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-chat-desktop-dark.png">
+  <img src="docs/screenshots/project-chat-desktop-light.png" alt="A project's chat between two teammates, with a New messages line above the two they haven't read yet.">
+</picture>
+
+### On a phone
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-phone-dark.png">
+    <img src="docs/screenshots/home-phone-light.png" width="200" alt="Home on a phone, with what's on now and next, the day's counts and the bottom navigation bar.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tasks-phone-dark.png">
+    <img src="docs/screenshots/tasks-phone-light.png" width="200" alt="Tasks on a phone, grouped by project and due date.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-phone-dark.png">
+    <img src="docs/screenshots/project-phone-light.png" width="200" alt="A project's Overview on a phone.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-chat-phone-dark.png">
+    <img src="docs/screenshots/project-chat-phone-light.png" width="200" alt="A project's chat on a phone.">
+  </picture>
+</p>
 
 
 ### Calendar
