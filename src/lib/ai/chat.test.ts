@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { AGENT_LIMITS, type AgentLimits } from "./agent-loop";
+import { AGENT_LIMITS, PROPOSED_MESSAGE, type AgentLimits } from "./agent-loop";
 import { allowanceFor } from "./allowance";
 import {
   answerMode,
@@ -405,4 +405,20 @@ test("an answer cut short proposes nothing, and one without changes has no card 
   assert.deepEqual(plain.proposed, []);
   assert.equal(plain.types.includes("proposal"), false);
   assert.equal(plain.saved[0].proposalId, undefined);
+});
+
+test("a change proposed in a message's last request reaches the person as a card (#603)", async () => {
+  const lookup = { toolCalls: [{ name: "list_items", args: {} }] };
+  const lookups = Array.from({ length: AGENT_LIMITS.maxModelRequests - 1 }, () => lookup);
+  const { record, proposed, saved, types, provider } = await chat({
+    tools: [tool, completer],
+    turns: [...lookups, { toolCalls: [{ name: "complete_task", args: {} }] }],
+  });
+  assert.equal(record.outcome, "ANSWERED");
+  assert.deepEqual(proposed, [[{ kind: "complete_task", task: { id: "t1", name: "Pay rent", project: null, dueDate: null } }]]);
+  assert.deepEqual(types.slice(-3), ["text", "proposal", "done"]);
+  assert.equal(saved[0].content, PROPOSED_MESSAGE);
+  assert.equal(saved[0].proposalId, "proposal-1");
+  // The model is told how many turns it gets, from the loop's own limit.
+  assert.match(provider.requests[0].system, new RegExp(`at most ${AGENT_LIMITS.maxModelRequests} turns`));
 });

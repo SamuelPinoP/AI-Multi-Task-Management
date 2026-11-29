@@ -30,6 +30,8 @@ export const INVALID_ARGUMENTS_MESSAGE = "I couldn't look that up. Try asking in
 /** When the model couldn't fill in a change (#433): a ticket that still doesn't pass its checks. */
 export const INVALID_PROPOSAL_MESSAGE = "I couldn't put those changes together. Try asking in a different way, or with fewer changes at once.";
 export const EMPTY_ANSWER_MESSAGE = "I don't have an answer for that. Try asking in a different way.";
+/** After changes proposed in a message's last request (#603), when the model wrote nothing there to say so. */
+export const PROPOSED_MESSAGE = "Here's my proposal: review it below and apply it.";
 
 /** What the loop shows the person while it runs. */
 export type LoopEvent =
