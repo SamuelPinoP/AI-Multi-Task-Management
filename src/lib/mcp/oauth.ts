@@ -7,24 +7,14 @@
 // 3. The app trades the code for an hour-long access token (access-token.ts) and a refresh token,
 //    which changes on every use.
 //
-// The endpoints are in oauth-server.ts, the documents apps publish for their client IDs in
+// The endpoints are in oauth-server.ts, their addresses in oauth-paths.ts (which client code can
+// import, unlike this file and its node:crypto), the documents apps publish for their client IDs in
 // client-metadata.ts, and the tables in oauth-store.ts.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { configuredOrigin, MCP_PATH, originFromHeaders } from "@/lib/mcp/connect";
+import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 
 type Env = Record<string, string | undefined>;
-
-/** Where each part of sign-in lives. The consent page is a page; the rest answer apps directly. */
-export const OAUTH_PATHS = {
-  authorize: "/oauth/authorize",
-  /** Where the consent page's Allow and Cancel post to. */
-  decide: "/api/oauth/authorize",
-  token: "/api/oauth/token",
-  register: "/api/oauth/register",
-  revoke: "/api/oauth/revoke",
-  authorizationServerMetadata: "/.well-known/oauth-authorization-server",
-  protectedResourceMetadata: "/.well-known/oauth-protected-resource",
-} as const;
 
 /** How long a code from the consent page lasts. Apps trade theirs within seconds. */
 export const AUTHORIZATION_CODE_SECONDS = 5 * 60;
