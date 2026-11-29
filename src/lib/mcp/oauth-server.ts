@@ -30,7 +30,6 @@ import {
   newClientId,
   newClientSecret,
   newRefreshToken,
-  OAUTH_PATHS,
   oauthOrigin,
   protectedResourceMetadata,
   readClientId,
@@ -45,6 +44,7 @@ import {
   type OAuthErrorCode,
   type ResourceScope,
 } from "@/lib/mcp/oauth";
+import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { mayConnectApps, type AccountCheck, type OAuthStore } from "@/lib/mcp/oauth-store";
 import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
 import { clientIpFrom, RATE_LIMITS, tooManyAttemptsMessage, type RateLimitRule } from "@/lib/rate-limit-core";

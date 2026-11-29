@@ -6,7 +6,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { GuestAuthDialog, type GuestAuthView } from "@/components/guest/guest-auth-dialog";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { OAUTH_PATHS } from "@/lib/mcp/oauth";
+import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 
 export type ConsentApp = {
   name: string;

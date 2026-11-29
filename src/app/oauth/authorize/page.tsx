@@ -5,7 +5,8 @@ import { ConsentCard, ConsentProblem, GuestConsentCard } from "@/components/oaut
 import { requirePageUser } from "@/lib/auth";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
 import { appTile, isMcpEnabled, knownApp } from "@/lib/mcp/connect";
-import { OAUTH_PATHS, oauthOrigin } from "@/lib/mcp/oauth";
+import { oauthOrigin } from "@/lib/mcp/oauth";
+import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { oauthServer } from "@/lib/mcp/oauth-routes";
 import { clientIpFrom } from "@/lib/rate-limit-core";
 
