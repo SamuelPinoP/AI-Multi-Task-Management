@@ -278,22 +278,30 @@ a design review on Friday at 3 PM" and "Save these meeting notes as a note".
 
 | App | Signs in with | Checked | Result |
 | --- | --- | --- | --- |
-| Claude Code 2.1.252 | Its metadata document, back to `localhost` | `claude mcp login`, the tool list, two token refreshes | Connects with read and write, lists the 19 tools and refreshes. The requests weren't run: the CLI wasn't signed in to Anthropic on the test computer. |
+| Claude Code 2.1.252 | Its metadata document, back to `localhost` | `claude mcp login`, the tool list, two token refreshes, the requests as one conversation, and the Integrations page's three examples, each in a new session | Connects with read and write, lists the 19 tools and refreshes. Every request and example went to AI Multi's tools and worked: the task, whose history says "via Claude Code", the week's two events, the design review on Friday, December 4 at 3 PM, and the note. Asked on a Saturday for the tasks due this week, it gave the next 7 days (#595). |
 | Codex 0.150.1 | Its metadata document, back to `127.0.0.1` | `codex mcp login`, the requests as one conversation, Disconnect, a token refresh | The calendar, the design review (Friday, December 4 at 3 PM) and the note worked, and the task's history says "via Codex". It took "an AI Multi task" for a coding job, while "Add a task in AI Multi: …" made the task (#578). After Disconnect its next call was refused, and it connected again. |
-| VS Code 1.142 | Its metadata document, back to `127.0.0.1:33418` or `vscode.dev` | Its document against sign-in's checks, and its code | The document passes. It asks for exactly the scopes a 401 names, which kept it read-only until the 401 named both. Not connected: its Allow dialog and Copilot need a person. |
+| VS Code 1.142 | Its metadata document, back to `127.0.0.1:33418` | Starting the server from a workspace's `.vscode/mcp.json` in a new profile: its Allow dialog, the consent page and the tool list | It asks for exactly the scopes a 401 names, which kept it read-only until the 401 named both. Now it asks for `read write offline_access`, so the consent page offers to write, and after Allow it lists the 19 tools. Copilot's requests weren't run: they need a GitHub account with Copilot. |
 | Cursor | Registration, back to `cursor://` | Nothing: not installed on the test computer | The unit tests cover its registration and return address. |
 | opencode 2.2.6 | Its metadata document, back to `127.0.0.1` | `opencode mcp auth` | Connected read-only, with no choice on the consent page, until the 401 named both scopes; then it asked to write and the person could choose. |
 | Claude, ChatGPT | Their own servers | Nothing yet | They can't reach a local build or a protected preview, so they're checked on production once `MCP_ENABLED` is on there. |
 
-Claude Code, Codex and opencode signed in with a Client ID Metadata Document,
-and none registered; VS Code's document passes the same checks. Each is under
-1 KB: `https://claude.ai/oauth/claude-code-client-metadata`,
+Claude Code, Codex, opencode and VS Code signed in with a Client ID Metadata
+Document, and none registered. Each document is under 1 KB:
+`https://claude.ai/oauth/claude-code-client-metadata`,
 `https://chatgpt.com/oauth/codex/<install>/client.json`,
 `https://opencode.ai/oauth/opencode/client.json` and
 `https://vscode.dev/oauth/client-metadata.json`.
 
-Coding agents need the request to name AI Multi (#578). Codex 0.150.1 doesn't
-tell its model which MCP servers are connected: the model finds their tools only
+Claude Code finds AI Multi's tools without being told to. Version 2.1.252 names
+every connected server's tools to its model and loads the one it needs through
+its tool search, so in a new session "What's due this week?" and "What's on my
+calendar tomorrow?" went to AI Multi's tools, as each of the Integrations page's
+examples did. On November 28 its runs used `claude -p` with Sonnet 5, its own
+tools on and only AI Multi's allowed, against an account set up like Codex's
+below.
+
+Codex needs the request to name AI Multi (#578). Codex 0.150.1 doesn't tell its
+model which MCP servers are connected: the model finds their tools only
 by searching its tool list for words in the request, and otherwise tries its
 computer-use tool or suggests a plugin to install. So in a new session, "What's
 due this week?" got "I don't have access to your calendar or task list". On
