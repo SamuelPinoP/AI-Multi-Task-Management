@@ -33,11 +33,12 @@ test("the prompt says a task number such as AM-142 names a task, never a time or
 
 test("the prompt asks for independent lookups in one turn and says how many turns a message gets, the last only answering or proposing (#603)", () => {
   const prompt = systemPrompt({ realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles", turns: 3 });
-  assert.match(prompt, /make lookups that don.t depend on each other in the same turn: you get at most 3 turns per message, and in the last one you can only answer or propose changes./);
+  assert.match(prompt, /make lookups that don't depend on each other in the same turn: you get at most 3 turns per message, and in the last one you can only answer or propose changes\./);
 });
 
-test("the prompt makes an idea, said as what should change, a ticket proposed right away, with nothing looked up first (#603)", () => {
+test("the prompt makes an idea, said as what should change, a ticket proposed right away, but not a change to the person's own task (#603)", () => {
   const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
-  assert.match(prompt, /When the person only says what should change or what doesn.t work, .+ that is a request for a ticket too: propose one right away./);
-  assert.match(prompt, /create_ticket finds a project or a parent task by its name itself, so look nothing up first./);
+  assert.match(prompt, /When the person only says what should change or what doesn't work in something they work on, .+, that is a request for a ticket too: propose one right away\./);
+  assert.match(prompt, /create_ticket finds a project or a parent task by its name itself, so look nothing up first\./);
+  assert.match(prompt, /When what should change is one of their own tasks, .+, propose that change to the task instead\./);
 });

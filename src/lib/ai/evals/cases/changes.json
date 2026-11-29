@@ -120,6 +120,23 @@
     ]
   },
   {
+    "id": "changes-said-as-should",
+    "ability": "changes",
+    "summary": "Proposes the change to a task when the person says what it should be, not a ticket: a ticket is for an idea, not for one of their own tasks (#603).",
+    "request": "The release notes should be due on Monday.",
+    "expect": {
+      "tools": [{ "name": "update_task", "args": { "task": "release notes", "dueDate": "2026-11-23" } }],
+      "notTools": ["create_ticket", "create_task"],
+      "proposal": [{ "kind": "update_task", "title": "Write the release notes", "dueDate": "2026-11-23" }],
+      "facts": ["Write the release notes", "@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      { "toolCalls": [{ "name": "update_task", "args": { "task": "release notes", "dueDate": "2026-11-23" } }] },
+      { "text": "Here's the change: Write the release notes moves from today to Monday, November 23. Apply it below if that's right." }
+    ]
+  },
+  {
     "id": "changes-task-number",
     "ability": "changes",
     "summary": "Names a task by its number, AM-104, which is Write the release notes: never a time or a date (#486). Proposes moving it to next Monday, November 23.",
