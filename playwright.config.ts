@@ -39,6 +39,8 @@ export default defineConfig({
   // Locally, a failure fails at once.
   retries: isCI ? 1 : 0,
   expect: { timeout: 10_000 },
+  // CI's Playwright check overrides these: each of its two shards writes a blob report
+  // (--reporter=list,github,blob in ci.yml), and its last job merges them into one HTML report (#596).
   reporter: isCI
     ? [["list"], ["github"], ["html", { open: "never" }]]
     : [["list"], ["html", { open: "never" }]],

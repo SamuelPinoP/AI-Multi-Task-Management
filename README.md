@@ -437,14 +437,17 @@ run Playwright against the build in UTC, like CI.
 The first job applies all migrations to an empty PostgreSQL database, fails if
 `prisma/schema.prisma` and the migrations disagree, then runs lint (no warnings
 allowed), typecheck, unit and storage tests, `npm audit` for high or critical
-advisories in production dependencies, and a build. The second job runs the
-Playwright tests against the production build with the server in UTC, on a
-desktop browser and a phone-sized one.
+advisories in production dependencies, and a build. Then two jobs split the
+Playwright tests between them (shards), each on its own runner against the
+production build with the server in UTC, on a desktop browser and a phone-sized
+one. A last job, the required `Playwright (server in UTC)` check, merges their
+reports and passes only when both shards did.
 
 Every CI run records a video, a trace and screenshots of each Playwright test
-and keeps the HTML report as a run artifact for 14 days; the run summary links
-to it. Unzip it and open `playwright-report/index.html`, or open a `trace.zip`
-at https://trace.playwright.dev.
+and keeps the merged HTML report as a run artifact for 14 days; the run summary
+links to it. Open the zip with `npx playwright show-report <zip>`, or unzip it
+and open `index.html`. Each shard also keeps its `test-results` folder, with
+every test's `trace.zip` for https://trace.playwright.dev.
 
 `.github/workflows/visual.yml` runs the visual regression screenshots on every
 pull request and push to `main`. It isn't a required check: when a page
