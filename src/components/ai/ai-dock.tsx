@@ -197,7 +197,8 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
   }, [expanded, wide, loadStatus]);
 
   // Toasts appear above the bar or the ✦ button while either is there (globals.css), not over them.
-  // Once the AI is hidden they come back down, so "Moved to AI page" shows where the button was.
+  // Once the AI is hidden they come back down, so "Moved to AI page" shows where the button was: in
+  // the corner, or above the chats' own box and the phone tabs (keepToastsAbove, #597).
   // On the chats it floats above their message box, whose top is --ai-end from the window's bottom.
   const shown = dock !== "hidden" && (floatIn !== null || !ownComposer);
   useEffect(() => {

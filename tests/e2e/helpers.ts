@@ -9,6 +9,15 @@ export function uniqueName(prefix: string) {
 }
 
 /**
+ * How far below `upper`'s bottom edge `lower`'s top edge is, in px: negative while they overlap, and
+ * null while either isn't on screen. Polled, it waits for a toast to finish sliding in (#597).
+ */
+export async function gapBelow(upper: Locator, lower: Locator) {
+  const [above, below] = await Promise.all([upper.boundingBox(), lower.boundingBox()]);
+  return above && below ? Math.round(below.y - (above.y + above.height)) : null;
+}
+
+/**
  * A pattern for when the AI's message says today's used-up allowance comes back, as the server writes
  * it at some moment between `from` and `to`: "It resets in about 7 hours.", or "about an hour" in the
  * last hour before midnight Pacific time, when the allowance resets (#307). Both wordings, if the hour

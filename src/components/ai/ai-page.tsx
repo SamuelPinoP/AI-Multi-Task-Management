@@ -29,6 +29,7 @@ import { MobileMenuButton } from "@/components/mobile-menu";
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ResizeHandle } from "@/components/ui/resize-handle";
+import { keepToastsAbove } from "@/components/ui/toaster";
 import { Tooltip } from "@/components/ui/tooltip";
 import { allowanceLine } from "@/lib/ai/chat-client";
 import type { AiDock } from "@/lib/ai/dock";
@@ -432,7 +433,8 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
           {notice.open ? <AiNotice className={cn("mx-auto w-[calc(100%-2rem)] max-w-[44.5rem] sm:w-[calc(100%-3rem)]", current?.turns?.length ? "mb-3" : "my-auto")} /> : null}
         </div>
 
-        <div className="mx-auto w-full max-w-[49rem] shrink-0 px-3 pt-1">
+        {/* Toasts appear above the box and the line under it, not over Send (#597). */}
+        <div ref={keepToastsAbove} className="mx-auto w-full max-w-[49rem] shrink-0 px-3 pt-1">
           <AiComposer ref={composer} />
           <AiFooter allowance={allowance} />
         </div>

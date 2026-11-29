@@ -63,7 +63,7 @@ import {
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { toast } from "@/components/ui/toaster";
+import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
 import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
@@ -1044,9 +1044,10 @@ function MobileTabs({
 
   return (
     <nav
+      ref={keepToastsAbove}
       aria-label="Primary"
       // Over a scrolling page the bar floats at the bottom; under a full-height page it takes its own row,
-      // so the page ends right above it.
+      // so the page ends right above it. Toasts appear above it (#597).
       className={cn(
         inFlow ? "shrink-0" : "fixed inset-x-0 bottom-0",
         "z-30 grid grid-cols-5 items-center border-t border-line bg-surface/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden",
