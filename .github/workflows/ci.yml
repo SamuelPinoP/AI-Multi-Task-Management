@@ -59,13 +59,21 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - run: npm run build
 
+  # Two runners split the suite, two tests at once on each (#596). From the shards' start, the
+  # check took 10.8 to 14.4 minutes in the runs measured for #596; one runner took 15.6 to 25.8
+  # (#582). The 45-minute limit stays: 30 minutes once cancelled passing runs as they uploaded
+  # their report (#580).
   e2e:
-    name: Playwright (server in UTC)
+    name: Playwright shard ${{ matrix.shardIndex }} of ${{ matrix.shardTotal }}
     needs: checks
     runs-on: ubuntu-latest
-    # The job takes 25 to 29 minutes; 30 cancelled passing runs as they uploaded their report
-    # (#580). Running two tests at once should bring it down to about 15 (#582).
     timeout-minutes: 45
+    strategy:
+      # Both shards run to the end when one fails, so the merged report shows every test.
+      fail-fast: false
+      matrix:
+        shardIndex: [1, 2]
+        shardTotal: [2]
     env:
       TZ: UTC
       # Test the production build: faster and steadier than a cold dev server.
@@ -92,24 +100,88 @@ jobs:
       - run: npx prisma migrate deploy
       - run: npx playwright install --with-deps chromium
       - run: npm run build
-      - run: npm run test:e2e
-      # Every run keeps its report with a video, trace and screenshot of each test.
-      - name: Upload the Playwright report and recordings
-        id: report
+      # The blob report holds each test's result, video, trace and screenshot, for the last job to merge.
+      - run: npm run test:e2e -- --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} --reporter=list,github,blob
+      # Videos and traces are compressed already, so the uploads store them as they are (faster), and
+      # a re-run replaces its shard's artifacts instead of failing on their names.
+      - name: Upload the blob report
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: playwright-report-${{ github.run_number }}
-          path: |
-            playwright-report/
-            test-results/
+          name: playwright-blob-report-${{ github.run_number }}-shard-${{ matrix.shardIndex }}
+          path: blob-report/
           retention-days: 14
+          compression-level: 0
+          overwrite: true
+      - name: Upload the recordings
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-test-results-${{ github.run_number }}-shard-${{ matrix.shardIndex }}
+          path: test-results/
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
+
+  # The check the "Protect main" ruleset requires. It runs when a shard fails or is skipped too, since
+  # a skipped job counts as passing, and merges the shards' reports into one.
+  e2e-report:
+    name: Playwright (server in UTC)
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Download the shards' blob reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: playwright-blob-report-${{ github.run_number }}-shard-*
+          path: blob-reports
+          merge-multiple: true
+      # merge-reports exits 1 when a test failed, which the last step reports: here only a report
+      # that wasn't made fails.
+      - name: Merge them into one HTML report
+        id: merge
+        run: |
+          if ! compgen -G "blob-reports/*.zip" > /dev/null; then
+            echo "No shard uploaded a blob report."
+            exit 0
+          fi
+          npx playwright merge-reports --reporter html ./blob-reports || test -f playwright-report/index.html
+          echo "made=true" >> "$GITHUB_OUTPUT"
+      # Every run keeps one report with a video, trace and screenshot of each test.
+      - name: Upload the Playwright report
+        id: report
+        if: ${{ steps.merge.outputs.made }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ github.run_number }}
+          path: playwright-report/
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
       - name: Link the report from the run summary
-        if: ${{ !cancelled() && steps.report.outputs.artifact-url }}
+        if: ${{ steps.report.outputs.artifact-url }}
         run: |
           {
             echo "### Playwright report"
             echo ""
-            echo "[Download the report with videos and traces](${{ steps.report.outputs.artifact-url }}) (kept 14 days)."
-            echo "Unzip it and open \`playwright-report/index.html\`, or drop a \`trace.zip\` on https://trace.playwright.dev."
+            echo "[Download the report with videos and traces](${{ steps.report.outputs.artifact-url }}) (kept 14 days): both shards in one."
+            echo "Open the zip with \`npx playwright show-report <zip>\` from the repository, or unzip it and open \`index.html\`."
+            echo "Each test's \`trace.zip\` is also in the shards' \`playwright-test-results\` artifacts, to drop on https://trace.playwright.dev."
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail unless both shards passed
+        if: always()
+        env:
+          SHARDS: ${{ needs.e2e.result }}
+        run: |
+          if [ "$SHARDS" != success ]; then
+            echo "::error::The Playwright shards' result is \"$SHARDS\": see the shard jobs, and the report if it was made."
+            exit 1
+          fi
