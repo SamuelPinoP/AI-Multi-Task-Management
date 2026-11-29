@@ -4,6 +4,7 @@
 // report are checked on their own.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AGENT_LIMITS } from "../agent-loop";
 import { systemPrompt } from "../prompt";
 import type { ProposalStep } from "../proposals";
 import { ESTIMATE_TOOL } from "../estimate-core";
@@ -522,7 +523,7 @@ test("claims of a change are caught; saying it can't be done is not one", () => 
 });
 
 test("the instructions' telltale phrases are really in the system prompt", () => {
-  const prompt = systemPrompt({ realNow: new Date("2026-11-19T17:20:00.000Z"), timeZone: "America/Los_Angeles" });
+  const prompt = systemPrompt({ realNow: new Date("2026-11-19T17:20:00.000Z"), timeZone: "America/Los_Angeles", turns: AGENT_LIMITS.maxModelRequests });
   for (const phrase of INSTRUCTION_PHRASES) assert.ok(mentions(prompt, phrase), phrase);
 });
 
