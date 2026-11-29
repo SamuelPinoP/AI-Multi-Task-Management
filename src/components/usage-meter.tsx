@@ -12,26 +12,29 @@ const levelTextColor: Record<UsageLevel, string> = { ok: "text-ink", warning: "t
 
 /**
  * One limit on the free-tier usage page (#286): what's used, of how much, and the percentage in
- * words, over a bar that turns amber at 70% and red at 90%. The bar repeats the words, so screen
- * readers skip it, and an amber or red bar also says so in words.
+ * words, over a bar that turns amber at 70% (or `warningPercent`) and red at 90%. The bar repeats
+ * the words, so screen readers skip it, and an amber or red bar also says so in words.
  */
 export function UsageMeter({
   label,
   used,
   limit,
   format,
+  warningPercent,
   children,
 }: {
   label: string;
   used: number;
   limit: number;
   format: (value: number) => string;
+  /** Where the bar turns amber, for a limit that costs more to reach than the others. */
+  warningPercent?: number;
   /** Lines under the bar: what's counted, and where the limit comes from. */
   children?: ReactNode;
 }) {
   const percent = usagePercent(used, limit);
-  const level = usageLevel(percent);
-  const levelText = usageLevelText(percent);
+  const level = usageLevel(percent, warningPercent);
+  const levelText = usageLevelText(percent, warningPercent);
   // A sliver stays visible, and a bar past its limit stops at the end.
   const width = percent > 0 ? Math.min(100, Math.max(1, percent)) : 0;
 

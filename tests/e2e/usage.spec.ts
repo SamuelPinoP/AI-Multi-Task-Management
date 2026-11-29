@@ -56,6 +56,9 @@ test("an admin opens it from the profile menu and sees each limit", async ({ pag
     "href",
     "https://neon.com/faqs/free-plan-limits-and-quotas",
   );
+  // The e2e server has no NEON_API_KEY or NEON_PROJECT_ID (#498), so compute stays on Neon's dashboard below.
+  await expect(database.getByRole("heading", { level: 3, name: "CU-hours this month" })).toHaveCount(0);
+  await expect(database.getByText(/Neon's API couldn't be read/)).toHaveCount(0);
 
   // The e2e server keeps files on disk and sends no email, so those cards say why there's no bar.
   await expect(page.getByRole("region", { name: "File storage" }).getByText(/No R2 bucket is set up here/)).toBeVisible();
