@@ -3,6 +3,7 @@
 import { ArrowUp } from "lucide-react";
 import { useSyncExternalStore, type Ref } from "react";
 import { useAiChat } from "@/components/ai/ai-chat-provider";
+import { useAiFocusBox } from "@/components/ai/ai-focus";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import { cn } from "@/lib/cn";
@@ -47,6 +48,8 @@ const TEXT_CLASS = cn(AI_TEXT_CLASS, "px-0.5");
  */
 export function AiComposer({ className, ref }: { className?: string; ref?: Ref<HTMLTextAreaElement> }) {
   const { draft, setDraft, ask, busy } = useAiChat();
+  // The box keeps the keyboard on a computer (#609).
+  const box = useAiFocusBox(ref);
   const placeholder = useNarrowScreen() ? AI_PLACEHOLDER_SHORT : AI_PLACEHOLDER;
   const ready = draft.trim().length > 0;
 
@@ -62,7 +65,7 @@ export function AiComposer({ className, ref }: { className?: string; ref?: Ref<H
       )}
     >
       <GrowingTextarea
-        ref={ref}
+        ref={box}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {

@@ -92,7 +92,9 @@ test("the person ticks what to apply: leaving out a new project leaves out what 
 
   await card.getByRole("button", { name: "Apply 1 of 3" }).click();
   const applied = page.getByRole("region", { name: "Applied changes" });
-  await expect(applied).toBeFocused();
+  // The result gets the keyboard, to be read out; on a computer the AI's box takes it back at once,
+  // for the next message (#609).
+  await expect(isMobile ? applied : page.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
   await expect(applied).toContainText("Applied 1 of 3 changes");
   await expect(applied).toContainText(`Left out: ${project}, ${task}`);
   await expect(applied.getByRole("link", { name: finished })).toHaveAttribute("href", `/tasks?task=${finishedId}`);

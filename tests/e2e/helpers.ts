@@ -33,6 +33,18 @@ export async function expectHome(page: Page) {
   await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
 }
 
+/**
+ * On a computer the AI's message box keeps the keyboard (#609): Esc in it gives the keyboard up
+ * until the next click, as a person does before using Tab or a single-key shortcut on the page.
+ * Not for the open chat, where Esc closes it. Phones have no such box, so nothing happens there.
+ */
+export async function leaveAiBox(page: Page) {
+  if (!(await page.evaluate(() => window.matchMedia("(min-width: 1024px) and (pointer: fine)").matches))) return;
+  await expect(page.locator("textarea:focus")).toHaveAccessibleName(/^(Ask AI Multi|Message the AI)$/);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+}
+
 /** Starts a guest workspace (local server only: guest login is off in production). */
 export async function continueAsGuest(page: Page) {
   await page.goto("/login");

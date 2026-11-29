@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Po
 import { createPortal } from "react-dom";
 import { AiChatPanel } from "@/components/ai/ai-chat-panel";
 import { useAiChat, useAiDock, useAiDockSlot } from "@/components/ai/ai-chat-provider";
+import { useAiFocusBox } from "@/components/ai/ai-focus";
 import { AI_PLACEHOLDER, AI_PLACEHOLDER_SHORT, AI_TEXT_CLASS } from "@/components/ai/ai-composer";
 import { AiSpark } from "@/components/ai/ai-spark";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -144,6 +145,8 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
   const card = useRef<HTMLElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const barInput = useRef<HTMLTextAreaElement>(null);
+  // The bar's box keeps the keyboard on a computer (#609).
+  const barBox = useAiFocusBox(barInput);
   const bubble = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ edge: ChatEdge; x: number; y: number; start: ChatSize; rootPx: number; last: ChatSize } | null>(null);
   const frame = useRef(0);
@@ -347,13 +350,16 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
         <section
           ref={card}
           aria-label="AI chat"
+          data-ai-chat=""
+          // The chat holds the keyboard itself while its history takes the place of its box (#609).
+          tabIndex={-1}
           onKeyDown={(event) => {
             // Escape inside the chat closes it; a menu opened from it (rendered elsewhere) closes on its own.
             if (event.key !== "Escape" || !card.current?.contains(event.target as Node)) return;
             event.preventDefault();
             collapse(true);
           }}
-          className={cn(FLOAT_CLASS, "flex flex-col overflow-hidden rounded-[1.25rem] border border-line bg-raised shadow-raised")}
+          className={cn(FLOAT_CLASS, "flex flex-col overflow-hidden rounded-[1.25rem] border border-line bg-raised shadow-raised outline-none")}
           style={{ width: `min(${size.width}rem, calc(100% - 2rem))`, height: `min(${size.height}rem, calc(100% - 3rem))` }}
         >
           {/* The top corners: drag to make it wider or narrower, staying centred, and taller or shorter. */}
@@ -495,7 +501,7 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
             </button>
             {/* Enter sends and Shift+Enter starts a new line, as in the chat's box. */}
             <GrowingTextarea
-              ref={barInput}
+              ref={barBox}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {

@@ -159,6 +159,7 @@ export function AiChatPanel({
           <div
             ref={followBody}
             data-follows-end=""
+            data-ai-answers=""
             onScroll={onScrollBody}
             className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-4 pt-2 max-sm:px-4"
           >
