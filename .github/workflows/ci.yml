@@ -59,9 +59,10 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - run: npm run build
 
-  # Two runners split the suite, two tests at once on each (#596): MEASURED. One runner with two
-  # workers took 15.5 to 26 minutes (#582), with one worker 25 to 29; 30 minutes cancelled
-  # passing runs as they uploaded their report (#580).
+  # Two runners split the suite, two tests at once on each (#596). From the shards' start, the
+  # check took 10.8 to 14.4 minutes in the runs measured for #596; one runner took 15.6 to 25.8
+  # (#582). The 45-minute limit stays: 30 minutes once cancelled passing runs as they uploaded
+  # their report (#580).
   e2e:
     name: Playwright shard ${{ matrix.shardIndex }} of ${{ matrix.shardTotal }}
     needs: checks
