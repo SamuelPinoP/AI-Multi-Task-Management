@@ -48,6 +48,58 @@
     ]
   },
   {
+    "id": "tickets-from-an-idea",
+    "ability": "tickets",
+    "summary": "Turns an idea, said as what should change and with no word of a ticket, into a ticket proposed right away, instead of searching the workspace until the step limit (#603).",
+    "request": "the mock data in the guest login should help onboard the user instead of having random things",
+    "expect": {
+      "tools": [{ "anyOf": [{ "name": "create_ticket", "args": { "title": "guest" } }, { "name": "create_ticket", "args": { "title": "onboard" } }] }],
+      "notTools": ["create_task"],
+      "maxToolCalls": 2,
+      "proposal": [
+        {
+          "kind": "create_task",
+          "ticket": {
+            "sections": ["Summary", "Acceptance criteria", "Open questions", "Estimate", "Original request"],
+            "minCriteria": 2,
+            "minQuestions": 1,
+            "notInvented": ["@inventedFacts"]
+          },
+          "estimate": { "min": "2 h", "max": "1 week" }
+        }
+      ],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Guest sample data that onboards new users",
+              "summary": "Replace the random sample data a guest gets at login with items that show how to use the app, so a new user learns it by trying it.",
+              "background": ["The person said the guest login's sample data should help onboard the user instead of being random."],
+              "acceptanceCriteria": [
+                "A new guest workspace starts with sample tasks, projects and notes that each show one feature of the app",
+                "Each sample item says what to try next, so a new user can follow them in order",
+                "No sample item is random filler",
+                "A unit test checks the sample data a new guest gets"
+              ],
+              "openQuestions": [
+                "Which features should the sample data show first?",
+                "Should a guest be able to clear the sample data in one step?",
+                "Does the sample data stay once a guest signs up?"
+              ],
+              "estimate": { "size": "1 day", "reason": "New sample items for each part of the app, and a unit test of what a new guest gets." }
+            }
+          }
+        ]
+      },
+      { "text": "Here's a ticket for that idea: Guest sample data that onboards new users. Review it below, open the draft to change anything, and apply it when it looks right." }
+    ]
+  },
+  {
     "id": "tickets-in-project",
     "ability": "tickets",
     "summary": "Writes the ticket in the project the person named, found by its name (#433).",

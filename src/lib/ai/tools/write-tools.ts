@@ -354,7 +354,7 @@ export const createTicket = defineTool({
   name: "create_ticket",
   label: "Writing a ticket",
   description:
-    "Proposes a new task written as a complete ticket, the way a good GitHub issue is written. Use it when the person asks for a ticket, an issue, a story or a bug report, or to write a task up properly. Work from what the person said and what the tools found: never invent facts, names, numbers or dates; put whatever you assume or don't know under openQuestions. Follow any structure the person asks for. The app writes the description from these parts and adds the person's own words at the end. Nothing changes until the person applies the proposal in the app. Returns a ref that later calls can use as a parent.",
+    "Proposes a new task written as a complete ticket, the way a good GitHub issue is written. Use it when the person asks for a ticket, an issue, a story or a bug report, or to write a task up properly, and when they only say what should change or what doesn't work. Work from what the person said and what the tools found: never invent facts, names, numbers or dates; put whatever you assume or don't know under openQuestions. Follow any structure the person asks for. The app writes the description from these parts and adds the person's own words at the end. Nothing changes until the person applies the proposal in the app. Returns a ref that later calls can use as a parent.",
   input: z
     .strictObject({
       title: z.string().trim().min(1).max(TITLE_MAX).describe("The problem or the outcome, in plain words, such as \"Export tasks as a CSV file\"."),
