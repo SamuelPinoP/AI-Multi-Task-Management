@@ -69,8 +69,22 @@ test.describe("offline reading", () => {
     );
   }
 
+  /** Whether any saved page or API answer holds `text`. Doesn't create caches. */
+  async function anySavedHolds(page: Page, text: string) {
+    return page.evaluate(async (text) => {
+      for (const name of await caches.keys()) {
+        if (!name.startsWith("ai-multi-user-")) continue;
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          if ((await (await cache.match(request))?.text())?.includes(text)) return true;
+        }
+      }
+      return false;
+    }, text);
+  }
+
   test("opened pages stay readable offline, and logging out deletes them", async ({ page, context }) => {
-    await signUpAndLogIn(page, "Offline");
+    const account = await signUpAndLogIn(page, "Offline");
     const title = uniqueName("Read me offline");
     expect((await page.request.post("/api/tasks", { data: { title } })).status()).toBe(201);
 
@@ -113,10 +127,16 @@ test.describe("offline reading", () => {
     await page.goto("/tasks");
     await expect(page.getByText(title)).toBeVisible();
     expect(await savedEntries(page)).toBeGreaterThan(0);
+    expect(await anySavedHolds(page, title)).toBe(true);
+    expect(await anySavedHolds(page, account.name)).toBe(true);
 
+    // Logging out lands in a new guest workspace (#544), which saves the pages it opens, but nothing
+    // the account saved is left: not its task, nor any page with its name.
     await openAccountMenu(page);
     await page.getByRole("menuitem", { name: "Log out" }).click();
-    await expect(page).toHaveURL(/\/login/);
-    await expect.poll(() => savedEntries(page)).toBe(0);
+    await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
+    expect(await anySavedHolds(page, title)).toBe(false);
+    expect(await anySavedHolds(page, account.name)).toBe(false);
+    expect(await isSaved(page, "ai-multi-user-pages", "/tasks")).toBe(false);
   });
 });

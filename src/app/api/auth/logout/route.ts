@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSafeRedirectPath, hashSecureToken, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { getSafeRedirectPath, hashSecureToken, isGuestLoginEnabled, SESSION_COOKIE_NAME } from "@/lib/auth";
+import { pageAfterLogout } from "@/lib/auth-links";
 import { prisma } from "@/lib/prisma";
 
 async function getLogoutRedirect(request: NextRequest) {
@@ -7,7 +8,7 @@ async function getLogoutRedirect(request: NextRequest) {
   const formData = await request.formData().catch(() => null);
   const next = formData?.get("next");
   const nextPath = typeof next === "string" ? getSafeRedirectPath(next) : "/";
-  return new URL(nextPath === "/" ? "/login?error=logged-out" : nextPath, request.url);
+  return new URL(pageAfterLogout(nextPath, isGuestLoginEnabled()), request.url);
 }
 
 function expireSessionCookie(response: NextResponse) {

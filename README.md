@@ -543,10 +543,11 @@ used, and a year after logging in at the latest. Each day of use pushes the
 end back, with at most one database write a day per session, made inside a
 request that already reads it, so staying signed in adds no requests and never
 wakes the database on its own. The cookie lasts the full year; the server
-decides when a session really ends. Logging out ends that session, resetting
-the password ends all of them, and **Log out of other devices** on the Account
-page ends all but the current one. When a session has ended, any page sends
-the visitor to log in and back to that page afterwards.
+decides when a session really ends. Logging out ends that session and lands in
+a new guest workspace on Home, like any visitor; resetting the password ends
+all of them, and **Log out of other devices** on the Account page ends all but
+the current one. When a session has ended, any page sends the visitor to log in
+and back to that page afterwards.
 
 ## Installable app and offline reading
 
