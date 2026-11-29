@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { expectHome, openAccountMenu, signUpAndLogIn } from "./helpers";
+import { accountMenuButton, expectHome, openAccountMenu, sessionUserId, signUpAndLogIn, userExists } from "./helpers";
 
 /*
  * Visitors land in the app (#460): a new one gets a guest workspace with sample content and lands
- * on Home, started from the browser; a browser that has signed in before goes to log in instead.
+ * on Home, started from the browser. So does a browser that has signed in before (#544), which logs
+ * in from the guest profile.
  */
 
 test("a new visitor lands on Home in a guest workspace with sample content", async ({ page }) => {
@@ -21,15 +22,37 @@ test("a new visitor lands on Home in a guest workspace with sample content", asy
   await expect(profile.getByText("2 left")).toBeVisible();
 });
 
-test("a browser that has signed in before goes to log in", async ({ page }) => {
-  await signUpAndLogIn(page, "Returning");
+test("a browser that has signed in before lands in a guest workspace too, and Log in opens the account", async ({ page, context }) => {
+  const account = await signUpAndLogIn(page, "Returning");
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/login/);
+  // Signing in to an account remembers that this browser has, for 400 days.
+  expect((await context.cookies()).map((cookie) => cookie.name)).toContain("ai_multi_signed_in_before");
 
+  // Like every visitor (#544): Home in a guest workspace, with no log-in form open.
   await page.goto("/");
-  await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByLabel("Email or username")).toBeVisible();
+  await expectHome(page);
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByLabel("Email or username")).toHaveCount(0);
+  const guest = await sessionUserId(context);
+
+  // Log in, in the guest profile, opens the pop-up (#543), and logging in opens the account.
+  const profile = page.getByRole("region", { name: "Guest workspace" });
+  if (!(await profile.isVisible())) await page.getByRole("button", { name: /^Open navigation/ }).click();
+  await profile.getByRole("button", { name: "Log in", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Log in to AI Multi" });
+  await dialog.getByLabel("Email or username").fill(account.username);
+  await dialog.getByLabel("Password").fill(account.password);
+  await dialog.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(accountMenuButton(page)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectHome(page);
+  await expect(page.getByRole("region", { name: "Guest workspace" })).toHaveCount(0);
+
+  // The guest workspace held only its sample, so it went with the login instead of staying behind.
+  expect(await userExists(guest)).toBe(false);
 });
 
 test("without scripts, / only shows the start page and makes no workspace", async ({ browser, baseURL }) => {

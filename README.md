@@ -603,7 +603,9 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
 - guest workspaces that started more than 30 days ago and have no valid
   session (guests have no password, so nobody can open them again), with
   their tasks, notes, events, projects and stored chat files. A guest that is
-  in a real user's project, or whose project has a real member, is left alone;
+  in a real user's project, or whose project has a real member, is left alone.
+  One that still holds only its sample goes sooner, when its browser logs in to
+  an account (#544);
 - chat uploads that expired without being attached, with their stored files;
 - hourly email counts older than 35 days (see "Free-tier usage" below);
 - sign-ins older than a year (see "Users" below);

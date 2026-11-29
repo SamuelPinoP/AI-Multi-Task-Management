@@ -9,9 +9,10 @@ import { authPageHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 
 /**
- * What a new visitor sees on `/` (#460). With guest workspaces on, the browser asks for one with
- * sample content, then Home opens in it. With them off, the page stays and offers sign-up and log-in,
- * so `/` never becomes a log-in wall: Google's sign-in branding needs a public home page that links the
+ * What a signed-out visitor sees on `/` (#460). With guest workspaces on, the browser asks for one
+ * with sample content, then Home opens in it, with Log in in the guest profile, for a browser that has
+ * signed in before too (#544). With them off, the page stays and offers sign-up and log-in, so `/`
+ * never becomes a log-in wall: Google's sign-in branding needs a public home page that links the
  * privacy policy (#358). Scripts that never run here (the uptime check, link previews) see this page,
  * with a way to log in and the legal links, either way.
  */
