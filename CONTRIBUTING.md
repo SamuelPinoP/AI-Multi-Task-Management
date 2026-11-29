@@ -26,6 +26,21 @@ npm run dev
 
 Code conventions are in [docs/conventions.md](docs/conventions.md).
 
+## Screenshots
+
+The README's pictures in `docs/screenshots/` come from a made-up demo workspace, never from a real account. Take them again after a change to how Home, Tasks, a project or its chat look, such as the end of a design epic:
+
+```
+npm run screenshots
+```
+
+- It needs `DATABASE_URL` pointing at PostgreSQL on your computer, with a user that may create databases. It makes its own `ai_multi_screenshots` database there, seeds it from `scripts/screenshots/demo-workspace.ts`, and drops it at the end; your database is untouched.
+- It builds the app and serves the production build on port 3300 (`SCREENSHOTS_PORT` changes it). `npm run screenshots -- --no-build` reuses a build you just made.
+- The clock stands at Wednesday, November 18, 2026, 9:41 AM in New York, in the server and the browser, so the same code gives the same pictures.
+- It saves Home, Tasks, a project and its chat, on a desktop and a phone, in light and dark: 16 PNGs of about 100 to 250 KB each.
+- Run it on Linux, like the visual test references, because Windows and macOS draw fonts differently. In a cloud sandbox, set `E2E_CHROMIUM_PATH` as for e2e runs ([docs/development.md](docs/development.md#cloud-sandboxes)).
+- Look at the pictures, and commit only those that changed: a run can redraw a few pixels of a shadow.
+
 ## Changing the AI assistant
 
 The assistant is scored by evaluation cases (see the README's [AI agent](README.md#ai-agent) section). Measure every change to its prompt, tools, provider or model:
