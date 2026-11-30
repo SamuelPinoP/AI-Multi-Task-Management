@@ -37,6 +37,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { AccentMenuItems } from "@/components/accent-menu";
 import { useAiDock } from "@/components/ai/ai-chat-provider";
 import { AiDock } from "@/components/ai/ai-dock";
+import { AiFocus } from "@/components/ai/ai-focus";
 import { AiSpark } from "@/components/ai/ai-spark";
 import { LogoMark } from "@/components/brand/logo-mark";
 import { CommandPalette } from "@/components/command-palette";
@@ -1470,6 +1471,8 @@ export function AppShell({
             {children}
           </main>
           {aiDock ? <AiDock ownComposer={fullHeight} /> : null}
+          {/* The AI's message box keeps the keyboard on a computer, here and on the AI page (#609). */}
+          {currentUser.isGuest ? null : <AiFocus />}
           <MobileTabs pathname={pathname} onNewTask={openNewTask} onQuickAdd={openQuickAdd} inFlow={fullHeight} />
         </div>
       </MobileMenuContext.Provider>
@@ -1483,7 +1486,7 @@ export function AppShell({
       />
       <NewTaskDialog open={newTaskOpen} onOpenChange={setNewTaskOpen} draft={newTaskDraft} />
       <ProjectSheet open={newProjectOpen} onOpenChange={setNewProjectOpen} onSubmit={createProject} />
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} aiBox={!currentUser.isGuest} />
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       {currentUser.isGuest ? (
         <GuestAuthDialog

@@ -333,8 +333,9 @@ test("a task's page: sections fold, edit with their titles, tick, go with the bi
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await expect(main.getByText("Plan the move.")).toBeVisible();
-  // The keyboard is back on the pencil, and the page stayed (Escape elsewhere goes back to the list).
-  await expect(main.getByRole("button", { name: "Edit Summary" })).toBeFocused();
+  // The keyboard is back on the pencil (on a computer, in the AI's box: #609), and the page stayed
+  // (Escape elsewhere goes back to the list).
+  await expect(isMobile ? main.getByRole("button", { name: "Edit Summary" }) : page.getByRole("textbox", { name: "Ask AI Multi" })).toBeFocused();
   await expect(page).toHaveURL(new RegExp(`/tasks/${id}$`));
 
   await main.getByRole("button", { name: "Edit Cost" }).click();

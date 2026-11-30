@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { continueAsGuest, gapBelow, queryDatabase, resetsInPattern, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
+import { continueAsGuest, gapBelow, leaveAiBox, queryDatabase, resetsInPattern, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
 
 // The AI page (#308) and its stored chats (#452), end to end against the real endpoint and database.
 // The server runs with AI_PROVIDER="fake" (src/lib/ai/providers/fake.ts): a message naming a tool
@@ -339,6 +339,8 @@ test("the chats list resizes from 220 to 360 px and folds to a rail, like the si
   await expect(edge).toHaveAttribute("aria-valuenow", "264");
   await expect.poll(width).toBe(264);
 
+  // Esc first leaves the AI's box, which keeps the keyboard otherwise (#609).
+  await leaveAiBox(page);
   await edge.focus();
   await page.keyboard.press("End");
   await expect(edge).toHaveAttribute("aria-valuenow", "360");

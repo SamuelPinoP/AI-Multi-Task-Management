@@ -400,6 +400,7 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
         <div
           ref={followThread}
           data-follows-end=""
+          data-ai-answers=""
           onScroll={onScrollThread}
           className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
         >

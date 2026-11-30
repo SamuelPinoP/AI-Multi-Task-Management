@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, openSection, signUpAndLogIn } from "./helpers";
+import { continueAsGuest, leaveAiBox, openSection, signUpAndLogIn } from "./helpers";
 
 // The Integrations page (#480, designs 1A and 2A): the MCP server's address, and each AI app's steps
 // opening in its row. The sidebar's Tools link to it while MCP_ENABLED is on, as on the e2e server.
@@ -88,7 +88,9 @@ test("an account copies the server's address and follows each app's steps", asyn
   expect(vscodeLink.startsWith("vscode:mcp/install?")).toBe(true);
   expect(JSON.parse(decodeURIComponent(vscodeLink.slice("vscode:mcp/install?".length)))).toEqual({ name: "ai-multi", type: "http", url: serverUrl });
 
-  // The keyboard closes the steps and keeps its place, and Tab goes on to the next app.
+  // The keyboard closes the steps and keeps its place, and Tab goes on to the next app (on a
+  // computer, once Esc has left the AI's box, which keeps the keyboard otherwise: #609).
+  await leaveAiBox(page);
   await assistants.getByRole("button", { name: "Close the VS Code steps", exact: true }).focus();
   await page.keyboard.press("Enter");
   await expect(addToVsCode).toHaveAttribute("aria-expanded", "false");

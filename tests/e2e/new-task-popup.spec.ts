@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, signUpAndLogIn, uniqueName } from "./helpers";
+import { continueAsGuest, leaveAiBox, signUpAndLogIn, uniqueName } from "./helpers";
 
 // The New task pop-up (#362, design 3A) and the quick add's buttons.
 
@@ -85,6 +85,8 @@ test("New task: every property from its buttons, then the task's page shows them
 test("New task: a click outside closes the open picker first, then the pop-up", async ({ page }) => {
   const { project } = await setUp(page);
   await page.goto("/tasks");
+  // On a computer the AI's box has the keyboard (#609): Esc gives it up, so N opens New task.
+  await leaveAiBox(page);
   await page.keyboard.press("n");
   const dialog = page.getByRole("dialog", { name: "New task" });
   await dialog.getByRole("button", { name: "Project: Add project" }).click();

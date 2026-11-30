@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { continueAsGuest, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
+import { continueAsGuest, leaveAiBox, signUpAndLogIn, storeAiChat, uniqueName } from "./helpers";
 
 // The AI bar on every page (#308, round 3's quiet bar), end to end with the fake model
 // (src/lib/ai/providers/fake.ts): a message naming a tool calls it, anything else gets "You asked: …".
@@ -218,9 +218,10 @@ test.describe("on a computer", () => {
     const listedBox = (await listed.boundingBox())!;
     expect(listedBox.x + listedBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
 
-    // The shortcut is listed with the others.
+    // The shortcut is listed with the others: Esc closes the chat, and Esc again leaves the AI box (#609).
     await page.keyboard.press("Escape");
-    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await expect(chat(page)).toHaveCount(0);
+    await leaveAiBox(page);
     await page.keyboard.press("?");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Ask AI Multi")).toBeVisible();
   });
@@ -269,6 +270,8 @@ test.describe("on a computer", () => {
     await expect(edge).toHaveAttribute("aria-valuenow", "560");
 
     // Keys on the top edge: ↑ 24 px taller, End the tallest, Home the lowest, Enter back to the start.
+    // Tab first leaves the chat's box for the chat's own controls, which the box then leaves alone (#609).
+    await chatBox(page).press("Tab");
     await edge.focus();
     await page.keyboard.press("ArrowUp");
     await expect(edge).toHaveAttribute("aria-valuenow", "584");
