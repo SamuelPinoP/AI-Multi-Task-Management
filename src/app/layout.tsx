@@ -5,6 +5,7 @@ import "./globals.css";
 import { AiChatProvider } from "@/components/ai/ai-chat-provider";
 import { AppShell } from "@/components/app-shell";
 import { ServiceWorkerRegistration } from "@/components/pwa";
+import { SessionWatch } from "@/components/session-watch";
 import { ThemeInitScript, ThemeProvider } from "@/components/theme-provider";
 import { TimeZoneCookie } from "@/components/time-zone-cookie";
 import { Toaster } from "@/components/ui/toaster";
@@ -71,6 +72,8 @@ export default async function RootLayout({
         <ThemeInitScript />
         <TimeZoneCookie />
         <ServiceWorkerRegistration signedIn={Boolean(currentUser)} />
+        {/* Every tab shares the session: one opened for someone else after logging out or in elsewhere says so (#611). */}
+        <SessionWatch user={sessionUser ? { id: sessionUser.id, isGuest: sessionUser.isGuest } : null} />
         <ThemeProvider>
           {/* Times render in the reader's zone, the same on the server and in the browser (#381). */}
           <UserTimeZoneProvider timeZone={timeZone}>

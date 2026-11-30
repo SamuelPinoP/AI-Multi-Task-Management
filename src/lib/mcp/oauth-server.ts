@@ -49,6 +49,7 @@ import { mayConnectApps, type AccountCheck, type OAuthStore } from "@/lib/mcp/oa
 import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
 import { clientIpFrom, RATE_LIMITS, tooManyAttemptsMessage, type RateLimitRule } from "@/lib/rate-limit-core";
 import { fromThisSite } from "@/lib/same-site";
+import { actsForAnotherUser } from "@/lib/session-watch-core";
 import { sessionEndsAt } from "@/lib/session-lifetime";
 
 type Env = Record<string, string | undefined>;
@@ -369,13 +370,18 @@ export function createOAuthServer(deps: OAuthServerDeps) {
       if (!form) return oauthError("invalid_request", "Send the consent form as application/x-www-form-urlencoded.");
       const decision = form.get("decision");
       const allowWrite = form.get("write") === "on";
+      const pageUser = form.get("pageUser");
       form.delete("decision");
       form.delete("write");
+      form.delete("pageUser");
 
       const consentPath = `${OAUTH_PATHS.authorize}?${form}`;
       const user = await currentUser();
       if (!user) return seeOther(authPageHref("login", { next: consentPath }));
       if (!user.isGuest && !user.emailVerifiedAt) return seeOther(confirmEmailHref({ next: consentPath }));
+      // A consent page left open in another tab after this browser switched accounts was made for someone
+      // else (#611): it shows again, for whoever is signed in now.
+      if (actsForAnotherUser(pageUser, user.id)) return seeOther(consentPath);
 
       const origin = oauthOrigin(env, request.headers, request.url);
       const consent = await prepareConsent(form, { origin, ip: clientIpFrom(request.headers) });
