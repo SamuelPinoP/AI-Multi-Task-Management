@@ -9,6 +9,16 @@ export function uniqueName(prefix: string) {
 }
 
 /**
+ * A zone where it's midday right now, for `test.use({ timezoneId })`: today there stays today for
+ * hours, whatever the time in UTC, so a test that adds something for today, or compares event times
+ * with now, can't cross midnight halfway through (#615). Etc/GMT-N is UTC+N.
+ */
+export function middayTimeZone() {
+  const offset = 12 - new Date().getUTCHours();
+  return offset === 0 ? "Etc/UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
+}
+
+/**
  * How far below `upper`'s bottom edge `lower`'s top edge is, in px: negative while they overlap, and
  * null while either isn't on screen. Polled, it waits for a toast to finish sliding in (#597).
  */
