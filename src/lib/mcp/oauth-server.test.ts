@@ -393,6 +393,21 @@ test("guests can cancel, but Allow takes them back to the page that asks them to
   assert.equal(new URL(cancelled.headers.get("location")!).searchParams.get("error"), "access_denied");
 });
 
+test("Allow from a consent page made for someone else shows it again for whoever is signed in now (#611)", async () => {
+  // The page was left open in another tab, and this browser switched accounts since.
+  const site = setup();
+  const link = consentLink();
+  const stale = await site.server.decide(consentPost(link, { pageUser: "someone-else", decision: "allow", write: "on" }), site.as("person"));
+  assert.equal(stale.status, 303);
+  assert.equal(stale.headers.get("location"), `/oauth/authorize?${link}`);
+  assert.equal(site.codes.size, 0);
+
+  // From a page made for the person, Allow connects the app as before.
+  const own = await site.server.decide(consentPost(link, { pageUser: "person", decision: "allow" }), site.as("person"));
+  assert.ok(new URL(own.headers.get("location")!).searchParams.get("code"));
+  assert.equal(site.codes.size, 1);
+});
+
 test("Allow and Cancel work only from AI Multi's own page, and check the link again", async () => {
   const site = setup();
   const elsewhere: Array<Record<string, string>> = [{ "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }, { origin: "https://evil.example", host: "ai-multi.example" }, {}];

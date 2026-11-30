@@ -107,6 +107,26 @@ test("after logging in from a guest workspace in one tab, another tab of the gue
   await expect(other.getByText("You logged in from another tab.")).toHaveCount(0);
 });
 
+test("after logging out in one tab, the Planner left open in another creates no task in the guest workspace", async ({ context, page, isMobile }) => {
+  test.skip(isMobile, "The same form on every screen.");
+  await signUpAndLogIn(page, "Planner tabs");
+  // A recent note makes a suggestion that creates a task (src/lib/smart-planner.ts).
+  const note = uniqueName("Planner note");
+  expect((await page.request.post("/api/notes", { data: { title: note, content: "" } })).status()).toBe(201);
+  const other = await context.newPage();
+  await other.goto("/planner");
+  const suggestion = other.getByRole("article").filter({ hasText: `Turn note into action: ${note}` });
+  await expect(suggestion).toBeVisible();
+
+  await logOut(page);
+  await expect(other.getByText("You logged out in another tab.")).toBeVisible();
+  // The planner saves with a form of its own, not the API.
+  const sent = other.waitForResponse((response) => response.request().method() === "POST" && Boolean(response.request().headers()["next-action"]));
+  await suggestion.getByRole("button", { name: "Create task" }).click();
+  await sent;
+  expect(await savedFor(`Action from note: ${note}`)).toEqual([]);
+});
+
 test("the API answers a request from a page made for someone else as signed out, and others as before", async ({ page, isMobile }) => {
   test.skip(isMobile, "No screen is involved.");
   await signUpAndLogIn(page, "Page user");

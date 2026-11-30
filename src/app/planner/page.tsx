@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { Priority, Recurrence, TaskStatus } from "@prisma/client";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { requirePageUser } from "@/lib/auth";
+import { actsForAnotherUser } from "@/lib/session-watch-core";
 import { createActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhereForProject } from "@/lib/project-access";
@@ -23,6 +24,8 @@ async function createTaskFromSuggestion(formData: FormData) {
   "use server";
 
   const user = await requirePageUser();
+  // A planner left open in another tab after this browser logged out or in was made for someone else (#611).
+  if (actsForAnotherUser(String(formData.get("pageUser") ?? ""), user.id)) return;
   const title = String(formData.get("title") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
   const priorityInput = String(formData.get("priority") ?? "NONE");
@@ -58,7 +61,7 @@ function StatCard({ label, value }: { label: string; value: number }) {
   );
 }
 
-function SuggestionCard({ suggestion }: { suggestion: PlannerSuggestion }) {
+function SuggestionCard({ suggestion, pageUserId }: { suggestion: PlannerSuggestion; pageUserId: string }) {
   return (
     <article className="rounded-2xl border border-line bg-surface p-4 shadow-card transition hover:-translate-y-0.5 hover:shadow-raised">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -75,6 +78,7 @@ function SuggestionCard({ suggestion }: { suggestion: PlannerSuggestion }) {
           {suggestion.actionHref ? <Link href={suggestion.actionHref} className={uiButtonClass}>Open</Link> : null}
           {suggestion.canCreateTask ? (
             <form action={createTaskFromSuggestion}>
+              <input type="hidden" name="pageUser" value={pageUserId} />
               <input type="hidden" name="title" value={suggestion.suggestedTaskTitle ?? suggestion.title} />
               <input type="hidden" name="description" value={suggestion.suggestedTaskDescription ?? suggestion.reason} />
               <input type="hidden" name="priority" value={suggestion.priority} />
@@ -140,7 +144,7 @@ export default async function PlannerPage({ searchParams }: { searchParams: Prom
                 {section.suggestions.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-zinc-300 p-5 text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">No recommendations in this section right now.</div>
                 ) : (
-                  <div className="space-y-3">{section.suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} />)}</div>
+                  <div className="space-y-3">{section.suggestions.map((suggestion) => <SuggestionCard key={suggestion.id} suggestion={suggestion} pageUserId={user.id} />)}</div>
                 )}
               </section>
             ))}
