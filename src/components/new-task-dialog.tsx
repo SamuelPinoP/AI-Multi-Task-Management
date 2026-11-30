@@ -2,7 +2,8 @@
 
 import { CalendarDays, ChevronDown, ChevronRight, Flag, Repeat, Tag, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { SessionEndedText } from "@/components/session-ended-text";
 import { DueDatePicker, dueDayName } from "@/components/tasks/due-date-picker";
 import { LabelChip } from "@/components/tasks/label-chip";
 import { LabelPicker } from "@/components/tasks/label-picker";
@@ -16,6 +17,8 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { dropDraft, keepDraft, readDraft, useDraftClaim } from "@/lib/local-drafts";
+import { keptNewTask, NEW_TASK_BOX, type KeptNewTask } from "@/lib/local-drafts-core";
 import { PRIORITY_MENU_ORDER, priorityLabels, type Priority } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
@@ -53,6 +56,12 @@ function StatusDot({ status }: { status: TaskStatus }) {
  * the Tasks page. A title of any length, a description, then a button for
  * each property; every one can stay empty. A first click outside an open
  * menu closes only the menu; another click outside closes the pop-up.
+ *
+ * What's written stays in the browser until the task is created (#619): a
+ * page that goes away with the pop-up open (the tab closed or reloaded, the
+ * session ended) opens it again with everything, and closing it with Esc or a
+ * click outside keeps it for the next New task. Cancel drops it. One tab of a
+ * browser keeps it at a time.
  */
 export function NewTaskDialog({
   open,
@@ -79,25 +88,109 @@ export function NewTaskDialog({
   const [createMore, setCreateMore] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Creating failed because the session ended (#619): it says so, with a way to log in again.
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [openedWith, setOpenedWith] = useState<string | null>(null);
   const allLabels = useLabels();
+
+  // The browser's copy of what's written (#619): `keeping` once this tab holds it, `restored` while the
+  // fields show what it brought back. Cancel and Create task drop it as the pop-up closes.
+  const { claim, release } = useDraftClaim(NEW_TASK_BOX);
+  const [keeping, setKeeping] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const dropOnClose = useRef(false);
+
+  function startFrom(start: NewTaskDraft | undefined) {
+    setTitle(start?.title ?? "");
+    setDescription("");
+    setStatus("TODO");
+    setPriority(start?.priority ?? "NONE");
+    setProjectId(start?.projectId ?? "");
+    setAssigneeId(start?.projectId ? (start.assigneeId ?? "") : "");
+    setLabelIds(start?.labelIds ?? []);
+    setDueDate(start?.dueDate ?? "");
+    setRecurrence("NONE");
+    setError(null);
+    setSessionEnded(false);
+    setRestored(false);
+  }
 
   // Each time it opens, it starts from its draft: empty, or in the project it was opened from.
   const openKey = open ? JSON.stringify(draft ?? {}) : null;
   if (openKey !== openedWith) {
     setOpenedWith(openKey);
-    if (openKey !== null) {
-      setTitle(draft?.title ?? "");
-      setDescription("");
-      setStatus("TODO");
-      setPriority(draft?.priority ?? "NONE");
-      setProjectId(draft?.projectId ?? "");
-      setAssigneeId(draft?.projectId ? (draft.assigneeId ?? "") : "");
-      setLabelIds(draft?.labelIds ?? []);
-      setDueDate(draft?.dueDate ?? "");
-      setRecurrence("NONE");
-      setError(null);
+    if (openKey !== null) startFrom(draft);
+  }
+
+  // Unless this browser kept what was written last time, which comes back.
+  const restore = useEffectEvent((kept: KeptNewTask) => {
+    setTitle(kept.title.slice(0, TASK_TITLE_MAX));
+    setDescription(kept.description);
+    setStatus(kept.status in statusLabels ? (kept.status as TaskStatus) : "TODO");
+    setPriority(kept.priority in priorityLabels ? (kept.priority as Priority) : "NONE");
+    setProjectId(kept.projectId);
+    setAssigneeId(kept.projectId ? kept.assigneeId : "");
+    setLabelIds(kept.labelIds);
+    setDueDate(kept.dueDate);
+    setRecurrence(kept.recurrence in recurrenceLabels ? (kept.recurrence as Recurrence) : "NONE");
+    setRestored(true);
+  });
+  useEffect(() => {
+    if (!open) return;
+    dropOnClose.current = false;
+    let cancelled = false;
+    void claim().then((mine) => {
+      // Open in another tab of this browser: this one works as before, keeping nothing.
+      if (cancelled || !mine) return;
+      const kept = readDraft(NEW_TASK_BOX, keptNewTask);
+      if (kept) restore(kept);
+      setKeeping(true);
+    });
+    return () => {
+      cancelled = true;
+      setKeeping(false);
+      release();
+    };
+  }, [open, claim, release]);
+
+  // The page went away with the pop-up open, so this one opens it again (when no other tab has).
+  const reopen = useEffectEvent(() => onOpenChange(true));
+  useEffect(() => {
+    if (!readDraft(NEW_TASK_BOX, keptNewTask)?.open) return;
+    let cancelled = false;
+    void claim().then((mine) => {
+      if (!cancelled && mine) reopen();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [claim]);
+
+  // Every change is kept, with whether the pop-up is open; closing it with Esc or a click outside keeps it.
+  useEffect(() => {
+    if (!keeping) return;
+    if (!open && dropOnClose.current) {
+      dropDraft(NEW_TASK_BOX);
+      return;
     }
+    if (!title.trim() && !description.trim()) {
+      dropDraft(NEW_TASK_BOX);
+      return;
+    }
+    const kept: KeptNewTask = { title, description, status, priority, projectId, assigneeId, labelIds, dueDate, recurrence, open };
+    keepDraft(NEW_TASK_BOX, kept);
+  }, [keeping, open, title, description, status, priority, projectId, assigneeId, labelIds, dueDate, recurrence]);
+
+  /** Discard: what was brought back goes, and the pop-up starts over. */
+  function discardRestored() {
+    startFrom(draft);
+    titleRef.current?.focus();
+  }
+
+  /** Cancel, or the task created: nothing to keep. */
+  function closeAndDrop() {
+    dropOnClose.current = true;
+    onOpenChange(false);
   }
 
   useEffect(() => {
@@ -149,6 +242,7 @@ export function NewTaskDialog({
     if (saving) return;
     setSaving(true);
     setError(null);
+    setSessionEnded(false);
     try {
       const response = await fetch("/api/tasks", {
         method: "POST",
@@ -166,8 +260,13 @@ export function NewTaskDialog({
         }),
       });
       const body = (await response.json().catch(() => null)) as { id?: string; error?: string } | null;
+      if (response.status === 401) {
+        // The browser keeps what's written, and this pop-up opens again after logging in (#619).
+        setSessionEnded(true);
+        return;
+      }
       if (!response.ok || !body?.id) {
-        // A guest past their tasks gets the sign-up pop-up in place of this one (#458).
+        // A guest past their tasks gets the sign-up pop-up in place of this one (#458), which keeps what's written.
         if (openGuestSignupFor(body)) {
           onOpenChange(false);
           return;
@@ -186,9 +285,10 @@ export function NewTaskDialog({
         // Keep the properties for the next one; clear what's written.
         setTitle("");
         setDescription("");
+        setRestored(false);
         titleRef.current?.focus();
       } else {
-        onOpenChange(false);
+        closeAndDrop();
       }
     } catch {
       setError("Could not create the task. Check your connection and try again.");
@@ -245,6 +345,14 @@ export function NewTaskDialog({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
+            {restored ? (
+              <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[0.8125rem] text-muted">
+                Restored the task you were writing.
+                <button type="button" onClick={discardRestored} className="font-semibold text-accent underline-offset-2 hover:underline">
+                  Discard
+                </button>
+              </p>
+            ) : null}
             <label htmlFor="new-task-title" className="sr-only">
               Title
             </label>
@@ -252,7 +360,10 @@ export function NewTaskDialog({
               id="new-task-title"
               ref={titleRef}
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                setRestored(false);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
                   event.preventDefault();
@@ -271,7 +382,10 @@ export function NewTaskDialog({
             <textarea
               id="new-task-description"
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => {
+                setDescription(event.target.value);
+                setRestored(false);
+              }}
               rows={3}
               placeholder="Add a description…"
               className="mt-2 block min-h-20 w-full resize-none bg-transparent text-[0.9375rem] leading-6 text-ink outline-none [field-sizing:content] placeholder:text-muted"
@@ -369,7 +483,11 @@ export function NewTaskDialog({
                 </Chip>
               </PropertyPicker>
             </div>
-            {error ? (
+            {sessionEnded ? (
+              <p role="alert" className="pb-3 text-sm text-danger">
+                <SessionEndedText action="create the task" />
+              </p>
+            ) : error ? (
               <p role="alert" className="pb-3 text-sm text-danger">
                 {error}
               </p>
@@ -386,7 +504,7 @@ export function NewTaskDialog({
               Create more
             </label>
             <span className="flex-1" />
-            <button type="button" onClick={() => onOpenChange(false)} disabled={saving} className={cn(uiButtonClass, "px-3 py-1.5")}>
+            <button type="button" onClick={closeAndDrop} disabled={saving} className={cn(uiButtonClass, "px-3 py-1.5")}>
               Cancel
             </button>
             <button type="submit" disabled={saving} className={cn(uiPrimaryButtonClass, "px-3 py-1.5")}>

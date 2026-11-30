@@ -130,6 +130,23 @@ export async function sessionUserId(context: BrowserContext) {
   return rows[0].userId;
 }
 
+/**
+ * Ends this browser's session as Log out of other devices does from elsewhere, or 30 days unused: the cookie
+ * stays, the session is gone, and the API answers 401 (#618, #619).
+ */
+export async function endSession(context: BrowserContext) {
+  const cookie = (await context.cookies()).find((item) => item.name === "ai_multi_task_session");
+  expect(cookie, "session cookie").toBeTruthy();
+  await queryDatabase(`DELETE FROM "Session" WHERE token = $1`, [createHash("sha256").update(cookie!.value).digest("hex")]);
+}
+
+/** Logs in on the log-in page that's open, with an email or username. */
+export async function logIn(page: Page, login: string, password: string) {
+  await page.getByLabel("Email or username").fill(login);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Log in" }).click();
+}
+
 /** Whether a user, guest workspace or account, is still in the database. */
 export async function userExists(id: string) {
   const { rows } = await queryDatabase(`SELECT 1 FROM "User" WHERE id = $1`, [id]);

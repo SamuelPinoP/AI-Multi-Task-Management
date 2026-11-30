@@ -6,6 +6,7 @@ import { uiButtonClass } from "@/components/ui";
 import { PAGE_USER_HEADER } from "@/lib/auth-constants";
 import { cn } from "@/lib/cn";
 import { pageAfterGuestLogin } from "@/lib/login-core";
+import { getPageUserId, setPageUserId } from "@/lib/page-user";
 import {
   isOwnApiRequest,
   readAnnouncement,
@@ -17,8 +18,7 @@ import {
   type SessionNotice,
 } from "@/lib/session-watch-core";
 
-// Who this page was made for, which its requests to the API say, and what the banner says.
-let pageUserId: string | null = null;
+// What the banner says. Who this page was made for, which its requests to the API say, is in @/lib/page-user.
 let notice: SessionNotice | null = null;
 const noticeListeners = new Set<() => void>();
 
@@ -37,6 +37,7 @@ function subscribeNotice(listener: () => void) {
 
 /** The header saying who the page was made for, for a request to `url` that doesn't go through fetch. */
 export function pageUserHeadersFor(url: string): Record<string, string> {
+  const pageUserId = getPageUserId();
   return pageUserId && isOwnApiRequest(url, window.location.href) ? { [PAGE_USER_HEADER]: pageUserId } : {};
 }
 
@@ -71,11 +72,11 @@ export function SessionWatch({ user }: { user: PageUser }) {
   // A layout effect, so it's in place before the page's own effects load their data.
   useLayoutEffect(() => {
     if (!pageId) return;
-    pageUserId = pageId;
+    setPageUserId(pageId);
     const undo = sendPageUserWithFetch();
     return () => {
       undo();
-      pageUserId = null;
+      setPageUserId(null);
     };
   }, [pageId]);
 

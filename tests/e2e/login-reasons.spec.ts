@@ -1,26 +1,11 @@
-import { createHash } from "node:crypto";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { queryDatabase, signUpAndLogIn } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { endSession, logIn, signUpAndLogIn } from "./helpers";
 
 // #618: a link into the app opened signed out, and a session that ended while the app was open, both
 // open the log-in page, which says why in one line and comes back to the page after logging in.
 
 const LINK_LINE = "Log in to open this page.";
 const ENDED_LINE = "Your session ended. Log in again to continue.";
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-
-/** Ends this browser's session as Log out of other devices does from elsewhere: the cookie stays, the session is gone. */
-async function endSession(context: BrowserContext) {
-  const cookie = (await context.cookies()).find((item) => item.name === "ai_multi_task_session");
-  expect(cookie, "session cookie").toBeTruthy();
-  await queryDatabase(`DELETE FROM "Session" WHERE token = $1`, [sha256(cookie!.value)]);
-}
-
-async function logIn(page: Page, email: string, password: string) {
-  await page.getByLabel("Email or username").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Log in" }).click();
-}
 
 test("a link opened signed out says to log in to open the page, then opens it", async ({ page, context }) => {
   const { email, password } = await signUpAndLogIn(page, "E2E login reason");

@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { decodeDraft, DRAFT_MAX_AGE_MS, draftKey, draftKeysToDrop, encodeDraft, keptNewTask, keptNote, keptText } from "./local-drafts-core";
+
+const now = Date.UTC(2026, 10, 30, 12);
+
+test("a key names the account and the box, so one account never reads another's (#619)", () => {
+  assert.equal(draftKey("user-1", "note:abc"), "ai-multi:draft:user-1:note:abc");
+  assert.notEqual(draftKey("user-1", "ai-message"), draftKey("user-2", "ai-message"));
+});
+
+test("what's kept comes back as it was written, until it's a week old", () => {
+  const raw = encodeDraft({ title: "Plan", content: "Draft" }, now);
+  assert.deepEqual(decodeDraft(raw, now), { title: "Plan", content: "Draft" });
+  assert.deepEqual(decodeDraft(raw, now + DRAFT_MAX_AGE_MS), { title: "Plan", content: "Draft" });
+  assert.equal(decodeDraft(raw, now + DRAFT_MAX_AGE_MS + 1), null);
+});
+
+test("nothing, or something unreadable, reads as nothing", () => {
+  assert.equal(decodeDraft(null, now), null);
+  assert.equal(decodeDraft("", now), null);
+  assert.equal(decodeDraft("{not json", now), null);
+  assert.equal(decodeDraft(JSON.stringify("text"), now), null);
+  assert.equal(decodeDraft(JSON.stringify({ value: "no date" }), now), null);
+  assert.equal(decodeDraft(JSON.stringify({ savedAt: "yesterday", value: "x" }), now), null);
+});
+
+test("expired and unreadable text goes, and logging out takes only that account's", () => {
+  const store: Record<string, string> = {
+    [draftKey("a", "ai-message")]: encodeDraft("Ask later", now),
+    [draftKey("a", "note:1")]: encodeDraft({ title: "", content: "x", projectId: "" }, now - DRAFT_MAX_AGE_MS - 1),
+    [draftKey("b", "ai-message")]: encodeDraft("Someone else's", now),
+    [draftKey("b", "task-comment:9")]: "broken",
+    "ai-multi:chat-size": "{}",
+    "theme": "dark",
+  };
+  const read = (key: string) => store[key] ?? null;
+  const keys = Object.keys(store);
+  assert.deepEqual(draftKeysToDrop(keys, read, now), [draftKey("a", "note:1"), draftKey("b", "task-comment:9")]);
+  assert.deepEqual(draftKeysToDrop(keys, read, now, "a"), [draftKey("a", "ai-message"), draftKey("a", "note:1"), draftKey("b", "task-comment:9")]);
+  // An id that starts another's doesn't take that one's text.
+  assert.deepEqual(draftKeysToDrop([draftKey("ab", "ai-message")], () => encodeDraft("x", now), now, "a"), []);
+});
+
+test("text is kept only when it's more than spaces", () => {
+  assert.equal(keptText("Plan my week"), "Plan my week");
+  assert.equal(keptText("  \n "), null);
+  assert.equal(keptText(42), null);
+});
+
+test("a note's fields come back only whole", () => {
+  assert.deepEqual(keptNote({ title: "T", content: "C", projectId: "" }), { title: "T", content: "C", projectId: "" });
+  assert.equal(keptNote({ title: "T", content: null, projectId: "" }), null);
+  assert.equal(keptNote("T"), null);
+});
+
+test("the New task pop-up comes back only with its fields whole and something written", () => {
+  const fields = {
+    title: "Call the venue",
+    description: "",
+    status: "TODO",
+    priority: "NONE",
+    projectId: "",
+    assigneeId: "",
+    labelIds: ["l1"],
+    dueDate: "",
+    recurrence: "NONE",
+    open: true,
+  };
+  assert.deepEqual(keptNewTask(fields), fields);
+  assert.deepEqual(keptNewTask({ ...fields, title: " ", description: "Details" }), { ...fields, title: " ", description: "Details" });
+  assert.equal(keptNewTask({ ...fields, title: " " }), null);
+  assert.equal(keptNewTask({ ...fields, labelIds: [1] }), null);
+  assert.equal(keptNewTask({ ...fields, open: "yes" }), null);
+  assert.equal(keptNewTask({ ...fields, dueDate: undefined }), null);
+});

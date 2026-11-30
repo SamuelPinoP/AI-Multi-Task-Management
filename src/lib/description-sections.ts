@@ -100,6 +100,12 @@ export function serializeDescription({ intro, sections }: Description) {
   return blocks.join("\n\n");
 }
 
+/** `description` with `intro` as the text before its sections. A plain one stays plain text, trimmed. */
+export function descriptionWithIntro(description: string, intro: string) {
+  const { sections } = parseDescription(description);
+  return sections.length ? serializeDescription({ intro, sections }) : intro.trim();
+}
+
 /**
  * `body` with its checklist item on line `line` (1-based, as Markdown positions count) ticked or
  * not; null when that line isn't a checklist item.

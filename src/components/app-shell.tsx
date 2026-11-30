@@ -72,6 +72,7 @@ import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
+import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { calendarNavItem } from "@/lib/calendar-view";
@@ -705,7 +706,8 @@ function AccountMenu({
   const [leaving, setLeaving] = useState(false);
   const displayName = user.isGuest ? "Guest" : user.name || user.email;
   const logOut = () => {
-    // Saved offline copies go before the session does.
+    // Saved offline copies, and text this account typed and didn't save (#619), go before the session does.
+    dropAccountDrafts();
     void clearOfflineData().finally(() => logoutForm.current?.requestSubmit());
   };
 

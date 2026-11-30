@@ -16,11 +16,14 @@ import {
   type ChatTurn,
 } from "@/lib/ai/chat-client";
 import { chatsPastLimit, type ChatSummary, type StoredChat } from "@/lib/ai/chat-history-core";
+import { sessionEndedMessage } from "@/components/session-ended-text";
 import { toast } from "@/components/ui/toaster";
 import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import type { AiDock } from "@/lib/ai/dock";
 import { AI_NOTICE_VERSION } from "@/lib/ai/notice";
 import type { ProposalView } from "@/lib/ai/proposals";
+import { useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
+import { AI_MESSAGE_BOX, keptText } from "@/lib/local-drafts-core";
 
 /**
  * A conversation with the assistant. Each person's latest chats are stored on the server (#452);
@@ -187,6 +190,11 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
   const opening = useRef(new Set<string>());
   const streams = useRef(new Set<AbortController>());
 
+  // A message written and not sent stays in the browser for this account, and is back in the box (the bar's and
+  // the AI page's) when the tab opens again; sending it clears it (#619).
+  useRestoreDraft(enabled ? AI_MESSAGE_BOX : null, keptText, (kept) => setDraft((current) => current || kept));
+  useKeepDraft(enabled ? AI_MESSAGE_BOX : null, draft.trim() ? draft : null);
+
   // Leaving the app (a full navigation, logging out) stops any answer still arriving.
   useEffect(() => {
     const open = streams.current;
@@ -304,7 +312,14 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
             setNotice({ open: true, agreeing: false, error: null });
             return;
           }
-          const error = response.status === 404 ? CHAT_GONE_MESSAGE : (body?.error ?? "Something went wrong. Try again in a moment.");
+          // The session ended: the question goes back in the box, which keeps it for after logging in again (#619).
+          if (response.status === 401) setDraft((current) => current || question);
+          const error =
+            response.status === 401
+              ? sessionEndedMessage("send it")
+              : response.status === 404
+                ? CHAT_GONE_MESSAGE
+                : (body?.error ?? "Something went wrong. Try again in a moment.");
           update((answer) => ({ ...answer, done: true, error }));
           return;
         }
