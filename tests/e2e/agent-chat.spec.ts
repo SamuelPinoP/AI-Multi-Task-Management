@@ -77,13 +77,28 @@ async function agreedAccount(browser: import("@playwright/test").Browser, label:
   return account;
 }
 
-async function latestRun(email: string) {
+/** The ids of the runs logged for the person so far. */
+async function runIds(email: string) {
+  const { rows } = await queryDatabase<{ id: string }>(
+    `SELECT r.id FROM "AgentRun" r JOIN "User" u ON u.id = r."userId" WHERE u.email = $1`,
+    [email],
+  );
+  return rows.map((row) => row.id);
+}
+
+/**
+ * The run a request logged: the person's one run that isn't among `earlier`, their runIds() from just
+ * before it. Found by id, never as the newest row: the app dates a run by the server's clock when the
+ * message arrives, and a row a test inserts by the database's clock, which can read ahead of it (#612).
+ */
+async function newRun(email: string, earlier: string[]) {
   const { rows } = await queryDatabase(
     `SELECT r.outcome, r.provider, r.model, r."toolCalls", r."modelRequests", r."validationFailures", r."inputTokens", r."outputTokens", r."latencyMs"
        FROM "AgentRun" r JOIN "User" u ON u.id = r."userId"
-      WHERE u.email = $1 ORDER BY r."createdAt" DESC LIMIT 1`,
-    [email],
+      WHERE u.email = $1 AND r.id <> ALL($2::text[])`,
+    [email, earlier],
   );
+  expect(rows, "the runs the request logged").toHaveLength(1);
   return rows[0];
 }
 
@@ -124,7 +139,7 @@ test("nothing is sent for people who are signed out, guests, or haven't agreed t
   const before = await me.post("/api/agent/chat", { data: { message: "Hi" } });
   expect(before.status()).toBe(403);
   expect(((await before.json()) as { code: string }).code).toBe("notice_required");
-  expect(await latestRun(myEmail)).toBeUndefined();
+  expect(await runIds(myEmail)).toEqual([]);
 });
 
 test("agreeing needs the notice's current version, and can be withdrawn", async () => {
@@ -159,6 +174,7 @@ test("invalid requests are refused before anything runs", async () => {
 });
 
 test("answers from the person's own tasks, never anyone else's, and logs the run", async () => {
+  const earlier = await runIds(myEmail);
   const events = await ask(me, "What's on my plate? list_open_tasks");
   expect(events[0]).toMatchObject({ type: "start", mode: "agent", model: "fake" });
   expect(events.find((event) => event.type === "tool")).toEqual({ type: "tool", name: "list_open_tasks", label: "Checking your open tasks" });
@@ -176,30 +192,33 @@ test("answers from the person's own tasks, never anyone else's, and logs the run
   expect(done).toMatchObject({ type: "done", outcome: "ANSWERED" });
   expect(done.allowance.user.used).toBe(2);
 
-  const run = await latestRun(myEmail);
+  const run = await newRun(myEmail, earlier);
   expect(run).toMatchObject({ outcome: "ANSWERED", provider: "fake", model: "fake", toolCalls: ["list_open_tasks"], modelRequests: 2, validationFailures: 0 });
   expect(run.inputTokens).toBeGreaterThan(0);
   expect(run.latencyMs).toBeGreaterThanOrEqual(0);
 });
 
 test("invalid tool arguments go back to the model and never reach the database", async () => {
+  const earlier = await runIds(myEmail);
   const events = await ask(me, 'list_events {"from":"tomorrow","to":"2026-11-16"}');
   expect(events.some((event) => event.type === "tool")).toBe(false);
   expect(answerText(events)).toContain("list_events failed: Invalid arguments.");
   expect(events.at(-1)).toMatchObject({ type: "done", outcome: "ANSWERED" });
-  expect(await latestRun(myEmail)).toMatchObject({ toolCalls: ["list_events"], validationFailures: 1 });
+  expect(await newRun(myEmail, earlier)).toMatchObject({ toolCalls: ["list_events"], validationFailures: 1 });
 });
 
 test("a rate-limited provider: the person is told, and the planner answers", async () => {
+  const earlier = await runIds(myEmail);
   const events = await ask(me, "[429] What should I do first?");
   expect(events.map((event) => event.type)).toEqual(["start", "notice", "sources", "text", "done"]);
   expect(events[1]).toMatchObject({ type: "notice", reason: "rate_limited" });
   expect(answerText(events)).toContain(myTask);
   expect(events.at(-1)).toMatchObject({ type: "done", outcome: "RATE_LIMITED" });
-  expect(await latestRun(myEmail)).toMatchObject({ outcome: "RATE_LIMITED", modelRequests: 1 });
+  expect(await newRun(myEmail, earlier)).toMatchObject({ outcome: "RATE_LIMITED", modelRequests: 1 });
 });
 
 test("on the free tier, a request from the EEA, Switzerland or the UK gets the planner and sends nothing", async () => {
+  const earlier = await runIds(myEmail);
   // Vercel sets this header from the connection; the local server takes it as given.
   const response = await me.post("/api/agent/chat", {
     data: { message: "list_open_tasks" },
@@ -214,19 +233,22 @@ test("on the free tier, a request from the EEA, Switzerland or the UK gets the p
   expect(events.some((event) => event.type === "tool")).toBe(false);
   expect(answerText(events)).toContain(myTask);
   expect(events.at(-1)).toMatchObject({ type: "done", outcome: "REGION" });
-  expect(await latestRun(myEmail)).toMatchObject({ outcome: "REGION", provider: null, modelRequests: 0 });
+  expect(await newRun(myEmail, earlier)).toMatchObject({ outcome: "REGION", provider: null, modelRequests: 0 });
 });
 
 test("once today's allowance is used, the planner answers and says when it comes back", async () => {
   const before = await ask(me, "Hello");
   const remaining = (before.at(-1) as ChatEvent & { allowance: Allowance }).allowance.user.remaining;
   const filler = `e2e-agent-${randomUUID()}`;
+  // Dated a minute ahead, far more than the database's clock reads ahead of the server's (#612), so
+  // a check that took the newest run would read the filler every time, not now and then.
   await queryDatabase(
     `INSERT INTO "AgentRun" (id, "userId", outcome, "modelRequests", "latencyMs", "createdAt")
-     SELECT $1, id, 'ANSWERED', $2, 0, now() AT TIME ZONE 'utc' FROM "User" WHERE email = $3`,
+     SELECT $1, id, 'ANSWERED', $2, 0, now() AT TIME ZONE 'utc' + interval '1 minute' FROM "User" WHERE email = $3`,
     [filler, remaining, myEmail],
   );
   try {
+    const earlier = await runIds(myEmail);
     const sent = new Date();
     const events = await ask(me, "list_open_tasks");
     expect(events[0]).toMatchObject({ type: "start", mode: "planner", reason: "user_limit" });
@@ -235,7 +257,7 @@ test("once today's allowance is used, the planner answers and says when it comes
     expect(events.some((event) => event.type === "tool")).toBe(false);
     expect(answerText(events)).toContain(myTask);
     expect(events.at(-1)).toMatchObject({ type: "done", outcome: "USER_LIMIT" });
-    expect(await latestRun(myEmail)).toMatchObject({ outcome: "USER_LIMIT", provider: null, model: null, modelRequests: 0 });
+    expect(await newRun(myEmail, earlier)).toMatchObject({ outcome: "USER_LIMIT", provider: null, model: null, modelRequests: 0 });
   } finally {
     await queryDatabase(`DELETE FROM "AgentRun" WHERE id = $1`, [filler]);
   }
@@ -252,6 +274,7 @@ test("task stats: the database counts the person's tasks per project, never anot
     expect(task.status()).toBe(201);
   }
 
+  const earlier = await runIds(myEmail);
   const events = await ask(me, "How am I doing? task_stats");
   expect(events.find((event) => event.type === "tool")).toEqual({ type: "tool", name: "task_stats", label: "Counting your tasks" });
   // The fake model lists each group with its percent done: 1 of the project's 3 tasks, and the
@@ -260,7 +283,7 @@ test("task stats: the database counts the person's tasks per project, never anot
   expect(text).toBe(`task_stats found 2: ${name} (33%); No project (0%)`);
   const sources = events.find((event) => event.type === "sources")?.items as Array<{ title: string; href: string }>;
   expect(sources.map((source) => [source.title, source.href])).toEqual([[name, `/projects/${projectId}`]]);
-  expect(await latestRun(myEmail)).toMatchObject({ outcome: "ANSWERED", toolCalls: ["task_stats"], modelRequests: 2, validationFailures: 0 });
+  expect(await newRun(myEmail, earlier)).toMatchObject({ outcome: "ANSWERED", toolCalls: ["task_stats"], modelRequests: 2, validationFailures: 0 });
 });
 
 // Chat history (#452): each test has accounts of its own, so the chats above don't count.
