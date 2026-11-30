@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
 
 // The Privacy Policy and Terms of Service must open signed out: Google's reviewers and new visitors read them (#358).
-const publicPaths = new Set(["/", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email", "/privacy", "/terms"]);
+// Old /logout links only go Home (src/app/logout/route.ts), so they open signed out too, never on the log-in page.
+const publicPaths = new Set(["/", "/login", "/logout", "/signup", "/forgot-password", "/reset-password", "/verify-email", "/privacy", "/terms"]);
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

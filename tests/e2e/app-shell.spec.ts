@@ -46,11 +46,13 @@ test("Account menu switches the theme, a reload keeps it, and logs out", async (
   await page.reload();
   await expect(page.locator("html")).toHaveClass(/dark/);
 
-  // A guest workspace has no password, so leaving it asks first (#458).
+  // A guest workspace has no password, so leaving it asks first (#458). Then, like any signed-out
+  // visitor (#544), a new guest workspace opens, with the sample content this one didn't have.
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
   await page.getByRole("dialog", { name: "Leave the guest workspace?" }).getByRole("button", { name: "Leave" }).click();
-  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
+  await expectHome(page);
 });
 
 // The legal documents left a guest's Home for the settings menu (#545), so a guest, who has no Account

@@ -91,8 +91,10 @@ test("a new account waits on Check your email until its link is opened, then car
 
 test("logging in before confirming leads to Check your email, and only with the right password", async ({ page }) => {
   const { email, username, password } = await signUpAndLogIn(page, "E2E login first", { confirmEmail: false });
+  // "Want to use another account? Log out" lands in a guest workspace, like any signed-out visitor (#544).
   await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/login\?error=logged-out$/);
+  await expectHome(page);
+  await page.goto("/login");
 
   // A wrong password gets the usual answer: nothing about the account.
   await page.getByLabel("Email or username").fill(username);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authPageHref, confirmEmailHref, invitationHref } from "./auth-links";
+import { authPageHref, confirmEmailHref, invitationHref, pageAfterLogout } from "./auth-links";
 
 test("links to the bare page when there is nothing to keep", () => {
   assert.equal(authPageHref("login"), "/login");
@@ -20,6 +20,17 @@ test("puts the error first, so the page reads it like before", () => {
 test("sends existing accounts to log in and new addresses to sign up, then to the invitations", () => {
   assert.equal(invitationHref("sam@example.com", true), "/login?email=sam%40example.com&next=%2Fprojects");
   assert.equal(invitationHref("new@example.com", false), "/signup?email=new%40example.com&next=%2Fprojects");
+});
+
+test("logging out lands in a guest workspace on Home, or with guest workspaces off on the log-in page", () => {
+  assert.equal(pageAfterLogout("/", true), "/");
+  assert.equal(pageAfterLogout("/", false), "/login?error=logged-out");
+});
+
+test("logging out goes where Switch accounts asks, guest workspaces on or off", () => {
+  const switchAccounts = authPageHref("login", { error: "logged-out", email: "sam@example.com", next: "/projects" });
+  assert.equal(pageAfterLogout(switchAccounts, true), switchAccounts);
+  assert.equal(pageAfterLogout(switchAccounts, false), switchAccounts);
 });
 
 test("the Check your email page keeps where to continue, and says how a link went (#350)", () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { confirmationLink, continueAsGuest, expectHome, openAccountMenu, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { confirmationLink, continueAsGuest, expectHome, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 /*
  * Guest mode (#458): a guest workspace holds 5 tasks, 2 events, 3 notes and 1 project of its own,
@@ -129,8 +129,9 @@ test("guests can't invite people or link a calendar, and the AI asks them to sig
   await expect(dialog).toBeVisible();
 });
 
-test("leaving a guest workspace asks first", async ({ page }) => {
+test("leaving a guest workspace asks first, then starts a new one", async ({ page, context }) => {
   await continueAsGuest(page);
+  const guest = await sessionUserId(context);
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
   const confirm = page.getByRole("dialog", { name: "Leave the guest workspace?" });
@@ -145,7 +146,12 @@ test("leaving a guest workspace asks first", async ({ page }) => {
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
   await page.getByRole("dialog", { name: "Leave the guest workspace?" }).getByRole("button", { name: "Leave" }).click();
-  await expect(page).toHaveURL(/\/login/);
+  // Like any signed-out visitor (#544): a new guest workspace on Home, with its sample content, not the
+  // log-in page. The one left behind can't be opened again.
+  await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
+  await expectHome(page);
+  await expect(page).toHaveURL(/\/$/);
+  expect(await sessionUserId(context)).not.toBe(guest);
 });
 
 test("a guest can open the sign-up and log-in pages", async ({ page }) => {

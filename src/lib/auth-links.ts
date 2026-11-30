@@ -26,6 +26,18 @@ export function authPageHref(page: "login" | "signup", { error, retry, email, ne
   return query ? `/${page}?${query}` : `/${page}`;
 }
 
+/**
+ * Where logging out lands, given the page the form asked for (already checked, "/" when none).
+ * "Switch accounts?" asks to reopen the log-in page for the invited address. Otherwise it's Home,
+ * which puts every signed-out visitor in a new guest workspace (#544), never on a log-in form they
+ * didn't ask for. With guest workspaces off, Home would send a browser that has signed in to the
+ * log-in page anyway, so it goes there directly and says the log-out worked.
+ */
+export function pageAfterLogout(next: string, guestsEnabled: boolean) {
+  if (next !== "/") return next;
+  return guestsEnabled ? "/" : authPageHref("login", { error: "logged-out" });
+}
+
 /** The page that waits for the email to be confirmed (#350); `next` is where it continues after. */
 export const CONFIRM_EMAIL_PATH = "/verify-email";
 

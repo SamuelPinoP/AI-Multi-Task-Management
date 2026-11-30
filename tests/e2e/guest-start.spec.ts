@@ -4,7 +4,7 @@ import { accountMenuButton, expectHome, openAccountMenu, sessionUserId, signUpAn
 /*
  * Visitors land in the app (#460): a new one gets a guest workspace with sample content and lands
  * on Home, started from the browser. So does a browser that has signed in before (#544), which logs
- * in from the guest profile.
+ * in from the guest profile, and so does logging out of an account.
  */
 
 test("a new visitor lands on Home in a guest workspace with sample content", async ({ page }) => {
@@ -22,22 +22,22 @@ test("a new visitor lands on Home in a guest workspace with sample content", asy
   await expect(profile.getByText("2 left")).toBeVisible();
 });
 
-test("a browser that has signed in before lands in a guest workspace too, and Log in opens the account", async ({ page, context }) => {
+test("logging out lands in a guest workspace like every visitor, and Log in opens the account again", async ({ page, context }) => {
   const account = await signUpAndLogIn(page, "Returning");
+  const accountId = await sessionUserId(context);
   await openAccountMenu(page);
   await page.getByRole("menuitem", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/login/);
-  // Signing in to an account remembers that this browser has, for 400 days.
-  expect((await context.cookies()).map((cookie) => cookie.name)).toContain("ai_multi_signed_in_before");
 
-  // Like every visitor (#544): Home in a guest workspace, with no log-in form open.
-  await page.goto("/");
+  // Like every visitor (#544): Home in a new guest workspace, not the log-in page, with no form open.
   await expectHome(page);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByLabel("Email or username")).toHaveCount(0);
   const guest = await sessionUserId(context);
+  expect(guest).not.toBe(accountId);
+  // Signing in to an account remembers that this browser has, for 400 days: it lands here all the same.
+  expect((await context.cookies()).map((cookie) => cookie.name)).toContain("ai_multi_signed_in_before");
 
   // Log in, in the guest profile, opens the pop-up (#543), and logging in opens the account.
   const profile = page.getByRole("region", { name: "Guest workspace" });
@@ -53,6 +53,22 @@ test("a browser that has signed in before lands in a guest workspace too, and Lo
 
   // The guest workspace held only its sample, so it went with the login instead of staying behind.
   expect(await userExists(guest)).toBe(false);
+});
+
+test("old /logout links go Home, signed out or in, and never end a session", async ({ page, context, request }) => {
+  // Signed out: Home, which starts a guest workspace, not the log-in page.
+  const signedOut = await request.get("/logout", { maxRedirects: 0 });
+  expect(signedOut.status()).toBe(307);
+  expect(new URL(signedOut.headers().location, "http://local.invalid").pathname).toBe("/");
+  await page.goto("/logout");
+  await expectHome(page);
+  await expect(page).toHaveURL(/\/$/);
+
+  // Signed in, the same: a link's prefetch must never log anyone out.
+  const guest = await sessionUserId(context);
+  await page.goto("/logout");
+  await expectHome(page);
+  expect(await sessionUserId(context)).toBe(guest);
 });
 
 test("without scripts, / only shows the start page and makes no workspace", async ({ browser, baseURL }) => {
