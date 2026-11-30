@@ -26,18 +26,31 @@ const general: Array<{ label: string; keys: string[] }> = [
   { label: "Show these shortcuts", keys: ["?"] },
 ];
 
-/** The list of keyboard shortcuts (press ? anywhere outside a text field). */
-export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** The AI's box keeps the keyboard on a computer (#609), so these keys first leave it. */
+const leavingTheAiBox: Array<{ label: string; keys: string[] }> = [
+  { label: "Leave the AI box, to use these keys", keys: ["Esc"] },
+  { label: "Leave the AI box for 5 seconds", keys: ["Tab"] },
+];
+
+/**
+ * The list of keyboard shortcuts (press ? anywhere outside a text field). `aiBox`: the AI's message
+ * box keeps the keyboard (accounts, not guests), so the list says how to leave it.
+ */
+export function ShortcutsDialog({ open, onOpenChange, aiBox = false }: { open: boolean; onOpenChange: (open: boolean) => void; aiBox?: boolean }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>They work anywhere except while you type in a field. On a Mac, use Cmd instead of Ctrl.</DialogDescription>
+          <DialogDescription>
+            {aiBox
+              ? "They work anywhere except while you type in a field, so in the AI box press Esc first. On a Mac, use Cmd instead of Ctrl."
+              : "They work anywhere except while you type in a field. On a Mac, use Cmd instead of Ctrl."}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 text-sm">
           <ul className="grid gap-2">
-            {general.map((item) => (
+            {(aiBox ? [...general, ...leavingTheAiBox] : general).map((item) => (
               <li key={item.label} className="flex items-center justify-between gap-3">
                 {item.label}
                 <Keys keys={item.keys} />
