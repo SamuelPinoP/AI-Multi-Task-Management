@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, signUpAndLogIn, uniqueName } from "./helpers";
+import { continueAsGuest, middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
 
 test("a new workspace shows one next step in every empty card", async ({ page }) => {
   await continueAsGuest(page);
@@ -191,10 +191,9 @@ test("a teammate's message shows in Team chat with an unread mark, and Activity 
 
 // DES-10: the band compares event times with the user's wall clock. The browser
 // runs in a zone where it is midday right now, so the events below stay on one
-// day whatever the time in UTC. CI runs the server in UTC; Etc/GMT-N is UTC+N.
+// day whatever the time in UTC. CI runs the server in UTC.
 test.describe("Now and next", () => {
-  const offset = 12 - new Date().getUTCHours();
-  const timezoneId = offset === 0 ? "Etc/UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
+  const timezoneId = middayTimeZone();
   test.use({ timezoneId });
 
   async function signIn(page: Page) {
