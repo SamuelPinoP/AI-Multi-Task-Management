@@ -7,9 +7,12 @@ import { EstimateButton } from "@/components/tasks/estimate-button";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
+import { keptText } from "@/lib/local-drafts-core";
 import {
   checklistProgress,
   cleanSectionTitle,
+  descriptionWithIntro,
   parseDescription,
   SECTION_TITLE_MAX,
   serializeDescription,
@@ -72,6 +75,7 @@ export function TaskDescription({
   introId = "task-description",
   onEditingChange,
   estimate,
+  keepIntroAs,
 }: {
   description: string;
   canEdit: boolean;
@@ -87,6 +91,12 @@ export function TaskDescription({
    * has its estimate or failed to get one.
    */
   estimate?: { state: EstimateButtonState; onEstimate: () => Promise<void> };
+  /**
+   * The box (@/lib/local-drafts-core) to keep the text field's unsaved words in, in this browser, until
+   * they're saved (#619). They come back into the field when it opens again, and whoever shows the
+   * description saves them: the task page, together with its title.
+   */
+  keepIntroAs?: string;
 }) {
   const ids = useId();
   const style = VARIANTS[variant];
@@ -103,12 +113,21 @@ export function TaskDescription({
   const parsed = parseDescription(current);
   const plain = parsed.sections.length === 0;
 
-  const [introSeen, setIntroSeen] = useState(parsed.intro);
-  const [intro, setIntro] = useState(parsed.intro);
-  if (parsed.intro !== introSeen) {
-    setIntroSeen(parsed.intro);
-    setIntro(parsed.intro);
+  // The text field follows the saved description, after a save or a change made elsewhere, unless it holds
+  // words typed here that aren't saved (#619): a save that failed leaves them in it, and so does one that
+  // answers while more is typed.
+  const serverIntro = parseDescription(description).intro;
+  const [introSeen, setIntroSeen] = useState(serverIntro);
+  const [intro, setIntro] = useState(serverIntro);
+  if (serverIntro !== introSeen) {
+    setIntroSeen(serverIntro);
+    if (intro.trim() === introSeen.trim()) setIntro(serverIntro);
   }
+  useKeepDraft(keepIntroAs && canEdit ? keepIntroAs : null, intro.trim() && intro.trim() !== serverIntro.trim() ? intro : null);
+  // Words that a closed tab or an ended session left unsaved come back into the field; the task page saves them.
+  useRestoreDraft(keepIntroAs && canEdit ? keepIntroAs : null, keptText, (kept) => {
+    if (kept.trim() !== serverIntro.trim()) setIntro(kept);
+  });
 
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const [editing, setEditingState] = useState<Editing | null>(null);
@@ -152,10 +171,11 @@ export function TaskDescription({
   /** The description to change: with every change made here, even one still saving. */
   const base = () => latest.current ?? description;
 
-  async function commit(next: string) {
+  /** Saves `next`, showing it at once unless the text field already does (`optimistic: false`). */
+  async function commit(next: string, { optimistic = true }: { optimistic?: boolean } = {}) {
     latest.current = next;
     pending.current += 1;
-    setOptimistic(next);
+    if (optimistic) setOptimistic(next);
     const saved = queue.current.then(() => onSave(next));
     queue.current = saved.catch(() => false);
     let ok = false;
@@ -173,14 +193,12 @@ export function TaskDescription({
   }
 
   function saveIntro() {
-    const { intro: savedIntro, sections } = parseDescription(base());
-    if (sections.length === 0) {
-      // A plain description saves as it always has.
-      const next = intro.trim();
-      if (next !== base()) void commit(next);
-      return;
-    }
-    if (intro.trim() !== savedIntro) void commit(serializeDescription({ intro, sections }));
+    const before = base();
+    const { intro: introBefore, sections } = parseDescription(before);
+    // A plain description saves as it always has.
+    const changed = sections.length === 0 ? intro.trim() !== before : intro.trim() !== introBefore;
+    // The field shows what was typed while it saves, and still does after a save that failed (#619).
+    if (changed) void commit(descriptionWithIntro(before, intro), { optimistic: false });
   }
 
   const folded = (index: number) => FOLDED_AT_FIRST.has(parsed.sections[index].title.toLowerCase()) !== toggled.has(keys[index]);

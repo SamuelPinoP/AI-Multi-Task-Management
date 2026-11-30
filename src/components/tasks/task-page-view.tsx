@@ -27,13 +27,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { logInAgainAction, SESSION_ENDED_CHANGE, sessionEndedMessage } from "@/components/session-ended-text";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toaster";
 import { estimateToast, type EstimateButtonState, type EstimateError, type EstimateResponse } from "@/lib/ai/estimate-client";
 import { cn } from "@/lib/cn";
+import { descriptionWithIntro, parseDescription } from "@/lib/description-sections";
 import { labelsOfTask } from "@/lib/labels";
+import { dropDraft, readDraft, useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
+import { keptText, taskDescriptionBox, taskTitleBox } from "@/lib/local-drafts-core";
 import { PRIORITY_MENU_ORDER, priorityLabels } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
 import { formatTaskDueDateInput } from "@/lib/task-date-buckets";
@@ -78,6 +82,11 @@ function inputFromTask(task: Task): TaskInput {
 async function errorMessage(response: Response, fallback: string) {
   const body = (await response.json().catch(() => null)) as { error?: string } | null;
   return body?.error ?? fallback;
+}
+
+/** A title as it's saved: one line, at most TASK_TITLE_MAX characters. */
+function titleLine(text: string) {
+  return text.replace(/\s+/g, " ").trim().slice(0, TASK_TITLE_MAX);
 }
 
 function StatusIcon({ status, className }: { status: TaskStatus; className?: string }) {
@@ -136,6 +145,9 @@ export function TaskPageView({
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The title and description as they were saved before the page put back what a closed tab or an ended
+  // session left unsaved (#619), for Discard.
+  const [restored, setRestored] = useState<{ title: string; description: string } | null>(null);
   const allLabels = useLabels();
 
   // A new task page (the next task, a sub-task) starts from its own data.
@@ -145,6 +157,42 @@ export function TaskPageView({
     setEstimate(initialEstimate);
     setTitle(initialTask.title);
     setCandidates(null);
+    setRestored(null);
+  }
+
+  // A title typed and not saved stays in this browser until it is (#619), and comes back into the field when
+  // the task opens again; the description's text field does the same with its own (keepIntroAs).
+  const typedTitle = titleLine(title);
+  useKeepDraft(canEdit ? taskTitleBox(task.id) : null, typedTitle && typedTitle !== task.title ? title : null);
+  useRestoreDraft(canEdit ? taskTitleBox(task.id) : null, keptText, (kept) => {
+    if (titleLine(kept) && titleLine(kept) !== task.title) setTitle(titleLine(kept));
+  });
+
+  // What came back is saved then, the title and the description in one change, so neither save undoes the
+  // other; Discard puts back what was saved before.
+  const saveKept = useEffectEvent(() => {
+    if (!canEdit) return;
+    const keptTitle = titleLine(readDraft(taskTitleBox(task.id), keptText) ?? "");
+    const keptIntro = readDraft(taskDescriptionBox(task.id), keptText);
+    const description = task.description ?? "";
+    const change: Partial<TaskInput> = {};
+    if (keptTitle && keptTitle !== task.title) change.title = keptTitle;
+    else dropDraft(taskTitleBox(task.id));
+    if (keptIntro && keptIntro.trim() !== parseDescription(description).intro.trim()) change.description = descriptionWithIntro(description, keptIntro);
+    else dropDraft(taskDescriptionBox(task.id));
+    if (change.title === undefined && change.description === undefined) return;
+    const before = { title: task.title, description };
+    void save(change).then((saved) => {
+      if (saved) setRestored(before);
+    });
+  });
+  useEffect(() => saveKept(), [task.id]);
+
+  function discardRestored() {
+    if (!restored) return;
+    setRestored(null);
+    setTitle(restored.title);
+    void save(restored);
   }
 
   const done = task.status === "DONE";
@@ -258,6 +306,11 @@ export function TaskPageView({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(taskRequestBody({ ...inputFromTask(task), ...change })),
       });
+      if (response.status === 401) {
+        const typed = change.title !== undefined || change.description !== undefined;
+        toast.error(typed ? sessionEndedMessage("save it") : SESSION_ENDED_CHANGE, { action: logInAgainAction });
+        return false;
+      }
       if (!response.ok) throw new Error(await errorMessage(response, "Could not save the change."));
       const updated = (await response.json()) as Task;
       setTask(updated);
@@ -273,7 +326,7 @@ export function TaskPageView({
   }
 
   function saveTitle() {
-    const next = title.replace(/\s+/g, " ").trim();
+    const next = titleLine(title);
     if (!next) {
       setTitle(task.title);
       return;
@@ -483,7 +536,10 @@ export function TaskPageView({
             <textarea
               id="task-title"
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                setRestored(null);
+              }}
               onBlur={saveTitle}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
@@ -502,6 +558,14 @@ export function TaskPageView({
             <span className="text-[1.625rem] font-normal leading-tight tracking-[-0.015em] text-muted">{formatTaskNumber(task.number)}</span>
           </div>
           {!canEdit ? <p className="mt-2 text-xs text-muted">You can view this task; only its project&rsquo;s editors can change it.</p> : null}
+          {restored ? (
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted">
+              Restored changes that weren&rsquo;t saved.
+              <button type="button" onClick={discardRestored} className="font-semibold text-accent underline-offset-2 hover:underline">
+                Discard
+              </button>
+            </p>
+          ) : null}
           {parent || task.noteId ? (
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
               {parent ? (
@@ -757,8 +821,12 @@ export function TaskPageView({
             key={task.id}
             description={task.description ?? ""}
             canEdit={canEdit}
-            onSave={(next) => save({ description: next })}
+            onSave={(next) => {
+              setRestored(null);
+              return save({ description: next });
+            }}
             estimate={estimate ? { state: estimate, onEstimate: estimateTask } : undefined}
+            keepIntroAs={taskDescriptionBox(task.id)}
           />
 
           {!isSubtask ? (

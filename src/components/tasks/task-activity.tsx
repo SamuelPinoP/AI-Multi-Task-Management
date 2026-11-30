@@ -19,8 +19,11 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { logInAgainAction, sessionEndedMessage } from "@/components/session-ended-text";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
+import { keptText, taskCommentBox } from "@/lib/local-drafts-core";
 import { paletteColor } from "@/lib/project-color";
 import { COMMENT_MAX, describeTaskEvent, type TaskEventKind } from "@/lib/task-history";
 
@@ -102,6 +105,10 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
   // Bumped by "Try again" to load once more.
   const [attempt, setAttempt] = useState(0);
 
+  // A comment written and not sent stays in this browser until it is (#619), and comes back with the task.
+  useRestoreDraft(taskCommentBox(taskId), keptText, (kept) => setDraft((current) => current || kept));
+  useKeepDraft(taskCommentBox(taskId), draft.trim() ? draft : null);
+
   useEffect(() => {
     let cancelled = false;
     async function fetchActivity() {
@@ -133,6 +140,10 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body }),
       });
+      if (response.status === 401) {
+        toast.error(sessionEndedMessage("add the comment"), { action: logInAgainAction });
+        return;
+      }
       const result = (await response.json().catch(() => null)) as (Comment & { error?: string }) | null;
       if (!response.ok || !result) throw new Error(result?.error ?? "Could not add the comment.");
       setDraft("");

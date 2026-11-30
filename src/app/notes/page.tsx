@@ -8,6 +8,9 @@
  * - Notes open in a side sheet editor that autosaves while you type
  *   (debounced), on blur, on Done and when the page is hidden. It can
  *   expand to the full width.
+ * - What the server doesn't have yet is kept in the browser until it does
+ *   (#619): a note whose save failed (the session ended, the connection
+ *   dropped, the tab closed) gets it back when it opens again.
  * - `/notes?openNote=<id>&focus=title|content` opens a note directly.
  */
 
@@ -17,11 +20,14 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { QUICK_ADD_INPUT_ID, QuickAdd } from "@/components/home/quick-add";
 import { NoteLinksPanel } from "@/components/notes/note-links-panel";
+import { SessionEndedText } from "@/components/session-ended-text";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/home-summary";
+import { dropDraft, keepDraft, readDraft } from "@/lib/local-drafts";
+import { keptNote, noteBox } from "@/lib/local-drafts-core";
 import { taskFromSelection } from "@/lib/note-links";
 import { projectColor } from "@/lib/project-color";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
@@ -60,6 +66,18 @@ function draftsMatch(a: Draft, b: Draft) {
   return a.noteId === b.noteId && a.title === b.title && a.content === b.content && a.projectId === b.projectId;
 }
 
+/** The note as the server has it, in the editor's terms. */
+function draftOf(note: Note): Draft {
+  return { noteId: note.id, title: note.title, content: note.content ?? "", projectId: note.projectId ?? "" };
+}
+
+/** What this browser kept of a note that the server doesn't have (#619), or null. */
+function unsavedCopy(note: Note): Draft | null {
+  const kept = readDraft(noteBox(note.id), keptNote);
+  const copy = kept ? { noteId: note.id, ...kept } : null;
+  return copy && !draftsMatch(copy, draftOf(note)) ? copy : null;
+}
+
 const controlClass =
   "min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
 
@@ -81,6 +99,12 @@ export default function NotesPage() {
   const [editProjectId, setEditProjectId] = useState("");
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState("");
+  // The last save failed because the session ended (#619): the editor says so, with a way to log in again.
+  const [sessionEnded, setSessionEnded] = useState(false);
+  // The server's copy, while the editor shows text this browser kept for it, for Discard (#619).
+  const [restoredFrom, setRestoredFrom] = useState<Draft | null>(null);
+  // The note whose save is on its way: its card doesn't say "Unsaved changes" meanwhile, as after Done.
+  const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget>(() => getInitialFocusTarget());
   const [focusRequest, setFocusRequest] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -185,10 +209,13 @@ export default function NotesPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [editingNoteId, focusRequest, focusTarget]);
 
-  // Debounced autosave while typing.
+  // Debounced autosave while typing. Until the server has the text, the browser keeps it (#619).
   useEffect(() => {
     if (!editingNoteId || latestDraftRef.current.noteId !== editingNoteId) return;
     latestDraftRef.current = { noteId: editingNoteId, title: editTitle, content: editContent, projectId: editProjectId };
+    // A note with neither title nor text can't be saved, so there's nothing to keep either.
+    if (draftsMatch(latestDraftRef.current, lastSavedDraftRef.current) || (!editTitle.trim() && !editContent.trim())) dropDraft(noteBox(editingNoteId));
+    else keepDraft(noteBox(editingNoteId), { title: editTitle, content: editContent, projectId: editProjectId });
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
     autosaveTimerRef.current = window.setTimeout(() => void saveDraft(editingNoteId), 250);
     return () => {
@@ -221,15 +248,36 @@ export default function NotesPage() {
   }
 
   function loadIntoEditor(note: Note) {
-    setEditTitle(note.title);
-    setEditContent(note.content ?? "");
-    setEditProjectId(note.projectId ?? "");
-    latestDraftRef.current = { noteId: note.id, title: note.title, content: note.content ?? "", projectId: note.projectId ?? "" };
-    lastSavedDraftRef.current = latestDraftRef.current;
+    const saved = draftOf(note);
+    // What this browser kept because it never reached the server comes back, and saves (#619).
+    const restored = unsavedCopy(note);
+    if (!restored) dropDraft(noteBox(note.id));
+    const shown = restored ?? saved;
+    setEditTitle(shown.title);
+    setEditContent(shown.content);
+    setEditProjectId(shown.projectId);
+    latestDraftRef.current = shown;
+    lastSavedDraftRef.current = saved;
+    setRestoredFrom(restored ? saved : null);
     setSaveStatus("saved");
     setSaveError("");
+    setSessionEnded(false);
     setFocusRequest((count) => count + 1);
+    if (restored) {
+      // The autosave effect runs only when the fields change, which they may not: the same text was on screen.
+      if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = window.setTimeout(() => void saveDraft(note.id), 250);
+    }
     void markNoteOpened(note.id);
+  }
+
+  /** Discard: back to the server's copy, which saves again if the restored text already had. */
+  function discardRestored() {
+    if (!restoredFrom) return;
+    setEditTitle(restoredFrom.title);
+    setEditContent(restoredFrom.content);
+    setEditProjectId(restoredFrom.projectId);
+    setRestoredFrom(null);
   }
 
   function openNote(note: Note, target: FocusTarget) {
@@ -250,20 +298,30 @@ export default function NotesPage() {
     try {
       setSaveStatus("saving");
       setSaveError("");
+      setSavingNoteId(noteId);
       const response = await fetch(`/api/notes/${noteId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         keepalive: mode === "flush",
         body: JSON.stringify({ title: draft.title, content: draft.content, projectId: draft.projectId }),
       });
+      if (response.status === 401) {
+        // The session ended: the browser keeps the text (the autosave effect) until a save after logging in again.
+        setSaveStatus("error");
+        setSessionEnded(true);
+        return;
+      }
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Could not save the note.");
       }
       const updated = (await response.json()) as Note;
       lastSavedDraftRef.current = draft;
+      setSessionEnded(false);
       // Keep what is in the editor now, in case the user typed during the request.
       const latest = latestDraftRef.current;
+      // The server has it all (or the editor moved on to another note): the browser's copy can go.
+      if (latest.noteId !== noteId || draftsMatch(latest, draft)) dropDraft(noteBox(noteId));
       setNotes((current) =>
         current.map((note) =>
           note.id === noteId
@@ -276,7 +334,17 @@ export default function NotesPage() {
       setSaveStatus("saved");
     } catch (error) {
       setSaveStatus("error");
-      setSaveError(error instanceof Error ? error.message : "Could not save. Retrying when you type again.");
+      setSessionEnded(false);
+      // fetch rejects with a TypeError when there's no connection.
+      setSaveError(
+        error instanceof TypeError
+          ? "No connection. What you typed is kept in this browser and saves when you type again."
+          : error instanceof Error
+            ? error.message
+            : "Could not save. Retrying when you type again.",
+      );
+    } finally {
+      setSavingNoteId((current) => (current === noteId ? null : current));
     }
   }
 
@@ -311,6 +379,8 @@ export default function NotesPage() {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error || "Could not delete the note.");
       }
+      // In Trash, it has nothing left to save.
+      dropDraft(noteBox(note.id));
       if (editingNoteId === note.id) {
         if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
         setEditingNoteId(null);
@@ -495,6 +565,8 @@ export default function NotesPage() {
                         {note.project.name}
                       </span>
                     ) : null}
+                    {/* Typed here, never saved (#619): opening the note brings it back. */}
+                    {note.id !== editingNoteId && note.id !== savingNoteId && unsavedCopy(note) ? <span className="font-semibold text-warning">Unsaved changes</span> : null}
                     <span>Edited {relativeTime(new Date(note.updatedAt), realNow) === "now" ? "just now" : `${relativeTime(new Date(note.updatedAt), realNow)} ago`}</span>
                   </span>
                 </div>
@@ -546,13 +618,30 @@ export default function NotesPage() {
               </button>
             </span>
           </div>
-          {saveError ? <p role="alert" className="text-sm text-warning">{saveError}</p> : null}
+          {sessionEnded ? (
+            <p role="alert" className="text-sm text-warning">
+              <SessionEndedText action="save it" />
+            </p>
+          ) : saveError ? (
+            <p role="alert" className="text-sm text-warning">{saveError}</p>
+          ) : null}
+          {restoredFrom ? (
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
+              Restored changes that weren&rsquo;t saved.
+              <button type="button" onClick={discardRestored} className="font-semibold text-accent underline-offset-2 hover:underline">
+                Discard
+              </button>
+            </p>
+          ) : null}
           <label className="sr-only" htmlFor="note-title">Title</label>
           <input
             id="note-title"
             ref={titleInputRef}
             value={editTitle}
-            onChange={(event) => setEditTitle(event.target.value)}
+            onChange={(event) => {
+              setEditTitle(event.target.value);
+              setRestoredFrom(null);
+            }}
             onBlur={flushAutosave}
             placeholder="Untitled note"
             className="w-full bg-transparent text-2xl font-bold tracking-tight text-ink outline-none placeholder:text-muted/70"
@@ -562,7 +651,10 @@ export default function NotesPage() {
             id="note-content"
             ref={contentTextareaRef}
             value={editContent}
-            onChange={(event) => setEditContent(event.target.value)}
+            onChange={(event) => {
+              setEditContent(event.target.value);
+              setRestoredFrom(null);
+            }}
             onSelect={(event) => setSelection(event.currentTarget.value.slice(event.currentTarget.selectionStart, event.currentTarget.selectionEnd))}
             onBlur={flushAutosave}
             placeholder="Start writing..."
@@ -571,7 +663,15 @@ export default function NotesPage() {
           <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
             <label className="flex items-center gap-2">
               Project
-              <select value={editProjectId} onChange={(event) => setEditProjectId(event.target.value)} onBlur={flushAutosave} className={controlClass}>
+              <select
+                value={editProjectId}
+                onChange={(event) => {
+                  setEditProjectId(event.target.value);
+                  setRestoredFrom(null);
+                }}
+                onBlur={flushAutosave}
+                className={controlClass}
+              >
                 <option value="">No project</option>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>{project.name}</option>

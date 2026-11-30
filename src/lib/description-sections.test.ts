@@ -4,6 +4,7 @@ import {
   checklistProgress,
   cleanSectionTitle,
   descriptionPreview,
+  descriptionWithIntro,
   hasSections,
   listItems,
   parseDescription,
@@ -115,4 +116,10 @@ test("a list previews a plain description as it is, and a ticket by its first te
   assert.equal(descriptionPreview(`The sink leaks.\n\n${estimate}`), "The sink leaks.");
   assert.equal(descriptionPreview(estimate), "");
   assert.equal(descriptionPreview(`${estimate}\n\n## Notes\n\nBring the key.`), "Bring the key.");
+});
+
+test("a new intro keeps the sections, and a plain description stays plain (#619)", () => {
+  assert.equal(descriptionWithIntro("Old words.", "  New words.\n"), "New words.");
+  assert.equal(descriptionWithIntro("Old words.\n\n## Steps\n\n- [ ] Call", "New words."), "New words.\n\n## Steps\n\n- [ ] Call");
+  assert.equal(descriptionWithIntro("## Steps\n\nCall", ""), "## Steps\n\nCall");
 });
