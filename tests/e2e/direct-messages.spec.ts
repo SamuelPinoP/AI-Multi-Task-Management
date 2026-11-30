@@ -34,7 +34,10 @@ async function send(page: Page, text: string) {
   const box = conversation(page).getByLabel("Message", { exact: true });
   await box.fill(text);
   await conversation(page).getByRole("button", { name: "Send message" }).click();
-  await expect(conversation(page).getByText(text)).toBeVisible();
+  // The chat shows the message at once, marked "Sending", and marks it "You" once the server has stored it.
+  // Wait for that: the next step reads it as the other person (#623).
+  const message = conversation(page).getByRole("article").filter({ hasText: text });
+  await expect(message.getByText("You", { exact: true })).toBeVisible();
 }
 
 test.beforeAll(async ({ browser }, testInfo) => {
