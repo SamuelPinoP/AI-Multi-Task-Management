@@ -48,6 +48,7 @@ import { NewTaskDialog } from "@/components/new-task-dialog";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { ProjectSheet, type ProjectInput } from "@/components/projects/project-sheet";
 import { clearOfflineData, OfflineBanner, promptInstall, useInstallPrompt } from "@/components/pwa";
+import { SessionChangedBanner } from "@/components/session-watch";
 import { FeedbackDialog } from "@/components/feedback-dialog";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { TextSizeMenuItems } from "@/components/text-size-menu";
@@ -1313,6 +1314,8 @@ export function AppShell({
           <ThemeToggle />
         </header>
         <OfflineBanner />
+
+        <SessionChangedBanner />
         {children}
       </div>
     );
@@ -1443,6 +1446,8 @@ export function AppShell({
             />
           )}
           <OfflineBanner />
+
+          <SessionChangedBanner />
           {/* relative: hidden (sr-only) text is absolutely positioned, and it scrolls only inside a positioned
               scroller. Otherwise it escapes, and the whole window scrolls beside main, a second scrollbar.
               Pages end above the AI bar, and on phones above the bar and the tabs: --page-end is that space,

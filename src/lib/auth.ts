@@ -8,10 +8,11 @@ import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
 import { prisma } from "@/lib/prisma";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { renewedSessionEnd, sessionEndsAt, sessionLimit } from "@/lib/session-lifetime";
+import { actsForAnotherUser } from "@/lib/session-watch-core";
 import { countryFromHeader, describeDevice, isLastActiveStale, lastActiveStaleBefore } from "@/lib/sign-in-history-core";
 import { TIME_ZONE_COOKIE, timeZoneToSave } from "@/lib/user-time";
 
-import { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
+import { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, PAGE_USER_HEADER, REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
 
 export { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, SESSION_COOKIE_NAME };
 export { getSafeRedirectPath };
@@ -317,6 +318,14 @@ export async function endOtherSessions(userId: string) {
   return count;
 }
 
+/**
+ * The signed-in user, for an API route. Every tab shares the session cookie, so a page left open in another
+ * tab after this browser logged out or in would act for whoever is signed in now. Pages say who they were
+ * made for (PAGE_USER_HEADER, src/components/session-watch.tsx), and a request from one made for someone
+ * else is answered as signed out: what it saves never lands in another workspace (#611).
+ */
 export async function requireApiUser() {
-  return getCurrentUser();
+  const user = await getCurrentUser();
+  if (!user) return null;
+  return actsForAnotherUser((await headers()).get(PAGE_USER_HEADER), user.id) ? null : user;
 }

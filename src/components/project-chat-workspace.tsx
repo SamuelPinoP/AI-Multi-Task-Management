@@ -7,6 +7,7 @@ import { useChatSearch } from "@/components/chats/chat-search";
 import { ChatSearchPanel, Highlighted } from "@/components/chats/chat-search-panel";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AttachmentGallery, ComposerAttachmentTray } from "@/components/project-chat-attachments";
+import { pageUserHeadersFor } from "@/components/session-watch";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { keepToastsAbove } from "@/components/ui/toaster";
@@ -126,7 +127,8 @@ function sendWithProgress(
   return new Promise<Response>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(init.method, url);
-    for (const [name, value] of Object.entries(init.headers ?? {})) {
+    // To this site's API it says who the page was made for, as fetch does (#611); storage gets only its own headers.
+    for (const [name, value] of Object.entries({ ...init.headers, ...pageUserHeadersFor(url) })) {
       xhr.setRequestHeader(name, value);
     }
     xhr.upload.onprogress = (event) => {
