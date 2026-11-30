@@ -374,6 +374,8 @@ test("signed-out people sign in first, unconfirmed emails are confirmed first, a
   assert.equal(signedOut.status, 303);
   const login = new URL(signedOut.headers.get("location")!, ORIGIN);
   assert.equal(login.pathname, "/login");
+  // The page was made while signed in, so the log-in page says the session ended (#618).
+  assert.equal(login.searchParams.get("error"), "session-ended");
   assert.equal(login.searchParams.get("next"), `/oauth/authorize?${link}`);
 
   const unconfirmed = await site.server.decide(consentPost(link, { decision: "allow" }), site.as("unconfirmed"));

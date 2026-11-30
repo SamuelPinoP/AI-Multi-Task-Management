@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import type { AiDockState, SignInMethod } from "@prisma/client";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
+import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { prisma } from "@/lib/prisma";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { renewedSessionEnd, sessionEndsAt, sessionLimit } from "@/lib/session-lifetime";
@@ -292,15 +292,16 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
 /**
  * The signed-in user, or off to log in. A session that has ended (unused for a
  * month, or logged out from another device) comes back to this page after
- * logging in: src/proxy.ts passes on the address that was asked for. An
- * account waiting for its email to be confirmed goes to "Check your email",
- * which continues here once it is (#350).
+ * logging in: src/proxy.ts passes on the address that was asked for. The proxy
+ * lets only a session cookie through, so the log-in page says the session ended
+ * (#618). An account waiting for its email to be confirmed goes to "Check your
+ * email", which continues here once it is (#350).
  */
 export async function requirePageUser() {
   const user = await getSessionUser();
   if (user && !mustConfirmEmail(user)) return user;
   const next = getSafeRedirectPath((await headers()).get(REQUEST_PATH_HEADER));
-  redirect(user ? confirmEmailHref({ next }) : authPageHref("login", { next }));
+  redirect(user ? confirmEmailHref({ next }) : loginReasonHref("session-ended", next));
 }
 
 /** How many devices the user is signed in on, this one included (#354). */

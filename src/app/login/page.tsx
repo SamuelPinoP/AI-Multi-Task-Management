@@ -9,7 +9,8 @@ import {
   normalizeAuthEmail,
 } from "@/lib/auth";
 import { LOGIN_IDENTIFIER_COOKIE, LOGIN_IDENTIFIER_MAX_LENGTH } from "@/lib/auth-constants";
-import { authPageHref } from "@/lib/auth-links";
+import { authPageHref, loginReasonMessage } from "@/lib/auth-links";
+import { cn } from "@/lib/cn";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
 import { googleSignInErrorMessage } from "@/lib/google-auth-core";
 import { loginFailureMessage } from "@/lib/login-core";
@@ -61,7 +62,9 @@ export default async function LoginPage({
   const identifier = email || (await cookies()).get(LOGIN_IDENTIFIER_COOKIE)?.value || "";
   const guestLoginEnabled = isGuestLoginEnabled();
   const signupEnabled = isPublicSignupEnabled();
-  const errorMessage = getErrorMessage(error, signupEnabled, retry);
+  // Why the page opened, when a link or an ended session brought the visitor here (#618): nothing they did wrong.
+  const reasonMessage = loginReasonMessage(error);
+  const errorMessage = reasonMessage ?? getErrorMessage(error, signupEnabled, retry);
   const isSuccessMessage = error === "logged-out" || error === "reset";
 
   return (
@@ -81,11 +84,14 @@ export default async function LoginPage({
 
           {errorMessage ? (
             <p
-              className={`mt-4 rounded-xl px-3 py-2 text-sm ${
-                isSuccessMessage
-                  ? "bg-success-soft text-success ring-1 ring-success/25"
-                  : "bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-red-950/40 dark:text-red-300 dark:ring-red-900"
-              }`}
+              className={cn(
+                "mt-4 rounded-xl px-3 py-2 text-sm ring-1",
+                reasonMessage
+                  ? "bg-sunken text-ink ring-line"
+                  : isSuccessMessage
+                    ? "bg-success-soft text-success ring-success/25"
+                    : "bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/40 dark:text-red-300 dark:ring-red-900",
+              )}
             >
               {errorMessage}
             </p>

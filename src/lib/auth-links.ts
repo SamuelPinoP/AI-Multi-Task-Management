@@ -27,6 +27,24 @@ export function authPageHref(page: "login" | "signup", { error, retry, email, ne
 }
 
 /**
+ * Why the log-in page opened without the visitor asking (#618): a link to a page inside the app,
+ * opened with no session cookie (src/proxy.ts), or a session that ended while the app was open
+ * (unused for 30 days, or logged out from another device). Logging in comes back to `next`.
+ */
+export type LoginReason = "login-required" | "session-ended";
+
+export function loginReasonHref(reason: LoginReason, next: string) {
+  return authPageHref("login", { error: reason, next });
+}
+
+/** The log-in page's line for a reason above, or null for any other `error`. The same whether or not the page exists. */
+export function loginReasonMessage(error: string | undefined) {
+  if (error === "login-required") return "Log in to open this page.";
+  if (error === "session-ended") return "Your session ended. Log in again to continue.";
+  return null;
+}
+
+/**
  * Where logging out lands, given the page the form asked for (already checked, "/" when none).
  * "Switch accounts?" asks to reopen the log-in page for the invited address. Otherwise it's Home,
  * which puts every signed-out visitor in a new guest workspace (#544), never on a log-in form they

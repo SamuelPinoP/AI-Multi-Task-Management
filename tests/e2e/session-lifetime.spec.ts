@@ -71,7 +71,7 @@ test("an ended session sends you to log in, then back to the page you opened", a
   // Unused for 30 days: the cookie is still there, but the session is over.
   await setSession(tokenHash, `"expiresAt" = ${UTC_NOW} - interval '1 minute'`);
   await page.goto("/today");
-  await expect(page).toHaveURL(/\/login\?next=%2Ftoday$/);
+  await expect(page).toHaveURL(/\/login\?error=session-ended&next=%2Ftoday$/);
   // An ended session is deleted, not left behind.
   expect(await daysLeft(tokenHash)).toBeNull();
 
@@ -84,12 +84,12 @@ test("an ended session sends you to log in, then back to the page you opened", a
   ({ tokenHash } = await currentSession(context));
   await setSession(tokenHash, `"expiresAt" = ${UTC_NOW} - interval '1 minute'`);
   await page.goto("/trash");
-  await expect(page).toHaveURL(/\/login\?next=%2Ftrash$/);
+  await expect(page).toHaveURL(/\/login\?error=session-ended&next=%2Ftrash$/);
 
   // With no cookie at all, the address keeps its query too.
   await context.clearCookies();
   await page.goto("/events?view=agenda");
-  await expect(page).toHaveURL(/\/login\?next=%2Fevents%3Fview%3Dagenda$/);
+  await expect(page).toHaveURL(/\/login\?error=login-required&next=%2Fevents%3Fview%3Dagenda$/);
 });
 
 test("Log out of other devices ends every other session at once", async ({ page, browser }) => {
@@ -113,7 +113,7 @@ test("Log out of other devices ends every other session at once", async ({ page,
     // The other device is logged out at once, and comes back to its page after logging in.
     expect((await phonePage.request.get("/api/projects")).status()).toBe(401);
     await phonePage.goto("/today");
-    await expect(phonePage).toHaveURL(/\/login\?next=%2Ftoday$/);
+    await expect(phonePage).toHaveURL(/\/login\?error=session-ended&next=%2Ftoday$/);
     // This one stays signed in.
     expect((await page.request.get("/api/projects")).status()).toBe(200);
   } finally {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authPageHref, confirmEmailHref, invitationHref, pageAfterLogout } from "./auth-links";
+import { authPageHref, confirmEmailHref, invitationHref, loginReasonHref, loginReasonMessage, pageAfterLogout } from "./auth-links";
 
 test("links to the bare page when there is nothing to keep", () => {
   assert.equal(authPageHref("login"), "/login");
@@ -20,6 +20,23 @@ test("puts the error first, so the page reads it like before", () => {
 test("sends existing accounts to log in and new addresses to sign up, then to the invitations", () => {
   assert.equal(invitationHref("sam@example.com", true), "/login?email=sam%40example.com&next=%2Fprojects");
   assert.equal(invitationHref("new@example.com", false), "/signup?email=new%40example.com&next=%2Fprojects");
+});
+
+test("a link opened signed out, or a session that ended, brings its reason and keeps the page (#618)", () => {
+  assert.equal(loginReasonHref("login-required", "/tasks"), "/login?error=login-required&next=%2Ftasks");
+  assert.equal(loginReasonHref("session-ended", "/events?view=agenda"), "/login?error=session-ended&next=%2Fevents%3Fview%3Dagenda");
+  // Home is where logging in goes anyway.
+  assert.equal(loginReasonHref("session-ended", "/"), "/login?error=session-ended");
+});
+
+test("the log-in page says why it opened, in the same words whatever the page (#618)", () => {
+  const lineFor = (href: string) => loginReasonMessage(new URL(href, "http://local.invalid").searchParams.get("error") ?? undefined);
+  assert.equal(lineFor(loginReasonHref("login-required", "/t/142")), "Log in to open this page.");
+  // A page that doesn't exist reads the same: the line gives nothing away.
+  assert.equal(lineFor(loginReasonHref("login-required", "/t/999999")), "Log in to open this page.");
+  assert.equal(lineFor(loginReasonHref("session-ended", "/today")), "Your session ended. Log in again to continue.");
+  // The page's other messages are its own, and a plain visit shows none.
+  for (const error of [undefined, "", "logged-out", "reset", "invalid", "google-cancelled"]) assert.equal(loginReasonMessage(error), null);
 });
 
 test("logging out lands in a guest workspace on Home, or with guest workspaces off on the log-in page", () => {

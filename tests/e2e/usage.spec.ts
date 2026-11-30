@@ -35,7 +35,7 @@ test("a guest gets a 404 too", async ({ page }) => {
 
 test("signed out, it goes to log in like any other address", async ({ page }) => {
   await page.goto("/usage");
-  await expect(page).toHaveURL(/\/login\?next=%2Fusage$/);
+  await expect(page).toHaveURL(/\/login\?error=login-required&next=%2Fusage$/);
   await expect(page.getByText(USAGE_TITLE)).toHaveCount(0);
 });
 

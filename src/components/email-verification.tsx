@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
-import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
+import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { EMAIL_MAX_LENGTH, formatCountdown } from "@/lib/email-confirmation-core";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
@@ -96,8 +96,8 @@ export function ConfirmEmailActions({
       });
       const result = (await response.json().catch(() => ({}))) as EmailResponse;
       if (response.status === 401) {
-        // The session ended: logging in again comes back here.
-        window.location.assign(authPageHref("login", { next }));
+        // The session ended: the log-in page says so (#618), and logging in again comes back here.
+        window.location.assign(loginReasonHref("session-ended", next));
         return false;
       }
       if (result.code === "confirmed") {

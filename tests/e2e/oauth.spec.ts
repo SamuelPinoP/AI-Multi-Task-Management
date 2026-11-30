@@ -355,7 +355,7 @@ test("someone signed out logs in first and comes back to the consent page", asyn
   try {
     const visitor = await visitorContext.newPage();
     await visitor.goto(path);
-    await expect(visitor).toHaveURL(/\/login\?next=/);
+    await expect(visitor).toHaveURL(/\/login\?error=login-required&next=/);
     await visitor.getByLabel("Email or username").fill(email);
     await visitor.getByLabel("Password").fill(password);
     await visitor.getByRole("button", { name: "Log in" }).click();
