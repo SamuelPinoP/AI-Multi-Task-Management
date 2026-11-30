@@ -139,7 +139,7 @@ test("/t/<number> opens the task's page for anyone who can see it; everyone else
   try {
     const visitor = await visitorContext.newPage();
     await visitor.goto(`/t/${task.number}`);
-    await expect(visitor).toHaveURL(new RegExp(`/login\\?next=%2Ft%2F${task.number}$`));
+    await expect(visitor).toHaveURL(new RegExp(`/login\\?error=login-required&next=%2Ft%2F${task.number}$`));
   } finally {
     await visitorContext.close();
   }

@@ -46,7 +46,7 @@ import {
 } from "@/lib/mcp/oauth";
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { mayConnectApps, type AccountCheck, type OAuthStore } from "@/lib/mcp/oauth-store";
-import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
+import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { clientIpFrom, RATE_LIMITS, tooManyAttemptsMessage, type RateLimitRule } from "@/lib/rate-limit-core";
 import { fromThisSite } from "@/lib/same-site";
 import { actsForAnotherUser } from "@/lib/session-watch-core";
@@ -377,7 +377,8 @@ export function createOAuthServer(deps: OAuthServerDeps) {
 
       const consentPath = `${OAUTH_PATHS.authorize}?${form}`;
       const user = await currentUser();
-      if (!user) return seeOther(authPageHref("login", { next: consentPath }));
+      // The consent page was made for a signed-in user, so its session has ended since (#618).
+      if (!user) return seeOther(loginReasonHref("session-ended", consentPath));
       if (!user.isGuest && !user.emailVerifiedAt) return seeOther(confirmEmailHref({ next: consentPath }));
       // A consent page left open in another tab after this browser switched accounts was made for someone
       // else (#611): it shows again, for whoever is signed in now.

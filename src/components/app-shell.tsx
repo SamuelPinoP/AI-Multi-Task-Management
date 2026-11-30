@@ -69,7 +69,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
-import { authPageHref, confirmEmailHref } from "@/lib/auth-links";
+import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
@@ -1204,9 +1204,10 @@ export function AppShell({
   useEffect(() => {
     if (!currentUser && !isPublicPage) {
       // The session ended (unused for a month, or logged out from another device): log in, then come back here.
-      // An unconfirmed email goes to "Check your email" instead, which comes back here once it's confirmed.
+      // The log-in page says so (#618). An unconfirmed email goes to "Check your email" instead, which comes back
+      // here once it's confirmed.
       const here = getSafeRedirectPath(`${window.location.pathname}${window.location.search}`);
-      router.replace(awaitingEmailConfirmation ? confirmEmailHref({ next: here }) : authPageHref("login", { next: here }));
+      router.replace(awaitingEmailConfirmation ? confirmEmailHref({ next: here }) : loginReasonHref("session-ended", here));
     }
   }, [awaitingEmailConfirmation, currentUser, isPublicPage, router]);
 

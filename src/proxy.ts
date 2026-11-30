@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
+import { loginReasonHref } from "@/lib/auth-links";
 
 // The Privacy Policy and Terms of Service must open signed out: Google's reviewers and new visitors read them (#358).
 // Old /logout links only go Home (src/app/logout/route.ts), so they open signed out too, never on the log-in page.
@@ -9,10 +10,9 @@ export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const hasSession = Boolean(request.cookies.get(SESSION_COOKIE_NAME)?.value);
 
+  // A link into the app, opened signed out: the log-in page says to log in to open it, then comes back (#618).
   if (!hasSession && !publicPaths.has(pathname)) {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("next", `${pathname}${search}`);
-    return NextResponse.redirect(loginUrl);
+    return NextResponse.redirect(new URL(loginReasonHref("login-required", `${pathname}${search}`), request.url));
   }
 
   // A cookie whose session has ended still gets this far. Pages then send the

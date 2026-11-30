@@ -59,7 +59,7 @@ test("old share links show nothing", async ({ page, browser }) => {
   const visitorContext = await browser.newContext();
   const visitor = await visitorContext.newPage();
   await visitor.goto(oldLink);
-  await expect(visitor).toHaveURL(/\/login\?next=%2Fshare%2F/);
+  await expect(visitor).toHaveURL(/\/login\?error=login-required&next=%2Fshare%2F/);
   await visitorContext.close();
 
   // Signed in, it's a missing page, and the API that made links is gone.

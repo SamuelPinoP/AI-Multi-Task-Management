@@ -121,7 +121,7 @@ test("a guest who logs in to an existing account with Google leaves no sample wo
 test("Google sign-in continues to the page it was headed for", async ({ page, context }) => {
   await atGoogle(context, { account: googleAccount() });
   await page.goto("/notes");
-  await expect(page).toHaveURL(/\/login\?next=%2Fnotes$/);
+  await expect(page).toHaveURL(/\/login\?error=login-required&next=%2Fnotes$/);
   await page.getByRole("button", { name: "Continue with Google" }).click();
   await expect(page).toHaveURL(/\/notes$/);
 });

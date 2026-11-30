@@ -42,7 +42,7 @@ test("a guest gets a 404 too", async ({ page }) => {
 
 test("signed out, it goes to log in like any other address", async ({ page }) => {
   await page.goto("/users");
-  await expect(page).toHaveURL(/\/login\?next=%2Fusers$/);
+  await expect(page).toHaveURL(/\/login\?error=login-required&next=%2Fusers$/);
 });
 
 test("an admin sees each account's sign-ins, last activity and what it made, never its titles", async ({ page, browser }) => {

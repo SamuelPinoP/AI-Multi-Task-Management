@@ -30,7 +30,7 @@ test("login page loads", { tag: "@smoke" }, async ({ page }) => {
 
 test("signed-out visitors are sent to the login page", { tag: "@smoke" }, async ({ page }) => {
   await page.goto("/projects");
-  await expect(page).toHaveURL(/\/login\?next=%2Fprojects$/);
+  await expect(page).toHaveURL(/\/login\?error=login-required&next=%2Fprojects$/);
 });
 
 test("the API refuses signed-out requests", { tag: "@smoke" }, async ({ request }) => {
