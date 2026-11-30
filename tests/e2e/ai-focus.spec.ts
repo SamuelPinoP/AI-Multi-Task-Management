@@ -52,6 +52,27 @@ test.describe("on a computer", () => {
     await expect(aiBox(page)).toHaveValue(/and eggs$/);
   });
 
+  test("a key typed while the page is still starting goes into the box, never to a shortcut", async ({ page }) => {
+    await signUpAndLogIn(page, "E2E AI focus start");
+    // Someone who types the moment the page shows: N, again and again from the start, until the box
+    // has the keyboard (or a shortcut opened a dialog). A key while React is still waking the page up
+    // makes it finish at once and start the keeper during that very key, which must still go to the
+    // box: before this was caught, it reached the shortcuts and N opened New task.
+    await page.addInitScript(() => {
+      if (location.pathname !== "/tasks") return;
+      let presses = 0;
+      const press = () => {
+        if (document.activeElement?.getAttribute("aria-label") === "Ask AI Multi" || document.querySelector('[role="dialog"]')) return;
+        document.body?.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true, cancelable: true }));
+        if (++presses < 5_000) window.setTimeout(press, 0);
+      };
+      press();
+    });
+    await page.goto("/tasks");
+    await expect(aiBox(page)).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
   test("a note opened from the list gets the keyboard, and gives it back once it closes", async ({ page }) => {
     await signUpAndLogIn(page, "E2E AI focus notes");
     const title = uniqueName("Focus note");

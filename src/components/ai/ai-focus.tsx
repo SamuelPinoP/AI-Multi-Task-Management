@@ -348,8 +348,13 @@ function startFocusKeeper() {
   window.addEventListener("dragend", onPressEnd, true);
   window.addEventListener("mousemove", onMouseMove, { capture: true, passive: true });
   window.addEventListener("click", onClick);
-  window.addEventListener("keydown", onKeyDown, true);
-  window.addEventListener("keyup", onKeyUp, true);
+  // Keys on <html>, not the window: a key typed while React is still waking the page up makes it
+  // finish at once, from its listener on the document, and start this keeper during that key. A
+  // listener added then on the window misses the key, which has passed it, so the shortcuts would
+  // get it (N would open New task); one on <html> still gets it, since the key has yet to reach it.
+  const html = document.documentElement;
+  html.addEventListener("keydown", onKeyDown, true);
+  html.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("blur", onWindowBlur);
   document.addEventListener("focusin", onFocusIn, true);
   document.addEventListener("focusout", onFocusOut, true);
@@ -374,8 +379,8 @@ function startFocusKeeper() {
       window.removeEventListener("dragend", onPressEnd, true);
       window.removeEventListener("mousemove", onMouseMove, true);
       window.removeEventListener("click", onClick);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("keyup", onKeyUp, true);
+      html.removeEventListener("keydown", onKeyDown, true);
+      html.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("focusout", onFocusOut, true);
