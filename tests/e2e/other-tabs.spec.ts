@@ -45,9 +45,15 @@ test("after logging out in one tab, another still showing the account says so, k
   const accountId = await sessionUserId(context);
   const other = await context.newPage();
   await other.goto("/tasks");
-  // On a phone the add box is a sheet from the + tab (#521).
+  // On a phone the add box is a sheet from the + tab (#521), tapped again until the page listens: the tab
+  // can answer before the Tasks page has started.
   const input = other.getByRole("textbox", { name: "Add a task", exact: true });
-  if (isMobile) await plusTab(other).click();
+  if (isMobile) {
+    await expect(async () => {
+      if (!(await input.isVisible())) await plusTab(other).click();
+      await expect(input).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+  }
   const title = uniqueName("Other tab task");
   await input.fill(title);
 
