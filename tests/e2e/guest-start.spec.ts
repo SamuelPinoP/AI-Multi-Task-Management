@@ -1,25 +1,77 @@
-import { expect, test } from "@playwright/test";
-import { accountMenuButton, expectHome, openAccountMenu, sessionUserId, signUpAndLogIn, userExists } from "./helpers";
+import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
+import {
+  accountMenuButton,
+  endSession,
+  expectHome,
+  holdGuestStart,
+  isServerAction,
+  openAccountMenu,
+  openSection,
+  refuseGuestStart,
+  sessionUserId,
+  signUpAndLogIn,
+  userExists,
+} from "./helpers";
 
 /*
  * Visitors land in the app (#460): a new one gets a guest workspace with sample content and lands
  * on Home, started from the browser. So does a browser that has signed in before (#544), which logs
- * in from the guest profile, and so does logging out of an account.
+ * in from the guest profile, and so does logging out of an account. The start page starts it with a server
+ * action, whose answer brings Home in place (#628).
  */
 
-test("a new visitor lands on Home in a guest workspace with sample content", async ({ page }) => {
+test("a new visitor lands on Home in a guest workspace with sample content", async ({ page, context, baseURL }) => {
+  // Home comes with the answer to the start page's own request (#628): no reload, and no API route, which on
+  // Vercel runs in a function of its own that usually has to start cold for it. Files aside, nothing else
+  // reaches the server, from the page or from its service worker.
+  const served: string[] = [];
+  context.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== new URL(baseURL!).origin || url.pathname.startsWith("/_next/static/") || /\.\w+$/.test(url.pathname)) return;
+    served.push(`${request.method()} ${url.pathname}${isServerAction(request) ? " (action)" : ""}`);
+  });
   await page.goto("/");
   await expectHome(page);
   await expect(page).toHaveURL(/\/$/);
   // The sample: tasks around today in two projects, a note, and events.
   await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Fix the signup form" }).first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(served).toEqual(["GET /", "POST / (action)"]);
 
   // None of it counts against the guest's own.
   const profile = page.getByRole("region", { name: "Guest workspace" });
   if (!(await profile.isVisible())) await page.getByRole("button", { name: /^Open navigation/ }).click();
   await expect(profile.getByText("5 left")).toBeVisible();
   await expect(profile.getByText("2 left")).toBeVisible();
+
+  // The page is made for the new guest (#611), as if it had opened for them: no "another tab" banner, its
+  // requests to the API name the guest, and the sidebar counts refresh from the next page on.
+  await expect(page.getByText(/(in|from) another tab\./)).toHaveCount(0);
+  const guest = await sessionUserId(context);
+  const counts = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/workspace-nav");
+  await openSection(page, "Notes");
+  expect((await counts).headers()["x-ai-multi-user"]).toBe(guest);
+});
+
+test("a guest whose session ended gets a new workspace from Home, on a page of its own", async ({ page, context }) => {
+  await page.goto("/");
+  await expectHome(page);
+  const first = await sessionUserId(context);
+  await openSection(page, "Notes");
+  await expect(page).toHaveURL(/\/notes$/);
+  // The session ends while the page stays open, as 30 days unused or Log out of other devices would (#618).
+  await endSession(context);
+
+  // Home, opened from that page, is the start page again. The page was made for the first guest (#611), so the
+  // new workspace opens on a page of its own instead of taking this one's place.
+  const opened = page.waitForRequest((request) => request.isNavigationRequest() && new URL(request.url()).pathname === "/");
+  await openSection(page, "Home");
+  await opened;
+  await expectHome(page);
+  await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
+  expect(await sessionUserId(context)).not.toBe(first);
+  await expect(page.getByText(/(in|from) another tab\./)).toHaveCount(0);
 });
 
 test("logging out lands in a guest workspace like every visitor, and Log in opens the account again", async ({ page, context }) => {
@@ -89,8 +141,8 @@ test("without scripts, / only shows the start page and makes no workspace", asyn
 
 test("with guest workspaces off, / offers sign-up and log-in instead of a log-in wall", async ({ page }) => {
   // The server shows this when GUEST_LOGIN_ENABLED is off, as on previews until it's turned on; the
-  // browser falls back to it when the start route says guests were switched off meanwhile.
-  await page.route("**/api/auth/guest/start", (route) => route.fulfill({ status: 403, json: { error: "guest-disabled" } }));
+  // browser falls back to it when the start page's action says guests were switched off meanwhile.
+  await refuseGuestStart(page);
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Sign up free" })).toHaveAttribute("href", "/signup");
   await expect(page.getByRole("link", { name: "Log in", exact: true })).toHaveAttribute("href", "/login");
@@ -102,24 +154,45 @@ test("with guest workspaces off, / offers sign-up and log-in instead of a log-in
   await expect(page.getByRole("button", { name: "Create account" })).toBeVisible();
 });
 
-test("the start route refuses other sites, automated visitors and a second workspace", async ({ page, request }) => {
+test("the start page's action refuses other sites, automated visitors and a second workspace", async ({ page, request }) => {
+  // The action as the start page sends it, held back so that no workspace starts.
+  const release = await holdGuestStart(page);
+  const sent = page.waitForRequest(isServerAction);
+  await page.goto("/");
+  const action = await sent;
+  await expect(page.getByText("The guest workspace didn't start.")).toBeVisible();
+  await release();
+  const send = (client: APIRequestContext, headers: Record<string, string>) =>
+    client.post("/", {
+      headers: {
+        accept: action.headers().accept,
+        "content-type": action.headers()["content-type"],
+        "next-action": action.headers()["next-action"],
+        "next-router-state-tree": action.headers()["next-router-state-tree"],
+        ...headers,
+      },
+      data: action.postData() ?? "",
+    });
+  /** The answer, which never starts a session. */
+  const answer = async (response: APIResponse) => {
+    expect(response.headers()["set-cookie"] ?? "").not.toContain("ai_multi_task_session");
+    return response.text();
+  };
+
   // No browser headers saying it's this site: refused, so another site can't swap someone's session.
-  const bare = await request.post("/api/auth/guest/start", { data: {} });
-  expect(bare.status()).toBe(403);
-  expect(await bare.json()).toEqual({ error: "cross-site" });
-  expect((await request.post("/api/auth/guest/start", { data: {}, headers: { "sec-fetch-site": "cross-site" } })).status()).toBe(403);
+  expect(await answer(await send(request, {}))).toContain('"error":"cross-site"');
+  expect(await answer(await send(request, { "sec-fetch-site": "cross-site" }))).toContain('"error":"cross-site"');
+  // Another site's page names itself in Origin, and Next.js refuses the action before it runs.
+  expect((await send(request, { origin: "https://elsewhere.example" })).ok()).toBe(false);
 
   // Crawlers that run scripts get none either.
-  const crawler = await request.post("/api/auth/guest/start", {
-    data: {},
-    headers: { "sec-fetch-site": "same-origin", "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" },
-  });
-  expect(crawler.status()).toBe(403);
-  expect(await crawler.json()).toEqual({ error: "automated" });
+  const crawler = { "sec-fetch-site": "same-origin", "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" };
+  expect(await answer(await send(request, crawler))).toContain('"error":"automated"');
 
   // Someone already signed in keeps their session.
-  await page.goto("/");
+  await page.reload();
   await expectHome(page);
-  const again = await page.request.post("/api/auth/guest/start", { data: {}, headers: { "sec-fetch-site": "same-origin" } });
-  expect(again.status()).toBe(409);
+  const guest = await sessionUserId(page.context());
+  expect(await answer(await send(page.request, { "sec-fetch-site": "same-origin" }))).toContain('"error":"signed-in"');
+  expect(await sessionUserId(page.context())).toBe(guest);
 });

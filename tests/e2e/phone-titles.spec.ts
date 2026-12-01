@@ -20,8 +20,9 @@ test("the bar names the page only once the page's own title has scrolled under i
   test.skip(!isMobile, "Computers have no bar above the page (#410).");
   await continueAsGuest(page);
   // A daily event fills the agenda, so the Calendar scrolls.
+  const title = uniqueName("Standup");
   const created = await page.request.post("/api/events", {
-    data: { title: uniqueName("Standup"), startDate: dateInputValue(0), startTime: "09:00", endDate: "", endTime: "09:15", recurrence: "DAILY" },
+    data: { title, startDate: dateInputValue(0), startTime: "09:00", endDate: "", endTime: "09:15", recurrence: "DAILY" },
   });
   expect(created.ok()).toBe(true);
   await page.goto("/events");
@@ -37,7 +38,9 @@ test("the bar names the page only once the page's own title has scrolled under i
   await expect(name).toHaveAttribute("aria-hidden", "true");
   await expect(page.getByRole("banner").getByRole("button", { name: /^Open navigation/ })).toBeVisible();
 
-  // With the title scrolled under the bar, its name moves into the bar.
+  // With the title scrolled under the bar, its name moves into the bar. The agenda loads after the page, which
+  // is too short to scroll until the event shows.
+  await expect(main.getByText(title).filter({ visible: true }).first()).toBeVisible();
   await main.evaluate((element) => element.scrollTo(0, 400));
   await expect(heading).not.toBeInViewport();
   await expect(name).toHaveCSS("opacity", "1");
@@ -108,8 +111,9 @@ test("chat pages make their own header the only bar on phones, and computers kee
 test("a guest's profile sits beside the menu button and folds when the page name moves in", async ({ page, isMobile }) => {
   test.skip(!isMobile, "Computers have no bar above the page (#410).");
   await continueAsGuest(page);
+  const title = uniqueName("Standup");
   const created = await page.request.post("/api/events", {
-    data: { title: uniqueName("Standup"), startDate: dateInputValue(0), startTime: "09:00", endDate: "", endTime: "09:15", recurrence: "DAILY" },
+    data: { title, startDate: dateInputValue(0), startTime: "09:00", endDate: "", endTime: "09:15", recurrence: "DAILY" },
   });
   expect(created.ok()).toBe(true);
   await page.goto("/events");
@@ -130,8 +134,11 @@ test("a guest's profile sits beside the menu button and folds when the page name
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Guest workspace" })).toHaveCount(0);
 
-  // Scrolled, the page's name moves in and the profile folds to its avatar; it keeps its name.
-  await page.locator("#main-content").evaluate((element) => element.scrollTo(0, 400));
+  // Scrolled, the page's name moves in and the profile folds to its avatar; it keeps its name. The page scrolls
+  // once its agenda has loaded.
+  const main = page.locator("#main-content");
+  await expect(main.getByText(title).filter({ visible: true }).first()).toBeVisible();
+  await main.evaluate((element) => element.scrollTo(0, 400));
   await expect(barName(page)).toHaveCSS("opacity", "1");
   await expect.poll(async () => (await profile.boundingBox())!.width).toBeLessThan(open.width - 40);
   await expect(profile).toHaveAccessibleName("Guest 5 tasks left");

@@ -1,7 +1,7 @@
 "use client";
 
 import { WifiOff } from "lucide-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { turnOffPush } from "@/lib/push-client";
 
 /**
@@ -52,6 +52,10 @@ export async function clearOfflineData() {
  * person on this device can't read them offline.
  */
 export function ServiceWorkerRegistration({ signedIn }: { signedIn: boolean }) {
+  // Whether the page opened for someone. The start page drawn again for its new guest (#628) didn't: what the
+  // worker missed there was the start page, and handing it over would fetch Home a second time.
+  const [openedSignedIn] = useState(signedIn);
+
   useEffect(() => {
     if (!signedIn) void clearOfflineData();
   }, [signedIn]);
@@ -79,7 +83,7 @@ export function ServiceWorkerRegistration({ signedIn }: { signedIn: boolean }) {
       try {
         await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
         const registration = await navigator.serviceWorker.ready;
-        if (cancelled || !signedIn || typeof PerformanceObserver === "undefined") return;
+        if (cancelled || !signedIn || !openedSignedIn || typeof PerformanceObserver === "undefined") return;
         // Requests the worker never saw (workerStart 0) happened before it took over: the page
         // itself and what it loaded. Hand those over to save, including ones still finishing
         // now, such as the page's first data request.
@@ -100,7 +104,7 @@ export function ServiceWorkerRegistration({ signedIn }: { signedIn: boolean }) {
       cancelled = true;
       observer?.disconnect();
     };
-  }, [signedIn]);
+  }, [openedSignedIn, signedIn]);
 
   return null;
 }

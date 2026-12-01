@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { ACCENTS } from "../../src/lib/accent";
-import { continueAsGuest, openAccountMenu, signUpAndLogIn, signUpAsAppAdmin, uniqueName } from "./helpers";
+import { continueAsGuest, holdGuestStart, openAccountMenu, refuseGuestStart, signUpAndLogIn, signUpAsAppAdmin, uniqueName } from "./helpers";
 
 // TEST-04 (#140) and DES-06 (#134): every page passes axe's WCAG 2.1 A and AA rules.
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -61,7 +61,7 @@ async function seedWorkspace(page: Page) {
 test("public pages have no WCAG A/AA violations", async ({ page, browser }) => {
   const found: string[] = [];
   // "/" starts a guest workspace (#460); held back here, its start page stays put for the scan.
-  await page.route("**/api/auth/guest/start", (route) => route.fulfill({ status: 403, json: { error: "automated" } }));
+  const release = await holdGuestStart(page);
   for (const path of ["/", "/login", "/login?error=invalid", "/login?error=session-ended", "/signup", "/forgot-password", "/verify-email", "/verify-email?status=invalid", "/privacy", "/terms"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
@@ -69,8 +69,8 @@ test("public pages have no WCAG A/AA violations", async ({ page, browser }) => {
   }
 
   // With guest workspaces off, "/" offers sign-up and log-in instead (#460).
-  await page.unroute("**/api/auth/guest/start");
-  await page.route("**/api/auth/guest/start", (route) => route.fulfill({ status: 403, json: { error: "guest-disabled" } }));
+  await release();
+  await refuseGuestStart(page);
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Sign up free" })).toBeVisible();
   found.push(...(await violations(page, "/ with guest workspaces off")));
