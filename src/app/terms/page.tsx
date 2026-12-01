@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ContactLink, LegalDocument, legalLinkClass, legalListClass, LegalSection } from "@/components/legal";
-import { MINIMUM_AGE, PRIVACY_PATH } from "@/lib/legal";
+import { LEGAL_LINK_PREFETCH, MINIMUM_AGE, PRIVACY_PATH } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Terms of Service · AI Multi",
@@ -21,7 +21,7 @@ export default function TermsPage() {
         <p>
           These terms are an agreement between you and Samuel Pino, who runs AI Multi, a free app for notes, tasks, events,
           projects and team chat. By creating an account or using AI Multi, you agree to them and to the{" "}
-          <Link href={PRIVACY_PATH} className={legalLinkClass}>
+          <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH} className={legalLinkClass}>
             Privacy Policy
           </Link>
           . If you don&apos;t agree, please don&apos;t use AI Multi.

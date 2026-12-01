@@ -6,6 +6,10 @@
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["partialIndexes"]
+  // The smaller of Prisma's two query compilers (#601). Most server instances on Vercel start cold, and the
+  // first queries of a cold one cost far less CPU with it (a new guest workspace: 432 ms to 185 ms locally),
+  // while warm requests reuse compiled queries either way.
+  compilerBuild   = "small"
 }
 
 datasource db {
