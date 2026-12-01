@@ -66,7 +66,10 @@ function sendPageUserWithFetch() {
  */
 export function SessionWatch({ user }: { user: PageUser }) {
   // As the page opened: drawn again for someone else (a refresh after the cookie changed), it still acts for them.
-  const [page] = useState(user);
+  // A page drawn signed out acts for no one, so it's made for the first user it's drawn again for, as the start
+  // page is once its guest workspace starts and Home takes its place (#628).
+  const [page, setPage] = useState(user);
+  if (!page && user) setPage(user);
   const pageId = page?.id ?? null;
 
   // A layout effect, so it's in place before the page's own effects load their data.

@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { allowanceFor, untilReset } from "../../src/lib/ai/allowance";
@@ -53,6 +53,40 @@ export async function leaveAiBox(page: Page) {
   await expect(page.locator("textarea:focus")).toHaveAccessibleName(/^(Ask AI Multi|Message the AI)$/);
   await page.keyboard.press("Escape");
   await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
+}
+
+/** Whether a request calls a server action, such as the start page's guest workspace (#628): Next.js names the action in a header. */
+export function isServerAction(request: Request) {
+  return request.method() === "POST" && Boolean(request.headers()["next-action"]);
+}
+
+/** The start page's address, where its server action posts. */
+const startPage = (url: URL) => url.pathname === "/";
+
+/**
+ * Holds back the start page's guest workspace (#460): its server action fails as a dropped connection would,
+ * so the start page stays and says the workspace didn't start. Returns the undo.
+ */
+export async function holdGuestStart(page: Page) {
+  const hold = (route: Route) => (isServerAction(route.request()) ? route.abort() : route.fallback());
+  await page.route(startPage, hold);
+  return () => page.unroute(startPage, hold);
+}
+
+/**
+ * Answers the start page's server action as when guest workspaces were switched off after the page was drawn,
+ * so it offers sign-up and log-in instead. The real action runs, sent as a crawler's so it makes nothing, and
+ * only the reason in its answer changes.
+ */
+export async function refuseGuestStart(page: Page) {
+  await page.route(startPage, async (route) => {
+    if (!isServerAction(route.request())) return route.fallback();
+    const headers = { ...(await route.request().allHeaders()), "user-agent": "Googlebot/2.1" };
+    const response = await route.fetch({ headers });
+    const body = await response.text();
+    expect(body, "the action's answer").toContain('"error":"automated"');
+    await route.fulfill({ response, body: body.replace('"error":"automated"', '"error":"guest-disabled"') });
+  });
 }
 
 /** Starts a guest workspace (local server only: guest login is off in production). */

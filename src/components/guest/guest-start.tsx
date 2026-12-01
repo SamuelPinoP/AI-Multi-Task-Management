@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LogoMark } from "@/components/brand/logo-mark";
 import { LegalLinks } from "@/components/legal";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { authPageHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
+import { startGuestWorkspace } from "@/lib/guest-start";
+import type { GuestStartResult } from "@/lib/guest-start-core";
+import { getPageUserId } from "@/lib/page-user";
 
 /**
  * What a signed-out visitor sees on `/` (#460). With guest workspaces on, the browser asks for one
@@ -18,30 +21,36 @@ import { cn } from "@/lib/cn";
  */
 export function GuestStart({ guests, signup }: { guests: boolean; signup: boolean }) {
   const [state, setState] = useState<"starting" | "stuck" | "ways-in">(guests ? "starting" : "ways-in");
+  // A server action can't be called off, so when React's strict mode runs the effect twice, it asks once.
+  const starting = useRef<Promise<GuestStartResult> | null>(null);
 
   useEffect(() => {
     if (!guests) return;
-    const controller = new AbortController();
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    fetch("/api/auth/guest/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ timeZone }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        // Started, or signed in meanwhile in another tab: Home, from the server.
-        if (response.ok || response.status === 409) return window.location.replace("/");
-        const body = (await response.json().catch(() => null)) as { error?: string; retryAfterSeconds?: number } | null;
-        if (body?.error === "rate-limited") return window.location.replace(authPageHref("login", { error: "rate-limited", retry: body.retryAfterSeconds }));
+    // Reached from a page made for someone whose session has ended since: that page can't become the new
+    // guest's (#611), so the start page opens afresh, made for no one, and starts there.
+    if (getPageUserId()) {
+      window.location.replace("/");
+      return;
+    }
+    let current = true;
+    starting.current ??= startGuestWorkspace(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    starting.current
+      .then((result) => {
+        // Started: the same answer drew Home for the new guest, which takes this page's place (#628).
+        if (!current || "started" in result) return;
+        // Signed in meanwhile in another tab: that session's Home, from the server.
+        if (result.error === "signed-in") return window.location.replace("/");
+        if (result.error === "rate-limited") return window.location.replace(authPageHref("login", { error: "rate-limited", retry: result.retryAfterSeconds }));
         // Switched off since the page was made: the same page without a guest workspace.
-        if (body?.error === "guest-disabled") return setState("ways-in");
+        if (result.error === "guest-disabled") return setState("ways-in");
         setState("stuck");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState("stuck");
+        if (current) setState("stuck");
       });
-    return () => controller.abort();
+    return () => {
+      current = false;
+    };
   }, [guests]);
 
   const waysIn = state === "ways-in";

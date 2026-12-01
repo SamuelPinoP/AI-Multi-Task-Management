@@ -1141,6 +1141,9 @@ export function AppShell({
   const aiBarShown = aiDock && dock !== "hidden";
 
   const [nav, setNav] = useState(initialNav);
+  // A page drawn signed out has no counts. Drawn again for someone, as the start page is once its guest
+  // workspace starts and Home takes its place (#628), it takes the ones the server brought for them.
+  if (!nav && initialNav) setNav(initialNav);
   const [sidebar, setSidebar] = useState<PanelSize>({ width: initialSidebarWidth, collapsed: initialSidebarCollapsed });
   const [projectsOpen, setProjectsOpen] = useState(initialProjectsOpen);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1221,11 +1224,12 @@ export function AppShell({
 
   // Keep sidebar counts fresh as the user moves around and after the shell creates something. The page
   // brought them from the server, so the first fetch waits for the next page: fetching them on load too
-  // was one more server request for every page anyone opened (#601).
-  const countsFromServer = useRef(Boolean(initialNav));
+  // was one more server request for every page anyone opened (#601). The same goes for the start page drawn
+  // again for its new guest (#628): the shell appears on the same page, with counts the server just brought.
+  const countsPathname = useRef(pathname);
   useEffect(() => {
-    const justLoaded = countsFromServer.current;
-    countsFromServer.current = false;
+    const moved = countsPathname.current !== pathname;
+    countsPathname.current = pathname;
     if (!showWorkspaceShell) return;
     const controller = new AbortController();
     const refresh = async () => {
@@ -1236,7 +1240,7 @@ export function AppShell({
         // Aborted or offline: keep the last counts.
       }
     };
-    if (!justLoaded) void refresh();
+    if (moved) void refresh();
     window.addEventListener(WORKSPACE_CHANGED_EVENT, refresh);
     return () => {
       controller.abort();
