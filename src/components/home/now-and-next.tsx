@@ -1,8 +1,8 @@
 import { Compass } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { QuickAddFocusButton } from "@/components/home/quick-add";
 import { StartTaskButton } from "@/components/home/start-task-button";
+import { IntentLink } from "@/components/ui/intent-link";
 import { cn } from "@/lib/cn";
 import { formatEventTime } from "@/lib/event-time";
 import type { HomeData } from "@/lib/home-data";
@@ -49,9 +49,9 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
     const percent = Math.round(Math.min(1, Math.max(0, elapsed)) * 100);
     nowPart = (
       <>
-        <Link href={`/events?event=${current.sourceId}`} className={cn(titleClass, "hover:text-accent")}>
+        <IntentLink href={`/events?event=${current.sourceId}`} className={cn(titleClass, "hover:text-accent")}>
           {current.title}
-        </Link>
+        </IntentLink>
         <p className={detailClass}>
           <span className="whitespace-nowrap">{left} left</span> ·{" "}
           <span className="whitespace-nowrap">until {formatEventTime(current.endTime)}</span>
@@ -73,9 +73,9 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
     const late = Boolean(task.dueDate && daysFrom(task.dueDate, now) < 0);
     nowPart = (
       <>
-        <Link href={`/tasks?task=${task.id}`} className={cn(titleClass, "hover:text-accent")}>
+        <IntentLink href={`/tasks?task=${task.id}`} className={cn(titleClass, "hover:text-accent")}>
           {task.title}
-        </Link>
+        </IntentLink>
         <p className={detailClass}>
           Top of your list
           {task.dueDate ? (
@@ -115,9 +115,9 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
       <Part label="Next">
         {next ? (
           <>
-            <Link href={`/events?event=${next.sourceId}`} className={cn(titleClass, "hover:text-accent")}>
+            <IntentLink href={`/events?event=${next.sourceId}`} className={cn(titleClass, "hover:text-accent")}>
               {next.title}
-            </Link>
+            </IntentLink>
             <p className={detailClass}>
               <span className="whitespace-nowrap">{formatEventTime(next.startTime)}</span> ·{" "}
               <span className="whitespace-nowrap">in {formatMinutes(minutesUntil(next.start))}</span>
@@ -126,9 +126,9 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
         ) : (
           <>
             <p className={titleClass}>{eventCount ? "No more events today" : "No events today"}</p>
-            <Link href="/events/calendar" className={linkClass}>
+            <IntentLink href="/events/calendar" className={linkClass}>
               Open calendar
-            </Link>
+            </IntentLink>
           </>
         )}
       </Part>
@@ -154,21 +154,21 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
                   className={cn(buttonClass, "bg-accent text-accent-ink hover:bg-accent-hover disabled:opacity-60")}
                 />
               ) : suggestion.actionHref ? (
-                <Link href={suggestion.actionHref} className={cn(buttonClass, "bg-accent text-accent-ink hover:bg-accent-hover")}>
+                <IntentLink href={suggestion.actionHref} className={cn(buttonClass, "bg-accent text-accent-ink hover:bg-accent-hover")}>
                   Open
-                </Link>
+                </IntentLink>
               ) : null}
-              <Link href="/planner" className={cn(buttonClass, "border border-line bg-surface hover:bg-surface-hover")}>
+              <IntentLink href="/planner" className={cn(buttonClass, "border border-line bg-surface hover:bg-surface-hover")}>
                 See the full plan
-              </Link>
+              </IntentLink>
             </div>
           </>
         ) : (
           <>
             <p className={titleClass}>Nothing else lined up</p>
-            <Link href="/planner" className={linkClass}>
+            <IntentLink href="/planner" className={linkClass}>
               See the full plan
-            </Link>
+            </IntentLink>
           </>
         )}
       </Part>

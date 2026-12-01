@@ -1,5 +1,4 @@
 import { Compass, NotebookPen } from "lucide-react";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AvatarStack } from "@/components/home/avatar-stack";
@@ -12,6 +11,7 @@ import { WeekBars } from "@/components/home/week-bars";
 import { cookies } from "next/headers";
 import { GuestStart } from "@/components/guest/guest-start";
 import { uiButtonClass } from "@/components/ui";
+import { IntentLink } from "@/components/ui/intent-link";
 import { getSessionUser, isGuestLoginEnabled, isPublicSignupEnabled, mustConfirmEmail, SIGNED_IN_BEFORE_COOKIE } from "@/lib/auth";
 import { confirmEmailHref } from "@/lib/auth-links";
 import { getChatSummaries } from "@/lib/chats-data";
@@ -39,9 +39,9 @@ function Card({ title, aside, viewAll, className, children }: {
       <div className="mb-2 flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-1.5 text-card">{title}</h2>
         {viewAll ? (
-          <Link href={viewAll.href} aria-label={viewAll.label} className="shrink-0 text-xs font-medium text-accent hover:underline">
+          <IntentLink href={viewAll.href} aria-label={viewAll.label} className="shrink-0 text-xs font-medium text-accent hover:underline">
             View all
-          </Link>
+          </IntentLink>
         ) : aside ? (
           <span className="text-xs text-muted">{aside}</span>
         ) : null}
@@ -115,7 +115,7 @@ function TodayTimeline({ events, now }: { events: HomeEvent[]; now: Date }) {
             <span className="pt-2 font-mono text-xs tabular-nums text-muted">
               {event.hasStartTime ? formatEventTime(event.startTime).replace(/\s?[AP]M$/, "") : "All day"}
             </span>
-            <Link
+            <IntentLink
               href={`/events?event=${event.sourceId}`}
               className="my-1 block rounded-r-lg border-l-[3px] px-2.5 py-1.5 transition-opacity hover:opacity-80"
               style={{ borderColor: color, backgroundColor: `color-mix(in srgb, ${color} 10%, var(--surface))` }}
@@ -125,7 +125,7 @@ function TodayTimeline({ events, now }: { events: HomeEvent[]; now: Date }) {
                 {eventRange(event)}
                 {event.location ? ` · ${event.location}` : ""}
               </span>
-            </Link>
+            </IntentLink>
           </li>,
         ];
         return index === nowAt ? [nowLine, ...row] : row;
@@ -196,10 +196,10 @@ export default async function HomePage() {
         {/* Search sits left of Plan my day (#410): no page has a search bar any more. */}
         <div className="flex items-center gap-2">
           <HomeSearchButton />
-          <Link href="/planner" className={cn(uiButtonClass, "px-3 py-1.5")}>
+          <IntentLink href="/planner" className={cn(uiButtonClass, "px-3 py-1.5")}>
             <Compass aria-hidden="true" className="h-4 w-4 text-accent" />
             Plan my day
-          </Link>
+          </IntentLink>
         </div>
       </header>
 
@@ -256,7 +256,7 @@ export default async function HomePage() {
             {eventCount ? (
               <TodayTimeline events={home.todayEvents} now={now} />
             ) : (
-              <EmptyState action={<Link href="/events" className={linkClass}>Plan an event</Link>}>No events today.</EmptyState>
+              <EmptyState action={<IntentLink href="/events" className={linkClass}>Plan an event</IntentLink>}>No events today.</EmptyState>
             )}
           </Card>
         </div>
@@ -272,9 +272,9 @@ export default async function HomePage() {
                     <li key={project.id} className="border-t border-line py-2 first:border-t-0">
                       <div className="flex items-center gap-2">
                         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-[3px]" style={{ backgroundColor: color }} />
-                        <Link href={`/projects/${project.id}`} className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold hover:text-accent">
+                        <IntentLink href={`/projects/${project.id}`} className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold hover:text-accent">
                           {project.name}
-                        </Link>
+                        </IntentLink>
                         <span className={cn("shrink-0 rounded-full px-2 py-px text-2xs font-bold", style.className)}>{style.label}</span>
                       </div>
                       <div
@@ -296,7 +296,7 @@ export default async function HomePage() {
                 })}
               </ul>
             ) : (
-              <EmptyState action={<Link href="/projects" className={linkClass}>Create your first project</Link>}>
+              <EmptyState action={<IntentLink href="/projects" className={linkClass}>Create your first project</IntentLink>}>
                 No active projects.
               </EmptyState>
             )}
@@ -332,7 +332,7 @@ export default async function HomePage() {
                 ))}
               </ul>
             ) : (
-              <EmptyState action={<Link href="/projects" className={linkClass}>Invite a teammate</Link>}>
+              <EmptyState action={<IntentLink href="/projects" className={linkClass}>Invite a teammate</IntentLink>}>
                 Activity from you and your teammates shows up here.
               </EmptyState>
             )}
@@ -342,22 +342,22 @@ export default async function HomePage() {
             <Card title="Jump back in">
               <div className="grid grid-cols-1 gap-1.5">
                 {home.shortcuts.project ? (
-                  <Link href={`/projects/${home.shortcuts.project.id}`} className="flex items-center gap-2 rounded-lg px-1 py-1 text-[0.8125rem] hover:bg-surface-hover">
+                  <IntentLink href={`/projects/${home.shortcuts.project.id}`} className="flex items-center gap-2 rounded-lg px-1 py-1 text-[0.8125rem] hover:bg-surface-hover">
                     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-[3px]" style={{ backgroundColor: projectColor(home.shortcuts.project) }} />
                     <span className="min-w-0 flex-1 truncate">
                       <span className="text-muted">Project: </span>
                       {home.shortcuts.project.name}
                     </span>
-                  </Link>
+                  </IntentLink>
                 ) : null}
                 {home.shortcuts.note ? (
-                  <Link href={`/notes?openNote=${home.shortcuts.note.id}`} className="flex items-center gap-2 rounded-lg px-1 py-1 text-[0.8125rem] hover:bg-surface-hover">
+                  <IntentLink href={`/notes?openNote=${home.shortcuts.note.id}`} className="flex items-center gap-2 rounded-lg px-1 py-1 text-[0.8125rem] hover:bg-surface-hover">
                     <NotebookPen aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
                     <span className="min-w-0 flex-1 truncate">
                       <span className="text-muted">Note: </span>
                       {home.shortcuts.note.title || "Untitled note"}
                     </span>
-                  </Link>
+                  </IntentLink>
                 ) : null}
               </div>
             </Card>
