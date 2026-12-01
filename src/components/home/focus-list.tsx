@@ -1,11 +1,11 @@
 "use client";
 
 import { Check } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { saveTaskStatus } from "@/components/home/save-task-status";
 import { PriorityBadge } from "@/components/tasks/priority-badge";
+import { IntentLink } from "@/components/ui/intent-link";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import type { HomeFocusTask } from "@/lib/home-data";
@@ -64,9 +64,9 @@ export function FocusList({ tasks }: { tasks: FocusRow[] }) {
           >
             <Check aria-hidden="true" className="h-3 w-3 text-accent opacity-0 group-hover:opacity-100" />
           </button>
-          <Link href={`/tasks?task=${task.id}`} className="min-w-0 flex-1 truncate text-sm hover:text-accent">
+          <IntentLink href={`/tasks?task=${task.id}`} className="min-w-0 flex-1 truncate text-sm hover:text-accent">
             {task.title}
-          </Link>
+          </IntentLink>
           <PriorityBadge priority={task.priority} />
           {task.project ? (
             <span className="hidden max-w-28 shrink-0 items-center gap-1.5 truncate text-xs text-muted sm:inline-flex">

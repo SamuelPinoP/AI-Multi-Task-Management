@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@/components/ui/intent-link";
 import { cn } from "@/lib/cn";
 import { chatPreview, formatUnreadCount, type ChatSummary } from "@/lib/chats";
 import { projectColor } from "@/lib/project-color";
@@ -14,7 +14,7 @@ export function TeamChatList({ chats }: { chats: ChatSummary[] }) {
         const unread = chat.unread > 0;
         return (
           <li key={chat.projectId}>
-            <Link href={`/chats?project=${chat.projectId}`} className="flex gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-surface-hover">
+            <IntentLink href={`/chats?project=${chat.projectId}`} className="flex gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-surface-hover">
               <span
                 aria-hidden="true"
                 className="mt-1.5 h-2 w-2 shrink-0 rounded-[3px]"
@@ -39,7 +39,7 @@ export function TeamChatList({ chats }: { chats: ChatSummary[] }) {
                   ) : null}
                 </span>
               </span>
-            </Link>
+            </IntentLink>
           </li>
         );
       })}

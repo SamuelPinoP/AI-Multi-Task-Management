@@ -64,6 +64,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { uiPrimaryButtonClass } from "@/components/ui";
+import { IntentLink } from "@/components/ui/intent-link";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
@@ -194,7 +195,7 @@ function SidebarLink({
           </>
         }
       >
-        <Link
+        <IntentLink
           href={item.href}
           onClick={onNavigate}
           aria-current={active ? "page" : undefined}
@@ -216,13 +217,13 @@ function SidebarLink({
               {formatUnreadCount(item.badge.value)}
             </span>
           ) : null}
-        </Link>
+        </IntentLink>
       </Tooltip>
     );
   }
 
   return (
-    <Link
+    <IntentLink
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
@@ -236,7 +237,7 @@ function SidebarLink({
       <span className="truncate">{item.label}</span>
       {item.badge ? <Badge value={item.badge.value} /> : null}
       {!item.badge && item.count ? <Count value={item.count} /> : null}
-    </Link>
+    </IntentLink>
   );
 }
 
@@ -290,7 +291,7 @@ function SidebarProject({
           active && !open && "bg-surface shadow-[0_0_0_1px_var(--line)] hover:bg-surface",
         )}
       >
-        <Link
+        <IntentLink
           href={href}
           onClick={onNavigate}
           aria-current={active && !open ? "page" : undefined}
@@ -307,7 +308,7 @@ function SidebarProject({
             <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
           ) : null}
           {project.openTasks ? <Count value={project.openTasks} /> : null}
-        </Link>
+        </IntentLink>
         <button
           type="button"
           onClick={onToggle}
@@ -339,7 +340,7 @@ function SidebarProject({
               const pageActive = pathname === page.href;
               const Icon = page.icon;
               return (
-                <Link
+                <IntentLink
                   key={page.href}
                   href={page.href}
                   onClick={onNavigate}
@@ -360,7 +361,7 @@ function SidebarProject({
                       </span>
                     </>
                   ) : null}
-                </Link>
+                </IntentLink>
               );
             })}
           </div>
@@ -375,6 +376,17 @@ function SidebarProject({
  * It's named "AI" for screen readers and shows as selected on the AI page.
  */
 function AiTile({ active, guest, onNavigate, className }: { active: boolean; guest: boolean; onNavigate?: () => void; className?: string }) {
+  const tile = {
+    href: "/ai",
+    "aria-label": "AI",
+    "aria-current": active ? ("page" as const) : undefined,
+    className: cn(
+      "grid shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent-soft transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_10%,var(--accent-soft))]",
+      active && "border-accent bg-[color-mix(in_srgb,var(--accent)_10%,var(--accent-soft))] shadow-[inset_0_0_0_1px_var(--accent)]",
+      className,
+    ),
+    children: <AiSpark />,
+  };
   return (
     <Tooltip
       content={
@@ -383,25 +395,19 @@ function AiTile({ active, guest, onNavigate, className }: { active: boolean; gue
         </>
       }
     >
-      <Link
-        href="/ai"
-        onClick={(event) => {
-          // Guests get the sign-up pop-up in place (#458): the AI needs an account.
-          if (guest) {
+      {guest ? (
+        // Guests get the sign-up pop-up in place (#458): the AI needs an account, so its page is never prefetched for them.
+        <Link
+          {...tile}
+          prefetch={false}
+          onClick={(event) => {
             event.preventDefault();
             openGuestSignup("ai");
-          } else onNavigate?.();
-        }}
-        aria-label="AI"
-        aria-current={active ? "page" : undefined}
-        className={cn(
-          "grid shrink-0 place-items-center rounded-lg border border-accent/20 bg-accent-soft transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_10%,var(--accent-soft))]",
-          active && "border-accent bg-[color-mix(in_srgb,var(--accent)_10%,var(--accent-soft))] shadow-[inset_0_0_0_1px_var(--accent)]",
-          className,
-        )}
-      >
-        <AiSpark />
-      </Link>
+          }}
+        />
+      ) : (
+        <IntentLink {...tile} onClick={onNavigate} />
+      )}
     </Tooltip>
   );
 }
@@ -417,7 +423,7 @@ function TrashButton({ count, active, onNavigate }: { count: number; active: boo
         </>
       }
     >
-      <Link
+      <IntentLink
         href="/trash"
         onClick={onNavigate}
         aria-label={`Trash, ${items}`}
@@ -428,7 +434,7 @@ function TrashButton({ count, active, onNavigate }: { count: number; active: boo
         )}
       >
         <Trash2 aria-hidden="true" className="h-4 w-4" />
-      </Link>
+      </IntentLink>
     </Tooltip>
   );
 }
@@ -603,7 +609,7 @@ function Sidebar({
           {workItems.map((item) => <SidebarLink key={item.href} item={item} {...linkProps} />)}
 
           <GroupLabel collapsed={collapsed}>
-            <Link href="/projects" onClick={onNavigate} className="hover:text-ink">Projects</Link>
+            <IntentLink href="/projects" onClick={onNavigate} className="hover:text-ink">Projects</IntentLink>
             <button type="button" onClick={onNewProject} className="rounded p-0.5 hover:bg-surface-hover hover:text-ink" title="Create a project">
               <Plus aria-hidden="true" className="h-3.5 w-3.5" />
               <span className="sr-only">Create a project</span>
@@ -631,9 +637,9 @@ function Sidebar({
                 );
               })}
               {nav.activeProjectCount > nav.projects.length ? (
-                <Link href="/projects" onClick={onNavigate} className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-surface-hover hover:text-ink">
+                <IntentLink href="/projects" onClick={onNavigate} className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-surface-hover hover:text-ink">
                   All {nav.activeProjectCount} projects
-                </Link>
+                </IntentLink>
               ) : null}
             </>
           ) : (
@@ -1007,7 +1013,7 @@ function TopBar({
         {/* Tablets show a project page's place under Projects (DES-10). */}
         {parent ? (
           <>
-            <Link href="/projects" className="hidden text-muted hover:text-ink sm:inline">{parent}</Link>
+            <IntentLink href="/projects" className="hidden text-muted hover:text-ink sm:inline">{parent}</IntentLink>
             <span aria-hidden="true" className="hidden text-muted sm:inline">/</span>
           </>
         ) : null}
@@ -1058,7 +1064,7 @@ function MobileTabs({
   const tab = (item: NavItem) => {
     const active = isNavItemActive(pathname, item);
     return (
-      <Link
+      <IntentLink
         key={item.href}
         href={item.href}
         aria-current={active ? "page" : undefined}
@@ -1066,7 +1072,7 @@ function MobileTabs({
       >
         <item.icon aria-hidden="true" className="h-5 w-5" />
         {item.label}
-      </Link>
+      </IntentLink>
     );
   };
 
