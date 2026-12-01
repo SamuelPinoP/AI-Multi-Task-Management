@@ -71,7 +71,7 @@ import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
-import { PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
+import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
@@ -871,12 +871,12 @@ function AccountMenu({
               Small and last, like the links at the foot of a page: Home has none. */}
           <DropdownMenuGroup aria-label="Legal" className="flex flex-wrap">
             <DropdownMenuItem asChild className={legalItemClass}>
-              <Link href={PRIVACY_PATH} onClick={onNavigate}>
+              <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH} onClick={onNavigate}>
                 Privacy Policy
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className={legalItemClass}>
-              <Link href={TERMS_PATH} onClick={onNavigate}>
+              <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH} onClick={onNavigate}>
                 Terms of Service
               </Link>
             </DropdownMenuItem>
@@ -1213,8 +1213,13 @@ export function AppShell({
     }
   }, [awaitingEmailConfirmation, currentUser, isPublicPage, router]);
 
-  // Keep sidebar counts fresh as the user moves around and after the shell creates something.
+  // Keep sidebar counts fresh as the user moves around and after the shell creates something. The page
+  // brought them from the server, so the first fetch waits for the next page: fetching them on load too
+  // was one more server request for every page anyone opened (#601).
+  const countsFromServer = useRef(Boolean(initialNav));
   useEffect(() => {
+    const justLoaded = countsFromServer.current;
+    countsFromServer.current = false;
     if (!showWorkspaceShell) return;
     const controller = new AbortController();
     const refresh = async () => {
@@ -1225,7 +1230,7 @@ export function AppShell({
         // Aborted or offline: keep the last counts.
       }
     };
-    void refresh();
+    if (!justLoaded) void refresh();
     window.addEventListener(WORKSPACE_CHANGED_EVENT, refresh);
     return () => {
       controller.abort();

@@ -87,7 +87,8 @@ export function GuestStart({ guests, signup }: { guests: boolean; signup: boolea
             </noscript>
             <p className="text-sm text-muted">
               Have an account?{" "}
-              <Link href="/login" className="font-medium text-accent hover:underline">
+              {/* Shown only while the workspace starts, so it isn't prefetched: that was two server requests for every new visitor (#601). */}
+              <Link href="/login" prefetch={false} className="font-medium text-accent hover:underline">
                 Log in
               </Link>
             </p>

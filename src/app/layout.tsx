@@ -70,7 +70,7 @@ export default async function RootLayout({
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="h-full flex flex-col bg-canvas text-ink">
         <ThemeInitScript />
-        <TimeZoneCookie />
+        <TimeZoneCookie refresh={Boolean(sessionUser)} />
         <ServiceWorkerRegistration signedIn={Boolean(currentUser)} />
         {/* Every tab shares the session: one opened for someone else after logging out or in elsewhere says so (#611). */}
         <SessionWatch user={sessionUser ? { id: sessionUser.id, isGuest: sessionUser.isGuest } : null} />

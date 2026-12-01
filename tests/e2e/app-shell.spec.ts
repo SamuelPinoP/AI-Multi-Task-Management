@@ -35,6 +35,25 @@ test("New task adds a task, updates the sidebar and is found by search", async (
   await expect(page.getByRole("button", { name: "Priority: High" })).toBeVisible();
 });
 
+test("The sidebar's counts come with the page, and only moving to another page fetches them again (#601)", async ({ page }) => {
+  await continueAsGuest(page);
+  const countFetches: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/workspace-nav") countFetches.push(request.url());
+  });
+
+  // A page load brings fresh counts from the server: fetching them again was one more server request per page.
+  await page.reload();
+  await expectHome(page);
+  await page.waitForLoadState("networkidle");
+  expect(countFetches).toHaveLength(0);
+
+  // Moving around without a page load does fetch them, so they stay current.
+  await openSection(page, "Notes");
+  await expect(page).toHaveURL(/\/notes$/);
+  await expect.poll(() => countFetches.length).toBe(1);
+});
+
 test("Account menu switches the theme, a reload keeps it, and logs out", async ({ page }) => {
   await continueAsGuest(page);
 

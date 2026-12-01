@@ -6,7 +6,7 @@ import { useAiChat } from "@/components/ai/ai-chat-provider";
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { AI_NOTICE_TEXT } from "@/lib/ai/notice";
 import { cn } from "@/lib/cn";
-import { PRIVACY_PATH } from "@/lib/legal";
+import { LEGAL_LINK_PREFETCH, PRIVACY_PATH } from "@/lib/legal";
 
 /**
  * The data notice (#307, #308), in place of the first answer: what the assistant sends, to whom,
@@ -47,7 +47,7 @@ export function AiNotice({ className }: { className?: string }) {
         >
           Not now
         </button>
-        <Link href={`${PRIVACY_PATH}#ai`} className="text-xs font-medium text-accent underline-offset-2 hover:underline">
+        <Link href={`${PRIVACY_PATH}#ai`} prefetch={LEGAL_LINK_PREFETCH} className="text-xs font-medium text-accent underline-offset-2 hover:underline">
           Privacy Policy
         </Link>
       </div>

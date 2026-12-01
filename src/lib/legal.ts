@@ -5,6 +5,12 @@
 export const PRIVACY_PATH = "/privacy";
 export const TERMS_PATH = "/terms";
 
+/**
+ * The `prefetch` of every link to them: never (#601). They sit on the start page, log in, sign up, Account
+ * and menus, where hardly anyone opens them, and each prefetch was two server requests (route and page).
+ */
+export const LEGAL_LINK_PREFETCH = false;
+
 /** Where privacy questions and account deletion requests go; also the address the app's emails come from. */
 export const LEGAL_CONTACT_EMAIL = "samuelpinopena@gmail.com";
 

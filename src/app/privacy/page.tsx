@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ContactLink, LegalDocument, legalLinkClass, legalListClass, LegalSection } from "@/components/legal";
-import { MINIMUM_AGE, TERMS_PATH } from "@/lib/legal";
+import { LEGAL_LINK_PREFETCH, MINIMUM_AGE, TERMS_PATH } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Privacy Policy · AI Multi",
@@ -378,7 +378,7 @@ export default function PrivacyPage() {
         <p>
           When this policy changes, the date at the top changes too. For significant changes, you&apos;ll be told in the app
           or by email before they take effect. Using AI Multi is also subject to the{" "}
-          <Link href={TERMS_PATH} className={legalLinkClass}>
+          <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH} className={legalLinkClass}>
             Terms of Service
           </Link>
           .

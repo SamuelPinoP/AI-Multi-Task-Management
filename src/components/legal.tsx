@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { LEGAL_CONTACT_EMAIL, LEGAL_LAST_UPDATED, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
+import { LEGAL_CONTACT_EMAIL, LEGAL_LAST_UPDATED, LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 
 export const legalLinkClass = "font-medium text-ink underline underline-offset-4 hover:text-accent";
 const linkClass = legalLinkClass;
@@ -10,10 +10,10 @@ const linkClass = legalLinkClass;
 export function LegalLinks({ className }: { className?: string }) {
   return (
     <nav aria-label="Legal" className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted", className)}>
-      <Link href={PRIVACY_PATH} className="hover:text-ink hover:underline">
+      <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH} className="hover:text-ink hover:underline">
         Privacy Policy
       </Link>
-      <Link href={TERMS_PATH} className="hover:text-ink hover:underline">
+      <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH} className="hover:text-ink hover:underline">
         Terms of Service
       </Link>
     </nav>
@@ -25,11 +25,11 @@ export function AgreementNotice({ children, className }: { children: ReactNode; 
   return (
     <p className={cn("text-xs leading-5 text-muted", className)}>
       {children} you agree to the{" "}
-      <Link href={TERMS_PATH} className={linkClass}>
+      <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH} className={linkClass}>
         Terms of Service
       </Link>{" "}
       and the{" "}
-      <Link href={PRIVACY_PATH} className={linkClass}>
+      <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH} className={linkClass}>
         Privacy Policy
       </Link>
       .

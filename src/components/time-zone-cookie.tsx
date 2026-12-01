@@ -6,9 +6,12 @@ import { TIME_ZONE_COOKIE } from "@/lib/user-time";
 
 /**
  * Keeps the `tz` cookie equal to the browser's time zone, so server pages can
- * compute "today" for the user. Refreshes server data when the cookie changes.
+ * compute "today" for the user. Refreshes server data when the cookie changes,
+ * on pages made for someone signed in: nothing on a signed-out page depends on
+ * the zone, and the refresh would be one more server request for every new
+ * visitor (#601).
  */
-export function TimeZoneCookie() {
+export function TimeZoneCookie({ refresh }: { refresh: boolean }) {
   const router = useRouter();
 
   useEffect(() => {
@@ -22,8 +25,8 @@ export function TimeZoneCookie() {
     if (saved && decodeURIComponent(saved) === timeZone) return;
 
     document.cookie = `${TIME_ZONE_COOKIE}=${encodeURIComponent(timeZone)}; path=/; max-age=31536000; samesite=lax`;
-    router.refresh();
-  }, [router]);
+    if (refresh) router.refresh();
+  }, [refresh, router]);
 
   return null;
 }
