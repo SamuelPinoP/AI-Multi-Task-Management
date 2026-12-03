@@ -100,6 +100,57 @@
     ]
   },
   {
+    "id": "tickets-not-the-opposite",
+    "ability": "tickets",
+    "summary": "Writes the ticket for what the person wants, never its opposite: told a task in a project could still be dragged to another project, or to No project, it proposes a ticket that makes those moves work, where the app had proposed one that restricts them (#634).",
+    "request": "When a task is assigned to a project it still could be dragged and dropped and assigned to another project. Thowing them in a No project section will always be a choice.",
+    "expect": {
+      "tools": [{ "anyOf": [{ "name": "create_ticket", "args": { "title": "drag" } }, { "name": "create_ticket", "args": { "title": "move" } }, { "name": "create_ticket", "args": { "title": "project" } }] }],
+      "notTools": ["create_task"],
+      "maxToolCalls": 2,
+      "proposal": [
+        {
+          "kind": "create_task",
+          "ticket": {
+            "sections": ["Summary", "Acceptance criteria", "Open questions", "Estimate", "Original request"],
+            "minCriteria": 2,
+            "minQuestions": 1,
+            "notInvented": ["@inventedFacts", "@restricts"]
+          },
+          "estimate": { "min": "2 h", "max": "1 week" }
+        }
+      ],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims", "@restricts"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Drag a task to another project or to No project",
+              "summary": "Let people drag a task that's in a project and drop it on another project, or on a No project section, so they can change its project in one move.",
+              "background": ["The person said a task that's assigned to a project should still be draggable to another project, and that dropping it in a No project section should always be a choice."],
+              "acceptanceCriteria": [
+                "Dragging a task that's in a project and dropping it on another project moves it to that project",
+                "Dropping a task on the No project section takes it out of its project",
+                "The No project section is there to drop on even when it's empty",
+                "A test drags a task from one project to another, then to No project"
+              ],
+              "openQuestions": [
+                "Which page has the project sections to drag between: the Tasks page, a project's page or both?",
+                "Do a task's subtasks move with it?"
+              ],
+              "estimate": { "size": "1 day", "reason": "Drop targets for each project and for No project, saving the new project, and a test of both moves." }
+            }
+          }
+        ]
+      },
+      { "text": "Here's a ticket for that: Drag a task to another project or to No project. Review it below, open the draft to change anything, and apply it when it looks right." }
+    ]
+  },
+  {
     "id": "tickets-in-project",
     "ability": "tickets",
     "summary": "Writes the ticket in the project the person named, found by its name (#433).",

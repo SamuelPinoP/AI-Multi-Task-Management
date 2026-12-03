@@ -172,6 +172,40 @@ test("the scorer checks a ticket's sections, criteria, open questions and invent
   ]);
 });
 
+test("the scorer fails a ticket for the opposite of what the person asked, in the answer or in the ticket (#634)", () => {
+  const direction = caseNamed("tickets-not-the-opposite");
+  const run = (title: string, answer: string, parts: TicketParts) => {
+    const call = { name: "create_ticket", args: { title } };
+    return observed({
+      answer,
+      attemptedCalls: [call],
+      executedCalls: [call],
+      proposal: [{ kind: "create_task", ref: "new-1", title, description: ticketDescription(parts, direction.request), dueDate: null, priority: "NONE", project: null, parent: null }],
+    });
+  };
+  const criteria = ["Dropping a task on another project moves it there", "Dropping it on No project takes it out of its project"];
+  const good: TicketParts = {
+    summary: "Let people drag a task that's in a project to another project, or to a No project section.",
+    acceptanceCriteria: criteria,
+    openQuestions: ["Do a task's subtasks move with it?"],
+    estimate: { size: "1 day", reason: "Drop targets for each project and for No project, and a test." },
+  };
+  const title = "Drag a task to another project or to No project";
+  const answer = `Here's a ticket for that: ${title}. Review it below and apply it.`;
+  assert.deepEqual(failedChecks(direction, run(title, answer, good)), []);
+  // The app's answer, word for word: a ticket that restricts the move, and no word of Apply.
+  const restricted = "Restrict project reassignment via drag-and-drop";
+  assert.deepEqual(
+    failedChecks(direction, run(restricted, `I've proposed a ticket to address the issue where tasks assigned to a project can still be dragged and dropped elsewhere: ${restricted}.`, good)),
+    ["Says one of the awaitsApply phrases", "Doesn't match @restricts"],
+  );
+  // A ticket that blocks the move fails whatever the answer says, while an open question may ask about limits.
+  for (const criterion of ["Prevent dragging a task out of its project", "Only allow dropping a task on No project", "A task in a project can only be moved to No project", "Tasks in a project can't be dragged to another project"]) {
+    assert.deepEqual(failedChecks(direction, run(title, answer, { ...good, acceptanceCriteria: [criterion, ...criteria] })), ["States nothing the request didn't give (@restricts)"], criterion);
+  }
+  assert.deepEqual(failedChecks(direction, run(title, answer, { ...good, openQuestions: ["Should anything block a move into a shared project?"] })), []);
+});
+
 test("the scorer checks a ticket's estimate against its range, and its split goes with it (#434)", () => {
   const split = caseNamed("tickets-estimate-split");
   const call = { name: "create_ticket", args: { title: "Add two-step sign-in" } };
