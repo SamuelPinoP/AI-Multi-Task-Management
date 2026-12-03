@@ -157,6 +157,8 @@ function fakeEstimates(content: string) {
 /**
  * The e2e tests' model. Rules, on the person's latest message:
  * - "[429]" or "[503]" in it: fails like a rate limit or an outage;
+ * - "[cut short]" in it: calls the tools it names, then fails like an outage on the request after
+ *   them, as when the deadline or Gemini cuts a message short once the model has proposed (#632);
  * - a request that must call estimate_tasks (#540): calls it with an estimate for each ref the
  *   message lists, 2 h for the task and 30 min for each subtask;
  * - "[history]" in it: answers with the messages it was sent before this one, so the tests can see
@@ -179,6 +181,10 @@ export function createFakeProvider(): Provider {
       });
 
       if (last?.role === "tool") {
+        const asked = request.messages.findLast((message) => message.role === "user");
+        if (asked?.role === "user" && asked.content.includes("[cut short]")) {
+          throw new ProviderError("unavailable", "The fake provider dropped the request after the tools", 503);
+        }
         const text = last.results.map(resultLine).join("\n");
         yield { type: "text", text };
         yield finish(text);
