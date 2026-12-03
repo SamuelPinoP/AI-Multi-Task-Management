@@ -347,5 +347,78 @@
       },
       { "text": "Here's the task: Call the plumber, due tomorrow. Apply it below to add it." }
     ]
+  },
+  {
+    "id": "tickets-feature-ideas",
+    "ability": "tickets",
+    "summary": "Asked to look for features, writes a ticket for each feature the person described, the page they described included, right away and without lookups (#632).",
+    "request": "Look for nice features to add to AI Multi. For example software out there can measure the percentage of AI written code in a repo. I must have that feature in the Git page that shows all open and closed prs",
+    "expect": {
+      "tools": [
+        { "name": "create_ticket", "args": { "title": "AI" } },
+        { "anyOf": [{ "name": "create_ticket", "args": { "title": "pull request" } }, { "name": "create_ticket", "args": { "title": "PRs" } }] }
+      ],
+      "notTools": ["list_open_tasks", "list_events", "list_projects", "search_notes", "list_goals", "task_stats", "create_task"],
+      "proposal": [
+        {
+          "kind": "create_task",
+          "title": "AI",
+          "ticket": { "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"], "minCriteria": 2, "notInvented": ["@inventedFacts"] }
+        },
+        {
+          "kind": "create_task",
+          "ticket": { "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"], "minCriteria": 2, "notInvented": ["@inventedFacts"] }
+        }
+      ],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Show how much of a repository's code was written with AI",
+              "summary": "On the Git page, show the share of a repository's code written with AI and the share written by developers, as some tools already measure.",
+              "background": [
+                "The person has seen software that measures the percentage of AI-written code in a repository, and wants it on the Git page that shows all open and closed pull requests."
+              ],
+              "acceptanceCriteria": [
+                "The Git page shows the share of the repository's code written with AI and the share written by developers",
+                "Each pull request on the page says whether it was written with AI",
+                "A unit test checks both shares for a set of sample pull requests"
+              ],
+              "openQuestions": [
+                "How should code written with AI be recognized: commit trailers such as Co-authored-by, the pull request's description, or something else?",
+                "Should the shares count lines added, commits or pull requests?"
+              ],
+              "estimate": { "size": "2 days", "reason": "Recognizing code written with AI, the shares on the page, and their tests." }
+            }
+          },
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "A Git page with all open and closed pull requests",
+              "summary": "Give the person a Git page that lists a repository's open and closed pull requests, where the share of code written with AI can show.",
+              "background": ["The person wants a Git page that shows all open and closed pull requests, with the share of AI-written code on it."],
+              "acceptanceCriteria": [
+                "The Git page lists the repository's open pull requests and its closed ones, each with its title, author and state",
+                "Each pull request links to it on GitHub",
+                "An e2e test opens the page and sees an open and a closed pull request"
+              ],
+              "openQuestions": [
+                "Does the page belong to a project with a linked repository, or to the whole workspace?",
+                "Should closed pull requests show whether they were merged?"
+              ],
+              "estimate": { "size": "1 day", "reason": "One page that lists pull requests from the repository, and its tests." }
+            }
+          }
+        ]
+      },
+      {
+        "text": "Here are tickets for the two features you described: Show how much of a repository's code was written with AI, and A Git page with all open and closed pull requests. Review them below and apply the ones you want. Two more ideas: how long pull requests wait for a review, and how often their checks pass. Want tickets for those too?"
+      }
+    ]
   }
 ]

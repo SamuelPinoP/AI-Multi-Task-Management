@@ -5,6 +5,7 @@ import { AGENT_LIMITS, PROPOSED_MESSAGE, type AgentLimits } from "./agent-loop";
 import { allowanceFor } from "./allowance";
 import {
   answerMode,
+  CUT_SHORT_MESSAGE,
   MAX_MESSAGE_CHARS,
   MODEL_HISTORY,
   modelMessages,
@@ -394,13 +395,37 @@ test("an answer that proposes changes stores them, sends the card after the text
   assert.equal(saved[0].proposalId, "proposal-1");
 });
 
-test("an answer cut short proposes nothing, and one without changes has no card (#310)", async () => {
-  const cut = await chat({ tools: [tool, completer], turns: [{ toolCalls: [{ name: "complete_task", args: {} }] }, { error: new ProviderError("unavailable", "down") }] });
-  assert.equal(cut.record.outcome, "PROVIDER_ERROR");
-  assert.deepEqual(cut.proposed, [], "the changes may be incomplete, so none is offered");
-  assert.equal(cut.types.includes("proposal"), false);
-  assert.equal(cut.saved[0].proposalId, undefined);
+test("an answer cut short after proposing keeps the changes on the card and says they may be incomplete, instead of the planner (#632)", async () => {
+  const proposing = { toolCalls: [{ name: "complete_task", args: {} }] };
+  const steps = [{ kind: "complete_task", task: { id: "t1", name: "Pay rent", project: null, dueDate: null } }];
+  const cases: Array<{ turns: ScriptedTurn[]; limits?: AgentLimits; outcome: string }> = [
+    { turns: [proposing, { error: new ProviderError("unavailable", "down") }], outcome: "PROVIDER_ERROR" },
+    { turns: [proposing, { error: new ProviderError("rate_limited", "busy", 429) }], outcome: "RATE_LIMITED" },
+    // The deadline passes while the model writes its closing sentence.
+    { turns: [proposing, { hang: true }], limits: { ...AGENT_LIMITS, deadlineMs: 30 }, outcome: "TIMED_OUT" },
+  ];
+  for (const { turns, limits, outcome } of cases) {
+    const cut = await chat({ tools: [tool, completer], turns, limits });
+    assert.equal(cut.record.outcome, outcome, "the usage log still says how the message ended");
+    assert.deepEqual(cut.proposed, [steps], outcome);
+    assert.deepEqual(cut.types.slice(-3), ["text", "proposal", "done"], outcome);
+    assert.equal(cut.plannerCalls, 0, `${outcome}: the planner's suggestions have nothing to do with the request`);
+    assert.equal(cut.types.includes("notice"), false, outcome);
+    assert.deepEqual(cut.saved, [{ role: "ASSISTANT", content: CUT_SHORT_MESSAGE, sources: [], proposalId: "proposal-1" }], outcome);
+  }
 
+  // What the model had written stays, with the warning in a paragraph of its own.
+  const said = await chat({ tools: [tool, completer], turns: [{ text: "Here's my plan.", ...proposing }, { error: new ProviderError("unavailable", "down") }] });
+  assert.equal(said.saved[0].content, `Here's my plan.\n\n${CUT_SHORT_MESSAGE}`);
+
+  // Cut short before proposing anything: the planner answers, as before.
+  const early = await chat({ tools: [tool, completer], turns: [{ toolCalls: [{ name: "list_items", args: {} }] }, { error: new ProviderError("unavailable", "down") }] });
+  assert.deepEqual(early.proposed, []);
+  assert.equal(early.plannerCalls, 1);
+  assert.equal(early.saved[0].role, "PLANNER");
+});
+
+test("an answer without changes has no card (#310)", async () => {
   const plain = await chat({ turns: [{ text: "Nothing needs changing." }] });
   assert.deepEqual(plain.proposed, []);
   assert.equal(plain.types.includes("proposal"), false);

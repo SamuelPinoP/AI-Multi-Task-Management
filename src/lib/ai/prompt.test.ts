@@ -36,6 +36,16 @@ test("the prompt asks for independent lookups in one turn and says how many turn
   assert.match(prompt, /make lookups that don't depend on each other in the same turn: you get at most 3 turns per message, and in the last one you can only answer or propose changes\./);
 });
 
+test("the prompt makes a request for feature ideas a ticket for each feature described, a described page included, proposed at once, with more ideas only suggested (#632)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(
+    prompt,
+    /When the person asks for ideas or features to add to something they work on, those are tickets too: in your first turn, without looking anything up, propose one with create_ticket for each feature they describe, a page they describe by what it shows included/,
+  );
+  assert.match(prompt, /Name a project only when they say which of their projects the tickets go in\./);
+  assert.match(prompt, /suggest one or two more features in a sentence each and offer to write tickets for them; when they describe none, suggest up to three that way and ask which ones to write up\./);
+});
+
 test("the prompt makes an idea, said as what should change, a ticket proposed right away, but not a change to the person's own task (#603)", () => {
   const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
   assert.match(prompt, /When the person only says what should change or what doesn't work in something they work on, .+, that is a request for a ticket too: propose one right away\./);
