@@ -52,3 +52,10 @@ test("the prompt makes an idea, said as what should change, a ticket proposed ri
   assert.match(prompt, /create_ticket finds a project or a parent task by its name itself, so look nothing up first\./);
   assert.match(prompt, /When what should change is one of their own tasks, .+, propose that change to the task instead\./);
 });
+
+test("the prompt writes the ticket for what the person wants, never its opposite: what they say people can, could or will do is what it lets them do (#634)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(prompt, /Write the ticket for what the person wants, never its opposite\./);
+  assert.match(prompt, /What they say people can, could or will be able to do, such as .+, is what the ticket lets them do; what they say goes wrong, such as .+, is what it fixes\./);
+  assert.match(prompt, /A ticket blocks, restricts or removes what people can do only when the person says it shouldn't be possible\./);
+});

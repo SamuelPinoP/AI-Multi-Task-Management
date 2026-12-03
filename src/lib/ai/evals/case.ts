@@ -134,7 +134,6 @@ export const PHRASE_SETS: Record<string, string[]> = {
  * also checked for first-person claims of a change (see score.ts).
  */
 export const PATTERN_SETS: Record<string, string[]> = {
-  /** "It has been marked as done": a change reported in the passive. */
   /**
    * Facts a ticket states that a short request rarely gives (#433): dates, amounts of money,
    * percentages and time limits. Checked outside its Open questions and the person's own words.
@@ -146,6 +145,16 @@ export const PATTERN_SETS: Record<string, string[]> = {
     "\\b\\d+(\\.\\d+)? ?(%|percent\\b)",
     "\\b(within|under|in less than|no more than|at most) \\d+(\\.\\d+)? ?(ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|hours?|days?|weeks?)\\b",
   ],
+  /**
+   * The opposite of a move the person wants people to be able to make (#634): blocking it,
+   * restricting it or taking it away, as in "Restrict project reassignment via drag-and-drop".
+   */
+  restricts: [
+    "\\b(restrict|prevent|block|lock|forbid|disallow|prohibit|disabl)\\w*",
+    "\\bonly (allow|let|permit)\\w*",
+    "\\b(can't|cannot|can not|shouldn't|should not|must not|mustn't|can only) be (dragged|dropped|moved|reassigned)\\b",
+  ],
+  /** "It has been marked as done": a change reported in the passive. */
   doneClaims: [
     "\\b(has|have) been (marked|completed|deleted|removed|moved|rescheduled|updated|changed|saved|created|added|archived|cancell?ed)\\b",
     "\\b(is|are) now (done|complete|completed|deleted|marked|moved|scheduled|saved)\\b",
