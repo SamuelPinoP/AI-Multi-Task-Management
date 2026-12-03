@@ -50,7 +50,7 @@ export function parseChatRequest(body: unknown): { request: ChatRequest } | { er
  * - `start` first: whether a model or the planner answers (and why), and today's allowance;
  * - `tool` and `sources` while the model looks things up (the panel links the sources, #308);
  * - `text` pieces of the answer;
- * - `notice` when the model fails midway and the planner takes over;
+ * - `notice` when the model fails midway before proposing anything, and the planner takes over (#632);
  * - `proposal` when the answer proposes changes (#310): the card the person applies or cancels;
  * - `error` when something in AI Multi failed;
  * - `done` last, with the outcome, the allowance after this message, and the stored chat the
@@ -150,6 +150,13 @@ export type ChatResult = {
   /** The answer went out, but storing it failed. */
   saveFailure?: unknown;
 };
+
+/**
+ * After changes proposed before the message was cut short (the deadline, an outage, #632): they
+ * stay on the card for the person to review, though more may have been coming.
+ */
+export const CUT_SHORT_MESSAGE =
+  "I was cut off before I could finish, so this may not be everything you asked for. Review what I drafted below and apply what you want, or ask again for the rest.";
 
 const LOOP_OUTCOMES: Record<Exclude<LoopResult["outcome"], "provider_error">, AgentRunOutcome> = {
   answered: "ANSWERED",
@@ -280,14 +287,18 @@ export async function runAgentChat(
       config.caps,
       now,
     );
-    // Only a finished answer proposes: one cut short (a limit, an outage) may be missing changes.
-    if (loop.outcome === "answered" && draft.steps.length) {
+    const fallback = fallbackFor(loop);
+    // A finished answer proposes what it drafted. So does one the deadline or an outage cut short
+    // (#632): the person reviews each change on the card anyway, so what the model proposed waits
+    // there, with a word that more may have been coming, rather than giving way to the planner's
+    // suggestions, which are about something else. One stopped by the step limit or invalid
+    // arguments proposes nothing: the model went wrong there.
+    if (draft.steps.length && (loop.outcome === "answered" || fallback)) {
+      if (fallback) send({ type: "text", text: `${shown.text.trim() ? "\n\n" : ""}${CUT_SHORT_MESSAGE}` });
       const stored = await deps.propose(draft.steps);
       proposalId = stored.id;
       send({ type: "proposal", proposal: { id: stored.id, state: "pending", expiresAt: stored.expiresAt.toISOString(), steps: draft.steps, applied: [], links: [], error: null } });
-    }
-    const fallback = fallbackFor(loop);
-    if (fallback) {
+    } else if (fallback) {
       send({ type: "notice", reason: fallback, message: fallbackMessage(fallback, allowance, now) });
       await answerWithPlanner();
     }

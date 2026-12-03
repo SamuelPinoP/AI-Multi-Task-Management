@@ -9,6 +9,13 @@ import { continueAsGuest, gapBelow, leaveAiBox, queryDatabase, resetsInPattern, 
 // anything else is answered "You asked: …". It runs on phones too.
 
 const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
+
+/** A day from today as a date field takes it, YYYY-MM-DD. */
+function dateInputValue(daysFromToday: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + daysFromToday);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
 const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message the AI" });
 /** The one control of several with this name that this screen size shows (the list's and the top bar's New chat). */
 const shown = (locator: Locator) => locator.filter({ visible: true }).first();
@@ -157,12 +164,25 @@ test("when the model is busy or today's allowance is used up, the planner answer
   const { email } = await signUpAndLogIn(page, "E2E AI planner");
   const task = uniqueName("E2E planner task");
   expect((await page.request.post("/api/tasks", { data: { title: task } })).status()).toBe(201);
+  // A daily event comes every day of the planner's week; it once took all six lines of the answer (#632).
+  const daily = uniqueName("E2E daily event");
+  const created = await page.request.post("/api/events", {
+    data: { title: daily, startDate: dateInputValue(-1), startTime: "09:00", endDate: "", endTime: "", recurrence: "DAILY" },
+  });
+  expect(created.ok()).toBe(true);
+  const { id: dailyId } = (await created.json()) as { id: string };
   expect((await page.request.post("/api/agent/notice", { data: { version: AI_NOTICE_VERSION } })).status()).toBe(200);
   await page.goto("/ai");
 
   await ask(page, "[429] What should I do first?");
   await expect(conversation(page).getByText(/^The AI service is busy right now\./)).toBeVisible();
   await expect(conversation(page).getByText(new RegExp(`${task}: `))).toBeVisible();
+  // Once, and its link opens the event itself, not one of its days.
+  await expect(conversation(page).getByText(new RegExp(`${daily}: `))).toHaveCount(1);
+  await expect(conversation(page).getByRole("list", { name: "Used to answer" }).getByRole("link", { name: daily })).toHaveAttribute(
+    "href",
+    `/events?event=${dailyId}`,
+  );
 
   const filler = `e2e-ai-page-${randomUUID()}`;
   await queryDatabase(

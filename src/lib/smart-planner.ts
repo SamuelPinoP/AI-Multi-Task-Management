@@ -3,8 +3,9 @@ import "server-only";
 import { Priority, ProjectStatus, Recurrence, TaskStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
-import { expandRecurringEventsForRange, normalizeRecurrence } from "@/lib/recurrence";
-import { eventWallTime, toEventStorageTime } from "@/lib/event-time";
+import { normalizeRecurrence } from "@/lib/recurrence";
+import { toEventStorageTime } from "@/lib/event-time";
+import { dayDiff, eventSuggestion, plannerEventOccurrences } from "@/lib/smart-planner-core";
 import { getLocalDateOnly } from "@/lib/task-date-buckets";
 
 export type PlannerPriority = "HIGH" | "MEDIUM" | "LOW";
@@ -45,8 +46,6 @@ export type SmartPlanner = {
   sections: PlannerSection[];
 };
 
-const DAY_MS = 86_400_000;
-
 function dayStart(date: Date) {
   return getLocalDateOnly(date);
 }
@@ -57,10 +56,6 @@ function addDays(date: Date, days: number) {
   return next;
 }
 
-function dayDiff(target: Date, now: Date) {
-  return Math.round((dayStart(target).getTime() - dayStart(now).getTime()) / DAY_MS);
-}
-
 function priorityFromTask(priority: Priority, overdue = false): PlannerPriority {
   if (overdue || priority === Priority.URGENT || priority === Priority.HIGH) return "HIGH";
   if (priority === Priority.MEDIUM) return "MEDIUM";
@@ -69,10 +64,6 @@ function priorityFromTask(priority: Priority, overdue = false): PlannerPriority 
 
 function taskHref(id: string) {
   return `/tasks?task=${encodeURIComponent(id)}`;
-}
-
-function eventHref(id: string) {
-  return `/events?event=${encodeURIComponent(id)}`;
 }
 
 function projectHref(id: string) {
@@ -166,12 +157,8 @@ export async function generateSmartPlanner(userId: string, now = new Date(), rea
   urgent.sort(byRank);
   dueToday.sort(byRank);
 
-  const eventOccurrences = expandRecurringEventsForRange(events.map((event) => ({ ...event, startTime: event.startTime.toISOString(), endTime: event.endTime?.toISOString() ?? null, recurrence: normalizeRecurrence(event.recurrence ?? Recurrence.NONE) })), todayStart, soonEnd);
-  for (const event of eventOccurrences.slice(0, 10)) {
-    const starts = eventWallTime(event.startTime);
-    const diff = dayDiff(starts, now);
-    upcoming.push({ id: `event-${event.id}-${starts.toISOString()}`, title: event.title, reason: diff === 0 ? "Happening today; protect time around this event." : `Upcoming event in ${diff} day${diff === 1 ? "" : "s"}.`, priority: diff === 0 ? "HIGH" : "MEDIUM", kind: "EVENT", related: { type: "EVENT", id: event.id, label: "Event" }, actionHref: eventHref(event.id), canCreateTask: true, suggestedTaskTitle: `Prepare for ${event.title}`, suggestedTaskDescription: "Created from Smart Planner event preparation suggestion." });
-  }
+  const eventOccurrences = plannerEventOccurrences(events.map((event) => ({ ...event, startTime: event.startTime.toISOString(), endTime: event.endTime?.toISOString() ?? null, recurrence: normalizeRecurrence(event.recurrence ?? Recurrence.NONE) })), todayStart, soonEnd);
+  for (const event of eventOccurrences.slice(0, 10)) upcoming.push(eventSuggestion(event, now));
 
   for (const project of projects) {
     const openTasks = project.tasks.filter((task) => task.status !== TaskStatus.DONE);

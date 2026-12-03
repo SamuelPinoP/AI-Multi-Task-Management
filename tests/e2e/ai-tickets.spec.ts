@@ -9,8 +9,9 @@ import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 // bin, with Undo. Every task the AI creates ends with its estimate, which becomes the person's once
 // they change it, so a plain task opens as a draft too; a subtask of a task without one gets none.
 // Work over 2 days comes with subtasks that split it, unticked, each with its own estimate (#434).
+// A message cut short after the model wrote a ticket keeps it on the card, not the planner (#632).
 // The server's fake model (src/lib/ai/providers/fake.ts) calls every tool a message names, with the
-// JSON after each name.
+// JSON after each name; with "[cut short]" in the message, the request after the tools fails.
 
 const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message the AI" });
 
@@ -167,6 +168,26 @@ test("a ticket: the card sums it up, the draft changes it, and Apply creates the
   expect(pageHeadings.slice(0, sections.length)).toEqual(sections);
   await expect(fold(main, "Original request")).toHaveAttribute("aria-expanded", "false");
   await page.screenshot({ path: testInfo.outputPath(`ticket-task-page-${isMobile ? "phone" : "desktop"}.png`), fullPage: true });
+});
+
+test("a message cut short after the AI wrote a ticket keeps it on the card and says more may have been coming, instead of the planner (#632)", async ({ page, isMobile }, testInfo) => {
+  await signedInWithTheNotice(page, "E2E cut short");
+  const title = uniqueName("E2E Show how much code AI wrote");
+
+  // The fake model writes the ticket, then the request for its closing words fails like an outage.
+  await page.goto("/ai");
+  await ask(page, `[cut short] Write tickets for these ideas. ${calls(["create_ticket", { title, ...ticket }])}`);
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await expect(conversation.getByText(/^I was cut off before I could finish, so this may not be everything you asked for\./)).toBeVisible();
+  const card = page.getByRole("region", { name: "Changes to apply" });
+  await expect(card.getByRole("checkbox", { name: `New task ${title}` })).toBeChecked();
+  await expect(conversation.getByText("Your planner answered this one instead of the AI.")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath(`cut-short-card-${isMobile ? "phone" : "desktop"}.png`) });
+
+  // The ticket applies like any other.
+  await card.getByRole("button", { name: "Apply all 1" }).click();
+  await expect(page.getByRole("region", { name: "Applied changes" })).toContainText("Applied 1 change");
+  expect((await queryDatabase(`SELECT id FROM "Task" WHERE title = $1`, [title])).rows).toHaveLength(1);
 });
 
 test("work over 2 days: the subtasks that split it start unticked, and only the ones the person ticks are created (#434)", async ({ page, isMobile }, testInfo) => {

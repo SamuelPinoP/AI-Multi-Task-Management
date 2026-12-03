@@ -3,7 +3,7 @@ import test from "node:test";
 import { AGENT_TOOLS } from "../tools";
 import { toolDefinition } from "../tools/define";
 import { ProviderError, type AgentMessage, type ProviderEvent, type ProviderRequest } from "../types";
-import { createGeminiProvider, GEMINI_DEFAULT_MODEL, geminiRequestBody, toGeminiContents } from "./gemini";
+import { createGeminiProvider, GEMINI_DEFAULT_MODEL, GEMINI_RETRY_DELAY_MS, geminiRequestBody, toGeminiContents } from "./gemini";
 
 function sseResponse(chunks: unknown[], pieceLength = 7) {
   const bytes = new TextEncoder().encode(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join(""));
@@ -23,14 +23,28 @@ function errorResponse(status: number, statusName: string, message: string) {
   });
 }
 
-function fakeFetch(answer: Response | Error) {
+/** What the fake server answers: a function makes a fresh response for each request, as a server would. */
+type Answer = Response | Error | (() => Response | Error);
+
+/**
+ * Answers every request with `answer`. A Response can be read only once: `reread` says whether the
+ * provider asked for it again, which the test must then give as a function.
+ */
+function fakeFetch(answer: Answer) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
+  let read = false;
+  let reread = false;
   const fetchImpl = (async (url: string | URL, init: RequestInit) => {
     calls.push({ url: String(url), init });
-    if (answer instanceof Error) throw answer;
-    return answer;
+    const next = typeof answer === "function" ? answer() : answer;
+    if (next instanceof Error) throw next;
+    if (next === answer) {
+      if (read) reread = true;
+      read = true;
+    }
+    return next;
   }) as typeof fetch;
-  return { fetchImpl, calls };
+  return { fetchImpl, calls, reread: () => reread };
 }
 
 function request(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
@@ -45,14 +59,19 @@ function request(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   };
 }
 
-async function collect(answer: Response | Error, overrides: Partial<ProviderRequest> = {}) {
-  const { fetchImpl, calls } = fakeFetch(answer);
+async function collect(answer: Answer, overrides: Partial<ProviderRequest> = {}) {
+  const { fetchImpl, calls, reread } = fakeFetch(answer);
   const events: ProviderEvent[] = [];
-  for await (const event of createGeminiProvider({ apiKey: "test-key", fetch: fetchImpl }).stream(request(overrides))) events.push(event);
+  try {
+    for await (const event of createGeminiProvider({ apiKey: "test-key", fetch: fetchImpl, retryDelayMs: 0 }).stream(request(overrides))) events.push(event);
+  } finally {
+    // Checked here, where the provider can't turn it into an error of its own.
+    assert.equal(reread(), false, "The provider asked again for a Response it has read: give the test a function that makes one for each request.");
+  }
   return { events, calls };
 }
 
-async function failure(answer: Response | Error) {
+async function failure(answer: Answer) {
   try {
     await collect(answer);
   } catch (error) {
@@ -189,7 +208,7 @@ test("HTTP errors become provider errors of the right kind", async () => {
     [504, "DEADLINE_EXCEEDED", "timeout"],
   ];
   for (const [status, name, kind] of cases) {
-    const error = await failure(errorResponse(status, name, "Something about the request"));
+    const error = await failure(() => errorResponse(status, name, "Something about the request"));
     assert.ok(error instanceof ProviderError, `${status}`);
     assert.equal(error.kind, kind, `${status}`);
     assert.equal(error.status, status);
@@ -205,10 +224,10 @@ test("an unreachable or broken stream is 'unavailable', never a hang", async () 
   assert.ok(cut instanceof ProviderError && cut.kind === "unavailable");
   assert.match(cut.message, /ended before the answer did/);
 
-  const garbled = await failure(new Response("data: {not json\n\n", { status: 200 }));
+  const garbled = await failure(() => new Response("data: {not json\n\n", { status: 200 }));
   assert.ok(garbled instanceof ProviderError && garbled.kind === "unavailable");
 
-  const midway = await failure(sseResponse([{ error: { code: 503, status: "UNAVAILABLE", message: "Overloaded" } }]));
+  const midway = await failure(() => sseResponse([{ error: { code: 503, status: "UNAVAILABLE", message: "Overloaded" } }]));
   assert.ok(midway instanceof ProviderError && midway.kind === "unavailable");
 });
 
@@ -236,4 +255,85 @@ test("an aborted request stays an abort, so the loop can tell a deadline from an
   } catch (error) {
     assert.equal(error, abort);
   }
+});
+
+/** Answers each request with the next of `answers`. */
+function fakeFetches(answers: Array<() => Response | Error>) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchImpl = (async (url: string | URL, init: RequestInit) => {
+    calls.push({ url: String(url), init });
+    const answer = answers[calls.length - 1]?.();
+    if (!answer) throw new Error(`No answer for request ${calls.length}`);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  }) as typeof fetch;
+  return { fetchImpl, calls };
+}
+
+async function run(answers: Array<() => Response | Error>, { retryDelayMs = 0, signal }: { retryDelayMs?: number; signal?: AbortSignal } = {}) {
+  const { fetchImpl, calls } = fakeFetches(answers);
+  const events: ProviderEvent[] = [];
+  let error: unknown;
+  try {
+    const provider = createGeminiProvider({ apiKey: "test-key", fetch: fetchImpl, retryDelayMs });
+    for await (const event of provider.stream(request(signal ? { signal } : {}))) events.push(event);
+  } catch (caught) {
+    error = caught;
+  }
+  return { events, calls, error };
+}
+
+const answered = () => sseResponse([{ candidates: [{ content: { parts: [{ text: "Pay rent." }] }, finishReason: "STOP" }] }]);
+
+test("a request Google drops before answering anything is sent once more, a moment later (#632)", async () => {
+  const dropped: Array<[string, () => Response | Error]> = [
+    ["503", () => errorResponse(503, "UNAVAILABLE", "The model is overloaded. Please try again later.")],
+    ["500", () => errorResponse(500, "INTERNAL", "An internal error has occurred.")],
+    ["a lost connection", () => new TypeError("fetch failed")],
+    ["a 503 in the stream", () => sseResponse([{ error: { code: 503, status: "UNAVAILABLE", message: "Overloaded" } }])],
+  ];
+  for (const [name, drop] of dropped) {
+    const { events, calls, error } = await run([drop, answered]);
+    assert.equal(error, undefined, name);
+    assert.equal(calls.length, 2, name);
+    assert.deepEqual(events.filter((event) => event.type === "text"), [{ type: "text", text: "Pay rent." }], name);
+    assert.equal(calls[1].init.body, calls[0].init.body, `${name}: the same request`);
+  }
+  assert.ok(GEMINI_RETRY_DELAY_MS >= 500 && GEMINI_RETRY_DELAY_MS <= 2_000, "a short wait, well inside the agent's deadline");
+});
+
+test("only once, and never for a refusal, a rate limit, used-up credit, Google's own timeout or an answer under way (#632)", async () => {
+  const twice = await run([() => errorResponse(503, "UNAVAILABLE", "Overloaded"), () => errorResponse(503, "UNAVAILABLE", "Still overloaded")]);
+  assert.equal(twice.calls.length, 2);
+  assert.ok(twice.error instanceof ProviderError && twice.error.kind === "unavailable");
+  assert.match(twice.error.message, /Still overloaded/);
+
+  const once: Array<[number, string, ProviderError["kind"]]> = [
+    [429, "RESOURCE_EXHAUSTED", "rate_limited"],
+    [400, "INVALID_ARGUMENT", "rejected"],
+    [402, "RESOURCE_EXHAUSTED", "unavailable"],
+    [504, "DEADLINE_EXCEEDED", "timeout"],
+  ];
+  for (const [status, name, kind] of once) {
+    const { calls, error } = await run([() => errorResponse(status, name, "No"), answered]);
+    assert.equal(calls.length, 1, `${status}`);
+    assert.ok(error instanceof ProviderError && error.kind === kind, `${status}`);
+  }
+
+  // Text already reached the agent: sending the request again would repeat it.
+  const midway = await run([() => sseResponse([{ candidates: [{ content: { parts: [{ text: "Half an ans" }] } }] }, { error: { code: 503, status: "UNAVAILABLE", message: "Overloaded" } }]), answered]);
+  assert.equal(midway.calls.length, 1);
+  assert.deepEqual(midway.events, [{ type: "text", text: "Half an ans" }]);
+  assert.ok(midway.error instanceof ProviderError && midway.error.kind === "unavailable");
+});
+
+test("the deadline or the person leaving ends the wait before the second try (#632)", async () => {
+  const controller = new AbortController();
+  const reason = new Error("The agent's deadline passed.");
+  setTimeout(() => controller.abort(reason), 20);
+  const started = Date.now();
+  const { calls, error } = await run([() => errorResponse(503, "UNAVAILABLE", "Overloaded"), answered], { retryDelayMs: 5_000, signal: controller.signal });
+  assert.equal(calls.length, 1);
+  assert.equal(error, reason, "an abort stays an abort, so the loop can tell a deadline from an outage");
+  assert.ok(Date.now() - started < 2_000, "it stopped waiting at once");
 });

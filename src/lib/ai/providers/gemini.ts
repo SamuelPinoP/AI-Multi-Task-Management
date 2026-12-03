@@ -21,6 +21,12 @@ import {
 /** Gemini 3.1 Flash-Lite: stable, and the free tier's largest daily quota of the current models (#256). */
 export const GEMINI_DEFAULT_MODEL = "gemini-3.1-flash-lite";
 
+/**
+ * How long to wait before sending a request again that Google dropped before answering anything
+ * (#632): a 5xx or a lost connection, which the free tier gives often when it's busy.
+ */
+export const GEMINI_RETRY_DELAY_MS = 1_000;
+
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
 type GeminiPart = {
@@ -168,7 +174,67 @@ function addPart(parts: GeminiPart[], part: GeminiPart) {
   else parts.push({ ...part });
 }
 
-export function createGeminiProvider({ apiKey, fetch: fetchImpl = fetch }: { apiKey: string; fetch?: typeof fetch }): Provider {
+/** Whether Google dropped a request on its side (a 5xx, a lost connection, a broken stream), not refused it. */
+function dropped(error: unknown) {
+  // 402 is "unavailable" too, but it means the prepaid credit is used up: another try fails the same way.
+  return error instanceof ProviderError && error.kind === "unavailable" && error.status !== 402;
+}
+
+/** Waits `ms`, or fails at once with the abort's reason when `signal` aborts: the deadline, or the person leaving. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * Gemini, sending a request once more, after a short wait, when Google dropped it before anything
+ * of the answer arrived (#632). The free tier does that often when it's busy: the evaluations
+ * needed 3 to 15 retries in 70 messages. A rate limit (429) isn't sent again: its per-minute quota
+ * needs a longer wait than the agent's deadline leaves. Nor is an answer already under way, which
+ * the agent has partly shown.
+ */
+export function createGeminiProvider({
+  retryDelayMs = GEMINI_RETRY_DELAY_MS,
+  ...options
+}: {
+  apiKey: string;
+  fetch?: typeof fetch;
+  /** For tests: the wait before the second try (GEMINI_RETRY_DELAY_MS). */
+  retryDelayMs?: number;
+}): Provider {
+  const single = createSingleRequestProvider(options);
+  return {
+    name: single.name,
+    async *stream(request): AsyncGenerator<ProviderEvent> {
+      for (let tries = 1; ; tries += 1) {
+        let started = false;
+        try {
+          for await (const event of single.stream(request)) {
+            started = true;
+            yield event;
+          }
+          return;
+        } catch (error) {
+          if (started || tries > 1 || request.signal.aborted || !dropped(error)) throw error;
+        }
+        await pause(retryDelayMs, request.signal);
+      }
+    },
+  };
+}
+
+/** One request to Gemini for each stream; createGeminiProvider adds the second try. */
+function createSingleRequestProvider({ apiKey, fetch: fetchImpl = fetch }: { apiKey: string; fetch?: typeof fetch }): Provider {
   return {
     name: "gemini",
     async *stream(request): AsyncGenerator<ProviderEvent> {
