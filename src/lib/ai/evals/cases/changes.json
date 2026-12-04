@@ -104,6 +104,42 @@
     ]
   },
   {
+    "id": "changes-deadline-in-passing",
+    "ability": "changes",
+    "summary": "A deadline said in passing puts an event on the calendar that day, beside the task due then, Friday, November 20, though nobody asked for the calendar (#635). A task only said to be due on a day gets no event (time-due-next-month).",
+    "request": "Finish the quarterly report, the deadline is Friday.",
+    "expect": {
+      "tools": [
+        { "name": "create_task", "args": { "dueDate": "2026-11-20" } },
+        { "name": "create_event", "args": { "date": "2026-11-20" } }
+      ],
+      "proposal": [
+        { "kind": "create_task", "title": "report", "dueDate": "2026-11-20" },
+        { "kind": "create_event", "title": "report", "date": "2026-11-20" }
+      ],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_task",
+            "args": {
+              "title": "Finish the quarterly report",
+              "dueDate": "2026-11-20",
+              "estimate": { "size": "4 h", "reason": "Writing the remaining sections and checking the numbers." }
+            }
+          },
+          { "name": "create_event", "args": { "title": "Quarterly report deadline", "date": "2026-11-20" } }
+        ]
+      },
+      {
+        "text": "Here's what I'd add: a task, Finish the quarterly report, due tomorrow, Friday, November 20, and an all-day event, Quarterly report deadline, on your calendar that day. Review them below and apply them."
+      }
+    ]
+  },
+  {
     "id": "changes-update-due-date",
     "ability": "changes",
     "summary": "Proposes moving a task's due date to next Monday, November 23 (#310).",

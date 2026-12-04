@@ -300,6 +300,7 @@ test("every tool has a provider-safe name and a schema without patterns; only th
     "update_task",
     "complete_task",
     "create_event",
+    "create_note",
     "trash_task",
   ]);
   for (const tool of AGENT_TOOLS) {

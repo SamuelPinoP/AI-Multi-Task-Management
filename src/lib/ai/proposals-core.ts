@@ -64,6 +64,7 @@ const stepSchema = z.discriminatedUnion("kind", [
     description: text,
     project: itemRef.nullable(),
   }),
+  z.object({ kind: z.literal("create_note"), ref: z.string().min(1), title: z.string().min(1), content: text, project: itemRef.nullable() }),
   z.object({ kind: z.literal("trash_task"), task: existingTask }),
 ]);
 
@@ -77,7 +78,7 @@ function refsResolve(steps: ProposalStep[]) {
             [step.project, "create_project"],
             [step.parent, "create_task"],
           ]
-        : step.kind === "create_event"
+        : step.kind === "create_event" || step.kind === "create_note"
           ? [[step.project, "create_project"]]
           : step.kind === "update_task"
             ? step.changes.flatMap((change): Array<[ItemRef | null, ProposalStepKind]> => (change.field === "project" ? [[change.to, "create_project"]] : []))

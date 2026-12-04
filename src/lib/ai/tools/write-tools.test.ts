@@ -11,7 +11,7 @@ import { loadWorkspace } from "../evals/workspace";
 import { MAX_PROPOSAL_STEPS, newDraft, type ProposalStep } from "../proposals";
 import type { AgentTool, ToolContext } from "./define";
 import { parseDescription } from "../../description-sections";
-import { completeTask, createEvent, createProject, createTask, createTicket, trashTask, updateTask } from "./write-tools";
+import { completeTask, createEvent, createNote, createProject, createTask, createTicket, trashTask, updateTask } from "./write-tools";
 
 /** The sample workspace as Alex sees it on Thursday, November 19, 2026, at 9:20 AM in Los Angeles. */
 function setup({ edit, chat = true, request }: { edit?: (tables: Tables) => void; chat?: boolean; request?: string } = {}) {
@@ -376,6 +376,41 @@ test("an event is all day without a start time, and gets the event form's checks
   assert.equal(draft.steps.length, 2);
 });
 
+test("a note has its title and the person's words, in a project of theirs or one the answer creates, and changes nothing (#635)", async () => {
+  const { draft, call, unchanged } = setup();
+  assert.deepEqual(await call(createNote, { title: "Venue deposit", content: "The venue needs a deposit." }), {
+    proposed: 'New note "Venue deposit"',
+    ref: "new-1",
+    proposedSoFar: 1,
+  });
+  // A project of the person's, by part of its name, or one this answer creates, by its name or ref.
+  assert.deepEqual(await call(createNote, { title: "Soil needs lime", content: "The soil needs lime in the spring.", project: "garden" }), {
+    proposed: 'New note "Soil needs lime" in "Garden makeover"',
+    ref: "new-2",
+    proposedSoFar: 2,
+  });
+  await call(createProject, { name: "Wedding" });
+  await call(createNote, { title: "Guest list", project: "new-3" });
+  await call(createNote, { title: "Menu ideas", content: "Ask about vegan options.\n\nNo shellfish.", project: "wedding" });
+  const wedding = { ref: "new-3", name: "Wedding" };
+  assert.deepEqual(draft.steps, [
+    { kind: "create_note", ref: "new-1", title: "Venue deposit", content: "The venue needs a deposit.", project: null },
+    { kind: "create_note", ref: "new-2", title: "Soil needs lime", content: "The soil needs lime in the spring.", project: { id: "proj-garden", name: "Garden makeover" } },
+    { kind: "create_project", ref: "new-3", name: "Wedding", description: null },
+    // A note can be only a title, as in the app.
+    { kind: "create_note", ref: "new-4", title: "Guest list", content: null, project: wedding },
+    { kind: "create_note", ref: "new-5", title: "Menu ideas", content: "Ask about vegan options.\n\nNo shellfish.", project: wedding },
+  ]);
+
+  // A project the person isn't in can't be found: nothing is proposed, so the model can say so.
+  assert.deepEqual(await call(createNote, { title: "Bands", project: "Salary review" }), { proposed: null, reason: 'No project the person can change matches "Salary review".' });
+  assert.equal(draft.steps.length, 5);
+  assert.ok(unchanged());
+
+  const lookup = setup({ chat: false });
+  assert.deepEqual(await lookup.call(createNote, { title: "Venue deposit" }), { proposed: null, reason: "Changes can't be proposed here." });
+});
+
 test("moving tasks to the Trash is one step per task, each named, and each task once (#310)", async () => {
   const { draft, call, unchanged } = setup();
   assert.deepEqual(await call(trashTask, { task: "Send the invoice to Acme" }), { proposed: 'Move "Send the invoice to Acme" to the Trash', proposedSoFar: 1 });
@@ -468,6 +503,7 @@ test("an optional argument given as empty text or null counts as left out, as mo
   );
   const event = { title: "Stand-up", date: "2026-11-20" };
   assert.deepEqual(await stepsFor(createEvent, { ...event, startTime: "", endTime: null, description: null, project: "" }), await stepsFor(createEvent, event));
+  assert.deepEqual(await stepsFor(createNote, { title: "Guest list", content: "", project: null }), await stepsFor(createNote, { title: "Guest list" }));
   assert.deepEqual(await stepsFor(createProject, { name: "Whitewall", description: null }), await stepsFor(createProject, { name: "Whitewall" }));
 
   // A change: empty fields change nothing, so an empty description no longer removes one; clearDescription does.
@@ -511,9 +547,15 @@ test("invalid arguments never reach a tool: unknown fields, empty titles, made-u
     [createEvent, { title: "Stand-up", date: "2026-11-31" }],
     [createEvent, { title: "Stand-up", date: "2026-11-20", startTime: "3pm" }],
     [createEvent, { title: "Stand-up", date: "2026-11-20", startTime: "24:00" }],
+    // A note needs a title; its text can be as long as a message (#635).
+    [createNote, { content: "The venue needs a deposit." }],
+    [createNote, { title: " ", content: "The venue needs a deposit." }],
+    [createNote, { title: "Pasted", content: "x".repeat(4001) }],
+    [createNote, { title: "Venue deposit", projectId: "proj-garden" }],
     [trashTask, {}],
   ];
   for (const [tool, args] of refused) assert.equal(tool.input.safeParse(args).success, false, `${tool.name} ${JSON.stringify(args)}`);
   assert.equal(updateTask.input.safeParse({ task: "Pay rent", priority: "NONE" }).success, true, "a change can remove a priority");
   assert.equal(createTask.input.safeParse({ title: "Pay rent", estimate: SOON }).success, true, "with the estimate alone, it's valid");
+  assert.equal(createNote.input.safeParse({ title: "Pasted", content: "x".repeat(4000) }).success, true, "a note holds a whole message");
 });
