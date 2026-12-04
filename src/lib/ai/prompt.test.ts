@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AGENT_LIMITS } from "./agent-loop";
 import { systemPrompt } from "./prompt";
+import { AGENT_TOOLS } from "./tools";
 
 const turns = AGENT_LIMITS.maxModelRequests;
 
@@ -36,14 +37,30 @@ test("the prompt asks for independent lookups in one turn and says how many turn
   assert.match(prompt, /make lookups that don't depend on each other in the same turn: you get at most 3 turns per message, and in the last one you can only answer or propose changes\./);
 });
 
-test("the prompt makes a request for feature ideas a ticket for each feature described, a described page included, proposed at once, with more ideas only suggested (#632)", () => {
+test("the prompt makes a request for feature ideas a ticket for each feature described, proposed at once, with more ideas only suggested (#632)", () => {
   const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
   assert.match(
     prompt,
-    /When the person asks for ideas or features to add to something they work on, those are tickets too: in your first turn, without looking anything up, propose one with create_ticket for each feature they describe, a page they describe by what it shows included/,
+    /When the person asks for ideas or features to add to something they work on, those are tickets too: in your first turn, without looking anything up, propose one with create_ticket for each feature they describe\./,
   );
-  assert.match(prompt, /Name a project only when they say which of their projects the tickets go in\./);
+  assert.match(prompt, /Name a project only when they say which of their projects the tickets go in/);
   assert.match(prompt, /suggest one or two more features in a sentence each and offer to write tickets for them; when they describe none, suggest up to three that way and ask which ones to write up\./);
+});
+
+test("only a request for ideas or features gets more features and tickets offered, and a page a feature goes in gets a ticket unless the person says it exists (#637)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  // "In your answer, suggest…" read as a rule for every answer: ticket after ticket ended with offers of more.
+  assert.doesNotMatch(prompt, /In your answer, suggest/);
+  assert.match(prompt, /Only in the answer to a request for ideas or features, suggest one or two more features/);
+  assert.match(prompt, /\n4\. [^\n]*Suggest other features or offer more tickets only when they asked for ideas or features\.\n/);
+  // "the Git page that shows all open and closed PRs" read as a page that exists, so it got no ticket.
+  assert.match(
+    prompt,
+    /Whenever a feature goes in a page they describe by what it shows, such as .+, propose a ticket for that page too, unless they say it exists: they can untick it\./,
+  );
+  assert.match(prompt, /Name a project only when they say which of their projects the tickets go in; the app or page they're about isn't one\./);
+  const ticketTool = AGENT_TOOLS.find((tool) => tool.name === "create_ticket");
+  assert.match(ticketTool?.description ?? "", /one ticket for each feature they describe, and one for a page a feature goes in that they describe by what it shows, unless they say it exists;/);
 });
 
 test("the prompt makes an idea, said as what should change, a ticket proposed right away, but not a change to the person's own task (#603)", () => {
