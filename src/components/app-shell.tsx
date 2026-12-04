@@ -95,6 +95,7 @@ import {
   notifyWorkspaceChanged,
   OPEN_GUEST_LOGIN_EVENT,
   OPEN_GUEST_SIGNUP_EVENT,
+  OPEN_NEW_PROJECT_EVENT,
   OPEN_NEW_TASK_EVENT,
   OPEN_SEARCH_EVENT,
   openGuestSignup,
@@ -1204,6 +1205,16 @@ export function AppShell({
     return () => window.removeEventListener(OPEN_SEARCH_EVENT, open);
   }, []);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+
+  // The Tasks page's New project button (#650) opens the sidebar's New project form.
+  useEffect(() => {
+    const open = () => {
+      if (latestGuestFull.current("projects")) return openGuestSignup("projects");
+      setNewProjectOpen(true);
+    };
+    window.addEventListener(OPEN_NEW_PROJECT_EVENT, open);
+    return () => window.removeEventListener(OPEN_NEW_PROJECT_EVENT, open);
+  }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 

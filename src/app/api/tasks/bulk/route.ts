@@ -29,6 +29,7 @@ const TASK_FIELDS = {
   dueDate: true,
   completedAt: true,
   assigneeId: true,
+  sectionId: true,
   labels: { select: { labelId: true } },
 } satisfies Prisma.TaskSelect;
 
@@ -42,6 +43,7 @@ function snapshotOf(task: LoadedTask): TaskSnapshot {
     dueDate: task.dueDate ? formatTaskDueDateInput(task.dueDate) : null,
     projectId: task.projectId,
     assigneeId: task.assigneeId,
+    sectionId: task.sectionId,
     labelIds: task.labels.map((label) => label.labelId),
   };
 }
@@ -92,6 +94,17 @@ async function checkTargets(change: BulkTaskChange, tasks: LoadedTask[], userId:
     if (projects.size !== 1 || !projectId) return "Only tasks in one project can be assigned together.";
     const member = await prisma.projectMember.findFirst({ where: { id: change.assigneeId, projectId }, select: { id: true } });
     if (!member) return "Invalid assignee";
+  }
+  // A section (#650) belongs to one project, and subtasks stay in their parent's.
+  if (change.sectionId !== undefined) {
+    if (tasks.some((task) => task.parentId)) return "Sub-tasks stay in their parent's section; pick only top-level tasks to move.";
+    if (change.sectionId) {
+      const projects = new Set(tasks.map((task) => (change.projectId !== undefined ? change.projectId : task.projectId)));
+      const [projectId] = [...projects];
+      if (projects.size !== 1 || !projectId) return "Only tasks in one project can go into a section together.";
+      const section = await prisma.projectSection.findFirst({ where: { id: change.sectionId, projectId }, select: { id: true } });
+      if (!section) return "Invalid section";
+    }
   }
   if (change.addLabelIds) {
     for (const task of tasks) {
@@ -166,15 +179,17 @@ export async function PATCH(req: Request) {
 
     const now = new Date();
     const ids = tasks.map((task) => task.id);
-    const data: Prisma.TaskUpdateManyMutationInput & { projectId?: string | null; assigneeId?: string | null } = {};
+    const data: Prisma.TaskUpdateManyMutationInput & { projectId?: string | null; assigneeId?: string | null; sectionId?: string | null } = {};
     if (change.priority) data.priority = change.priority;
     if (change.dueDate !== undefined) data.dueDate = change.dueDate ? parseTaskDueDateForStorage(change.dueDate) : null;
     if (change.projectId !== undefined) {
       data.projectId = change.projectId;
-      // Assignees and labels belong to a project, so moving clears them (labels below).
+      // Assignees, sections and labels belong to a project, so moving clears them (labels below).
       data.assigneeId = change.assigneeId !== undefined ? change.assigneeId : null;
-    } else if (change.assigneeId !== undefined) {
-      data.assigneeId = change.assigneeId;
+      data.sectionId = change.sectionId !== undefined ? change.sectionId : null;
+    } else {
+      if (change.assigneeId !== undefined) data.assigneeId = change.assigneeId;
+      if (change.sectionId !== undefined) data.sectionId = change.sectionId;
     }
 
     const writes: Prisma.PrismaPromise<unknown>[] = [];
@@ -199,7 +214,7 @@ export async function PATCH(req: Request) {
     if (change.projectId !== undefined) {
       const subtasks = await prisma.task.findMany({ where: { parentId: { in: ids } }, select: { id: true } });
       const moved = [...ids, ...subtasks.map((subtask) => subtask.id)];
-      writes.push(prisma.task.updateMany({ where: { parentId: { in: ids } }, data: { projectId: change.projectId, assigneeId: null } }));
+      writes.push(prisma.task.updateMany({ where: { parentId: { in: ids } }, data: { projectId: change.projectId, assigneeId: null, sectionId: data.sectionId ?? null } }));
       // Labels that belonged to the old project, or to the owner's personal set, drop off.
       writes.push(
         prisma.taskLabel.deleteMany({
@@ -208,6 +223,10 @@ export async function PATCH(req: Request) {
             : { taskId: { in: moved }, label: { projectId: { not: null } } },
         }),
       );
+    }
+    // Subtasks follow their parent into its section (#650).
+    if (change.projectId === undefined && change.sectionId !== undefined) {
+      writes.push(prisma.task.updateMany({ where: { parentId: { in: ids } }, data: { sectionId: change.sectionId } }));
     }
     if (change.removeLabelIds) writes.push(prisma.taskLabel.deleteMany({ where: { taskId: { in: ids }, labelId: { in: change.removeLabelIds } } }));
     if (change.addLabelIds) {
@@ -246,12 +265,28 @@ async function restore(input: unknown, user: { id: string; name: string | null; 
       .map((member) => `${member.projectId}:${member.id}`),
   );
   const labels = await prisma.label.findMany({ where: { id: { in: snapshots.flatMap((snapshot) => snapshot.labelIds) } }, select: { id: true, projectId: true, userId: true } });
+  // Sections (#650) come back if they still exist in the project the task goes back to.
+  const sectionKeys = new Set(
+    (await prisma.projectSection.findMany({ where: { id: { in: snapshots.flatMap((snapshot) => (snapshot.sectionId ? [snapshot.sectionId] : [])) } }, select: { id: true, projectId: true } }))
+      .map((section) => `${section.projectId}:${section.id}`),
+  );
 
   const now = new Date();
   const writes: Prisma.PrismaPromise<unknown>[] = [];
   for (const snapshot of snapshots) {
     const task = tasks.get(snapshot.id) as LoadedTask;
     const assigneeId = snapshot.assigneeId && snapshot.projectId && memberIds.has(`${snapshot.projectId}:${snapshot.assigneeId}`) ? snapshot.assigneeId : null;
+    const projectId = task.parentId ? task.projectId : snapshot.projectId;
+    // A subtask stays in its parent's section; a snapshot without one leaves the section as it is, if the project is.
+    const sectionId = task.parentId
+      ? task.sectionId
+      : snapshot.sectionId === undefined
+        ? projectId === task.projectId
+          ? task.sectionId
+          : null
+        : snapshot.sectionId && projectId && sectionKeys.has(`${projectId}:${snapshot.sectionId}`)
+          ? snapshot.sectionId
+          : null;
     const labelIds = labels
       .filter((label) => snapshot.labelIds.includes(label.id))
       .filter((label) => (snapshot.projectId ? label.projectId === snapshot.projectId : !label.projectId && label.userId === task.userId))
@@ -264,15 +299,18 @@ async function restore(input: unknown, user: { id: string; name: string | null; 
           priority: snapshot.priority,
           dueDate: snapshot.dueDate ? parseTaskDueDateForStorage(snapshot.dueDate) : null,
           completedAt: nextCompletedAtFor(task.status, snapshot.status, task.completedAt, now),
-          projectId: task.parentId ? task.projectId : snapshot.projectId,
+          projectId,
           assigneeId,
+          sectionId,
         },
       }),
       prisma.taskLabel.deleteMany({ where: { taskId: snapshot.id, labelId: { notIn: labelIds } } }),
       prisma.taskLabel.createMany({ data: labelIds.map((labelId) => ({ taskId: snapshot.id, labelId })), skipDuplicates: true }),
     );
     if (!task.parentId && snapshot.projectId !== task.projectId) {
-      writes.push(prisma.task.updateMany({ where: { parentId: snapshot.id }, data: { projectId: snapshot.projectId, assigneeId: null } }));
+      writes.push(prisma.task.updateMany({ where: { parentId: snapshot.id }, data: { projectId: snapshot.projectId, assigneeId: null, sectionId } }));
+    } else if (!task.parentId && sectionId !== task.sectionId) {
+      writes.push(prisma.task.updateMany({ where: { parentId: snapshot.id }, data: { sectionId } }));
     }
   }
   const before = await loadHistoryStates(snapshots.map((snapshot) => snapshot.id));

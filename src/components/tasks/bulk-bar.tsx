@@ -1,12 +1,14 @@
 "use client";
 
-import { CalendarDays, Check, CircleCheck, Flag, FolderInput, Minus, Tag, Trash2, UserRound, X } from "lucide-react";
+import { CalendarDays, Check, CircleCheck, Flag, FolderInput, ListTree, Minus, Tag, Trash2, UserRound, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -15,16 +17,18 @@ import { cn } from "@/lib/cn";
 import { labelsOfTask, type Label } from "@/lib/labels";
 import { PRIORITY_MENU_ORDER, priorityLabels } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
+import { sectionColorStyle, type Section } from "@/lib/sections";
 import type { BulkTaskChange } from "@/lib/task-bulk";
 import { formatTaskDayKey } from "@/lib/task-date-buckets";
+import { usePhoneLayout } from "@/lib/use-phone-layout";
 import { labelsInScope, scopeKeyFor } from "./label-store";
 import { loadProjectMembers } from "./load-members";
 import type { Member, Task } from "./types";
 
-type ProjectOption = { id: string; name: string; color: string | null };
+type ProjectOption = { id: string; name: string; color: string | null; sections?: Section[] };
 
-/** Names for the toast, such as the project or person picked. */
-export type BulkNames = { project?: string; assignee?: string; label?: string; due?: string };
+/** Names for the toast, such as the project, section or person picked. */
+export type BulkNames = { project?: string; section?: string; assignee?: string; label?: string; due?: string };
 
 // Under 640px the buttons are 28px wide (#521), so every action fits a 360px phone.
 const buttonClass =
@@ -62,6 +66,9 @@ function dueName(key: string) {
  * them to the Trash. Every change is one request. On the Tasks page it floats
  * at the bottom of the list (#520, design 1D). On phones it drops the divider
  * and the gaps, so all of it fits a 360px screen without scrolling (#521).
+ *
+ * Tasks of one project with sections (#650) also get Section; on phones that's
+ * at the top of Project's menu instead, so the bar still fits.
  */
 export function BulkBar({
   tasks,
@@ -98,6 +105,28 @@ export function BulkBar({
   const sharedProjectId = projectIds.size === 1 ? [...projectIds][0] : "";
   const scopeLabels = scope ? labelsInScope(labels, scope) : [];
   const hasSubtasks = tasks.some((task) => task.parentId);
+  const phone = usePhoneLayout();
+  // Sections belong to one project, so only tasks of one project with sections go into one together.
+  const sections = (sharedProjectId && projects.find((project) => project.id === sharedProjectId)?.sections) || [];
+  const sectionIds = new Set(tasks.map((task) => (task.sectionId && sections.some((section) => section.id === task.sectionId) ? task.sectionId : "")));
+  const sharedSectionId = sectionIds.size === 1 ? [...sectionIds][0] : undefined;
+
+  function moveToSection(sectionId: string) {
+    const section = sections.find((item) => item.id === sectionId);
+    onChange({ sectionId: section ? section.id : null }, section ? { section: section.name } : {});
+  }
+
+  const sectionItems = (
+    <DropdownMenuRadioGroup value={sharedSectionId} onValueChange={moveToSection}>
+      <DropdownMenuRadioItem value="">No section</DropdownMenuRadioItem>
+      {sections.map((section) => (
+        <DropdownMenuRadioItem key={section.id} value={section.id}>
+          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: sectionColorStyle(section.color).color }} />
+          <span className="min-w-0 truncate">{section.name}</span>
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  );
 
   function loadMembers(open: boolean) {
     if (!open || !sharedProjectId || members?.projectId === sharedProjectId) return;
@@ -209,6 +238,14 @@ export function BulkBar({
           </BarButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+          {phone && sections.length ? (
+            <>
+              <DropdownMenuLabel>Section</DropdownMenuLabel>
+              {sectionItems}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Project</DropdownMenuLabel>
+            </>
+          ) : null}
           <DropdownMenuItem onSelect={() => onChange({ projectId: null })}>
             <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full border-[1.5px] border-dashed border-muted" />
             No project
@@ -222,6 +259,19 @@ export function BulkBar({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {sections.length && !phone ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild disabled={busy || hasSubtasks}>
+            <BarButton icon={<ListTree />} title={hasSubtasks ? "Sub-tasks stay in their parent's section" : undefined}>
+              Section
+            </BarButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+            {sectionItems}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
 
       <Popover open={dueOpen} onOpenChange={setDueOpen}>
         <PopoverTrigger asChild disabled={busy}>

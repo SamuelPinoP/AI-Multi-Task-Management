@@ -386,6 +386,46 @@ test("every member manages project labels; outsiders see nothing (#276)", async 
   expect(tasks.find((item) => item.id === task.id)?.labels).toEqual([]);
 });
 
+test("every member manages the project's sections; outsiders can't (#650)", async () => {
+  const sections = `/api/projects/${projectId}/sections`;
+  await expectStatuses(
+    "POST project section",
+    (client) => client.post(sections, { data: { name: uniqueName(`Section ${client === api.outsider ? "x" : "m"}`) } }),
+    { owner: 201, admin: 201, editor: 201, outsider: 404 },
+  );
+  const section = await json<{ id: string; color: string }>(await api.editor.post(sections, { data: { name: uniqueName("Security"), color: "rose" } }));
+  expect(section.color).toBe("rose");
+  for (const role of ROLES) {
+    const projects = await json<{ id: string; sections?: { id: string }[] }[]>(await api[role].get("/api/projects"));
+    const seen = projects.find((project) => project.id === projectId)?.sections?.some((item) => item.id === section.id) ?? false;
+    expect.soft(seen, `sections as ${role}`).toBe(role !== "outsider");
+  }
+  await expectStatuses("PATCH project section", (client) => client.patch(`${sections}/${section.id}`, { data: { color: "teal" } }), {
+    owner: 200,
+    admin: 200,
+    editor: 200,
+    outsider: 404,
+  });
+  await expectStatuses("PATCH sections' order", (client) => client.patch(sections, { data: { order: [section.id] } }), { outsider: 404 });
+
+  // A task sits only in a section of its own project.
+  const task = await json<{ id: string; sectionId: string | null }>(
+    await api.admin.post("/api/tasks", { data: { title: uniqueName("Sectioned task"), projectId, sectionId: section.id } }),
+  );
+  expect(task.sectionId).toBe(section.id);
+  const other = await json<{ id: string }>(await api.outsider.post("/api/projects", { data: { name: uniqueName("Outsider's project") } }));
+  const theirs = await json<{ id: string }>(await api.outsider.post(`/api/projects/${other.id}/sections`, { data: { name: "Theirs" } }));
+  const refused = await api.owner.post("/api/tasks", { data: { title: "In someone else's section", projectId, sectionId: theirs.id } });
+  expect(refused.status()).toBe(400);
+  expect((await api.outsider.patch(`/api/projects/${other.id}/sections/${section.id}`, { data: { name: "Taken" } })).status()).toBe(404);
+
+  // Deleting the section keeps its task, in no section.
+  await expectStatuses("DELETE project section", (client) => client.delete(`${sections}/${section.id}`), { outsider: 404 });
+  expect((await api.editor.delete(`${sections}/${section.id}`)).status()).toBe(200);
+  const tasks = await json<{ id: string; sectionId: string | null }[]>(await api.owner.get("/api/tasks"));
+  expect(tasks.find((item) => item.id === task.id)?.sectionId).toBeNull();
+});
+
 test("bulk changes are all or nothing, with the same rules as one task (#281)", async () => {
   const bulk = (ids: string[], change: Record<string, unknown>) => ({ data: { ids, change } });
   await expectStatuses(
@@ -618,6 +658,7 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["PATCH member", () => anonymous.patch(`/api/projects/${projectId}/members/${editorMemberId}`, { data: { role: "ADMIN" } })],
     ["DELETE member", () => anonymous.delete(`/api/projects/${projectId}/members/${editorMemberId}`)],
     ["PUT GitHub repository", () => anonymous.put(`/api/projects/${projectId}/github`, { data: { repo: "a/b" } })],
+    ["POST section", () => anonymous.post(`/api/projects/${projectId}/sections`, { data: { name: "x" } })],
     ["GET tasks", () => anonymous.get("/api/tasks")],
     ["PATCH task", () => anonymous.patch(`/api/tasks/${projectTaskId}`, { data: { title: "x" } })],
     ["GET notes", () => anonymous.get("/api/notes")],

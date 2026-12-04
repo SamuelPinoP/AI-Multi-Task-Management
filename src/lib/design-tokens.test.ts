@@ -61,6 +61,8 @@ const PILLS = [
   // Words a chat search found (#409), and the selected message's.
   ["ink", "search-hit"],
   ["search-hit-ink", "search-hit-strong"],
+  // A section's name on its tint (#650).
+  ...["rose", "violet", "blue", "amber", "teal", "slate"].map((color) => [`section-${color}`, `section-${color}-soft`]),
 ];
 
 /**

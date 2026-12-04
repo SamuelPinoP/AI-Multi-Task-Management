@@ -143,7 +143,7 @@ test("a band's ⋯ starts a task in its project, and More details takes the text
   expect((await page.request.post("/api/tasks", { data: { title: uniqueName("Already here"), projectId: project.id } })).ok()).toBe(true);
   await page.goto("/tasks");
 
-  // The band's + is in its ⋯ on a phone.
+  // The band's New task is in its ⋯ (#521), as on a computer since New section took the + (#650).
   const band = page.getByRole("region", { name: project.name });
   await expect(band.getByRole("button", { name: `New task in ${project.name}` })).toHaveCount(0);
   await band.getByRole("button", { name: `More for ${project.name}` }).click();

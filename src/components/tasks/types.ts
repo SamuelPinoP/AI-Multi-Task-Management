@@ -1,5 +1,6 @@
 import type { Label } from "@/lib/labels";
 import type { Priority } from "@/lib/priority";
+import type { Section } from "@/lib/sections";
 
 export type { Priority } from "@/lib/priority";
 export { priorityLabels } from "@/lib/priority";
@@ -8,8 +9,11 @@ export { priorityLabels } from "@/lib/priority";
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
 export type Recurrence = "NONE" | "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
 
-/** `priority` comes with /api/projects (#361); a task's own `project` only has the first three. */
-export type Project = { id: string; name: string; color: string | null; priority?: Priority };
+/**
+ * `priority` (#361) and `sections` (#650, in order) come with /api/projects; a task's own `project`
+ * only has the first three.
+ */
+export type Project = { id: string; name: string; color: string | null; priority?: Priority; sections?: Section[] };
 
 export type Member = { id: string; name: string; email: string | null; role: string };
 
@@ -29,6 +33,8 @@ export type Task = {
   noteId?: string | null;
   projectId: string | null;
   project: Project | null;
+  /** The section of its project it's in (#650), if any. */
+  sectionId?: string | null;
   assigneeId?: string | null;
   assignee: Member | null;
   /** SMART-02: the parent task, the subtasks, and the tasks this one waits on. */
@@ -53,6 +59,8 @@ export type TaskInput = {
   assigneeId: string;
   /** Left out, the labels stay as they are (#276). */
   labelIds?: string[];
+  /** A section of the project, or "" for none (#650). Left out, the section stays, unless the project changes. */
+  sectionId?: string;
 };
 
 export const statusLabels: Record<TaskStatus, string> = { TODO: "To do", IN_PROGRESS: "In progress", DONE: "Done" };

@@ -19,7 +19,8 @@ export type TaskEventKind =
   | "LABEL_ADDED"
   | "LABEL_REMOVED"
   | "TITLE"
-  | "DESCRIPTION";
+  | "DESCRIPTION"
+  | "SECTION";
 
 export type TaskEventDraft = { kind: TaskEventKind; fromValue: string | null; toValue: string | null };
 
@@ -32,6 +33,8 @@ export type TaskHistoryState = {
   /** `YYYY-MM-DD` or null. */
   dueDate: string | null;
   projectName: string | null;
+  /** The section of its project the task is in (#650), if any. */
+  sectionName: string | null;
   assigneeName: string | null;
   labelNames: string[];
 };
@@ -49,6 +52,8 @@ export function diffTaskHistory(before: TaskHistoryState, after: TaskHistoryStat
   }
   if (before.dueDate !== after.dueDate) events.push({ kind: "DUE_DATE", fromValue: before.dueDate, toValue: after.dueDate });
   if (before.projectName !== after.projectName) events.push({ kind: "PROJECT", fromValue: before.projectName, toValue: after.projectName });
+  // Moving to another project takes a task out of its section anyway, so only moves within a project count (#650).
+  else if (before.sectionName !== after.sectionName) events.push({ kind: "SECTION", fromValue: before.sectionName, toValue: after.sectionName });
   if (before.assigneeName !== after.assigneeName) events.push({ kind: "ASSIGNEE", fromValue: before.assigneeName, toValue: after.assigneeName });
   const old = new Set(before.labelNames);
   const now = new Set(after.labelNames);
@@ -92,6 +97,8 @@ function describeChange(event: TaskEventDraft) {
       return to ? `set the due date to ${dayName(to)}${from ? ` (was ${dayName(from)})` : ""}` : "removed the due date";
     case "PROJECT":
       return to ? `moved it to ${to}${from ? ` from ${from}` : ""}` : `took it out of ${from ?? "its project"}`;
+    case "SECTION":
+      return to ? `moved it to the ${quote(to)} section` : `took it out of the ${quote(from ?? "")} section`;
     case "ASSIGNEE":
       return to ? `assigned it to ${to}` : `unassigned ${from ?? "it"}`;
     case "LABEL_ADDED":

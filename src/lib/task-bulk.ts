@@ -21,6 +21,8 @@ export type BulkTaskChange = {
   projectId?: string | null;
   /** Null unassigns them. */
   assigneeId?: string | null;
+  /** A section of the tasks' one project (#650); null takes them out of their section. */
+  sectionId?: string | null;
   addLabelIds?: string[];
   removeLabelIds?: string[];
 };
@@ -33,6 +35,8 @@ export type TaskSnapshot = {
   dueDate: string | null;
   projectId: string | null;
   assigneeId: string | null;
+  /** Left out (a snapshot from before sections, #650), Undo leaves the section as it is. */
+  sectionId?: string | null;
   labelIds: string[];
 };
 
@@ -89,6 +93,11 @@ export function parseBulkChange(value: unknown): { change?: BulkTaskChange; erro
     if (assigneeId === undefined) return { error: "Invalid assignee" };
     change.assigneeId = assigneeId;
   }
+  if (input.sectionId !== undefined) {
+    const sectionId = nullableId(input.sectionId);
+    if (sectionId === undefined) return { error: "Invalid section" };
+    change.sectionId = sectionId;
+  }
   for (const key of ["addLabelIds", "removeLabelIds"] as const) {
     if (input[key] === undefined) continue;
     const ids = idList(input[key], 20);
@@ -112,6 +121,7 @@ export function parseSnapshots(value: unknown): { snapshots?: TaskSnapshot[]; er
     const raw = item as Record<string, unknown>;
     const projectId = nullableId(raw.projectId);
     const assigneeId = nullableId(raw.assigneeId);
+    const sectionId = raw.sectionId === undefined ? undefined : nullableId(raw.sectionId);
     const labelIds = idList(raw.labelIds, 20);
     if (
       !isId(raw.id) ||
@@ -121,6 +131,7 @@ export function parseSnapshots(value: unknown): { snapshots?: TaskSnapshot[]; er
       !(raw.dueDate === null || (typeof raw.dueDate === "string" && DATE.test(raw.dueDate))) ||
       projectId === undefined ||
       assigneeId === undefined ||
+      (raw.sectionId !== undefined && sectionId === undefined) ||
       !labelIds
     ) {
       return { error: "Invalid snapshot" };
@@ -133,6 +144,7 @@ export function parseSnapshots(value: unknown): { snapshots?: TaskSnapshot[]; er
       dueDate: raw.dueDate as string | null,
       projectId,
       assigneeId,
+      ...(sectionId !== undefined ? { sectionId } : {}),
       labelIds,
     });
   }
@@ -155,7 +167,7 @@ function tasksWord(count: number) {
 export function describeBulkChange(
   change: BulkTaskChange,
   count: number,
-  names: { project?: string; assignee?: string; label?: string; due?: string } = {},
+  names: { project?: string; section?: string; assignee?: string; label?: string; due?: string } = {},
 ) {
   const tasks = tasksWord(count);
   if (change.status === "DONE") return `${tasks} marked done`;
@@ -163,6 +175,7 @@ export function describeBulkChange(
   if (change.priority) return change.priority === "NONE" ? `Priority cleared on ${tasks}` : `${tasks} set to ${priorityLabels[change.priority]} priority`;
   if (change.dueDate !== undefined) return change.dueDate === null ? `Due date cleared on ${tasks}` : `${tasks} due ${names.due ?? change.dueDate}`;
   if (change.projectId !== undefined) return change.projectId === null ? `${tasks} taken out of their project` : `${tasks} moved to ${names.project ?? "the project"}`;
+  if (change.sectionId !== undefined) return change.sectionId === null ? `${tasks} taken out of their section` : `${tasks} moved to ${names.section ?? "the section"}`;
   if (change.assigneeId !== undefined) return change.assigneeId === null ? `${tasks} unassigned` : `${tasks} assigned to ${names.assignee ?? "a member"}`;
   if (change.addLabelIds) return `Label ${names.label ? `“${names.label}” ` : ""}added to ${tasks}`;
   if (change.removeLabelIds) return `Label ${names.label ? `“${names.label}” ` : ""}removed from ${tasks}`;

@@ -14,6 +14,7 @@ import { visibleNoteWhere } from "@/lib/note-access";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, projectAccessWhere, unauthorizedProjectResponse } from "@/lib/project-access";
 import type { TaskCreateData, TaskUpdateData } from "@/lib/schemas/task";
+import { findSectionFor } from "@/lib/section-writes";
 import { nextCompletedAt } from "@/lib/task-completion";
 import { loadHistoryStates, recordTaskChanges, recordTaskCreated } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
@@ -33,17 +34,19 @@ function changeableTaskWhere(id: string, userId: string): Prisma.TaskWhereInput 
 export async function createTask(actor: WriteActor, input: TaskCreateData, db: Db = prisma): Promise<WriteResult<TaskWithDetails>> {
   const { parentId, noteId, assigneeId } = input;
   let projectId = input.projectId;
+  let sectionId = input.sectionId ?? null;
 
-  // A subtask (SMART-02) goes in its parent's project, one level deep.
+  // A subtask (SMART-02) goes in its parent's project and section (#650), one level deep.
   let parentDescription: string | null = null;
   if (parentId) {
     const parent = await db.task.findFirst({
       where: { id: parentId, ...visibleTaskWhere(actor.id) },
-      select: { projectId: true, parentId: true, description: true },
+      select: { projectId: true, parentId: true, description: true, sectionId: true },
     });
     if (!parent) return refuse(400, "Invalid parent task");
     if (parent.parentId) return refuse(400, "Subtasks can't have their own subtasks");
     projectId = parent.projectId;
+    sectionId = parent.sectionId;
     parentDescription = parent.description;
   }
 
@@ -67,6 +70,12 @@ export async function createTask(actor: WriteActor, input: TaskCreateData, db: D
     if (!member) return refuse(400, "Invalid assignee");
   }
 
+  // A section (#650) must be one of the task's project's.
+  if (sectionId && !parentId) {
+    const section = await findSectionFor(projectId, sectionId, db);
+    if ("ok" in section) return section;
+  }
+
   // Labels (#276) come from the task's project, or from the creator's personal labels.
   const labels = await resolveTaskLabelIds(input.labelIds, projectId ? { projectId } : { userId: actor.id }, db);
   if (labels.error) return refuse(400, labels.error);
@@ -85,6 +94,7 @@ export async function createTask(actor: WriteActor, input: TaskCreateData, db: D
       userId: actor.id,
       projectId,
       assigneeId,
+      sectionId,
       parentId,
       noteId,
       labels: labels.ids?.length ? { create: labels.ids.map((labelId) => ({ labelId })) } : undefined,
@@ -122,13 +132,17 @@ export async function createTask(actor: WriteActor, input: TaskCreateData, db: D
 export async function updateTask(actor: WriteActor, id: string, input: TaskUpdateData, db: Db = prisma): Promise<WriteResult<TaskWithDetails>> {
   let projectId = input.projectId;
   let assigneeId = input.assigneeId;
+  let sectionId = input.sectionId;
 
-  // A subtask always stays in its parent's project (SMART-02).
+  // A subtask always stays in its parent's project (SMART-02) and section (#650).
   const subtask = await db.task.findFirst({
     where: { id, parentId: { not: null } },
-    select: { parent: { select: { projectId: true } } },
+    select: { parent: { select: { projectId: true, sectionId: true } } },
   });
-  if (subtask?.parent) projectId = subtask.parent.projectId;
+  if (subtask?.parent) {
+    projectId = subtask.parent.projectId;
+    sectionId = subtask.parent.sectionId;
+  }
 
   if (projectId) {
     const access = await getProjectAccess(projectId, actor.id, db);
@@ -145,13 +159,20 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
 
   const existingTask = await db.task.findFirst({
     where: changeableTaskWhere(id, actor.id),
-    select: { id: true, status: true, title: true, userId: true, projectId: true, assigneeId: true, description: true, parentId: true },
+    select: { id: true, status: true, title: true, userId: true, projectId: true, assigneeId: true, description: true, parentId: true, sectionId: true },
   });
   if (!existingTask) return refuse(404, "Task not found");
 
   if (existingTask.projectId) {
     const existingAccess = await getProjectAccess(existingTask.projectId, actor.id, db);
     if (!canEditProjectContent(existingAccess)) return refuse(403, unauthorizedProjectResponse("edit tasks").error);
+  }
+
+  // A task sits in one of its own project's sections (#650). Left out, it keeps its section, unless it moves to another project.
+  if (sectionId === undefined) sectionId = existingTask.projectId === projectId ? existingTask.sectionId : null;
+  else if (sectionId && !subtask?.parent) {
+    const section = await findSectionFor(projectId, sectionId, db);
+    if ("ok" in section) return section;
   }
 
   // Labels (#276): `labelIds` replaces the set; leaving it out keeps the labels that still fit.
@@ -174,16 +195,20 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
       recurrence: input.recurrence,
       projectId,
       assigneeId,
+      sectionId,
     },
   });
   if (updated.count === 0) return refuse(404, "Task not found");
 
   // Moving a task to another project moves its subtasks too; their assignees belonged to the old one.
   if (existingTask.projectId !== projectId) {
-    await db.task.updateMany({ where: { parentId: id }, data: { projectId, assigneeId: null } });
+    await db.task.updateMany({ where: { parentId: id }, data: { projectId, assigneeId: null, sectionId } });
     // So did the old project's labels.
     const subtasks = await db.task.findMany({ where: { parentId: id }, select: { id: true } });
     await dropLabelsOutsideScope([id, ...subtasks.map((subtask) => subtask.id)], labelScope, db);
+  } else if (existingTask.sectionId !== sectionId) {
+    // Subtasks follow their parent into its section (#650).
+    await db.task.updateMany({ where: { parentId: id }, data: { sectionId } });
   }
   if (labels.ids) await setTaskLabels(id, labels.ids, db === prisma ? undefined : db);
   await recordTaskChanges(before, actor, db);

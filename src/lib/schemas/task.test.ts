@@ -73,6 +73,20 @@ test("ids are trimmed, and a blank or non-text id is none", () => {
   );
 });
 
+test("a section (#650) is an id, a blank is none, and left out means the task keeps its own", () => {
+  const created = create({ title: "T", projectId: "p1", sectionId: " s1 " });
+  assert.ok("data" in created);
+  assert.equal(created.data.sectionId, "s1");
+  for (const none of ["", "  ", null, 7]) {
+    const result = update({ ...FULL_UPDATE, sectionId: none });
+    assert.ok("data" in result);
+    assert.equal(result.data.sectionId, null, String(none));
+  }
+  const kept = update(FULL_UPDATE);
+  assert.ok("data" in kept);
+  assert.equal("sectionId" in kept.data, false);
+});
+
 test("the first problem is reported in the order the routes checked: title, status, priority, repeat, due date", () => {
   assert.equal(errorOf(create({ title: "", status: "LATER", dueDate: "soon" })), "Title is required");
   assert.equal(errorOf(create({ title: "T", status: "LATER", priority: "CRITICAL" })), "Invalid status");

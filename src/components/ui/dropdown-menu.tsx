@@ -1,7 +1,7 @@
 "use client";
 
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/cn";
 
@@ -57,6 +57,33 @@ export function DropdownMenuRadioItem({ className, children, ...props }: Compone
       />
       {children}
     </MenuPrimitive.RadioItem>
+  );
+}
+
+/** A submenu, such as a section's Color (#650): the trigger is an item with an arrow, the content opens beside it. */
+export const DropdownMenuSub = MenuPrimitive.Sub;
+
+export function DropdownMenuSubTrigger({ className, children, ...props }: ComponentProps<typeof MenuPrimitive.SubTrigger>) {
+  return (
+    <MenuPrimitive.SubTrigger className={cn(itemClass, "data-[state=open]:bg-surface-hover", className)} {...props}>
+      {children}
+      <ChevronRight aria-hidden="true" className="ml-auto" />
+    </MenuPrimitive.SubTrigger>
+  );
+}
+
+export function DropdownMenuSubContent({ className, sideOffset = 4, ...props }: ComponentProps<typeof MenuPrimitive.SubContent>) {
+  return (
+    <MenuPrimitive.Portal>
+      <MenuPrimitive.SubContent
+        sideOffset={sideOffset}
+        className={cn(
+          "z-50 min-w-44 overflow-hidden rounded-xl border border-line bg-raised p-1 text-sm text-ink shadow-raised data-[state=open]:animate-[ui-pop-in_120ms_ease-out]",
+          className,
+        )}
+        {...props}
+      />
+    </MenuPrimitive.Portal>
   );
 }
 

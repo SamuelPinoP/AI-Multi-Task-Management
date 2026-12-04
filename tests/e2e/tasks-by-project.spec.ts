@@ -51,7 +51,7 @@ test("tasks: one band per project, no project first, then by priority", async ({
   await expect(cards.nth(0).getByRole("button", { name: loose, exact: true })).toBeVisible();
 });
 
-test("a band's + starts a task in its project from the add box, and a band folds (#520)", async ({ page, isMobile }) => {
+test("a band's ⋯ starts a task in its project from the add box, and a band folds (#520)", async ({ page }) => {
   await continueAsGuest(page);
   const post = async <T>(url: string, data: Record<string, unknown>) => (await (await page.request.post(url, { data })).json()) as T;
   const project = await post<{ id: string; name: string }>("/api/projects", { name: uniqueName("Band project") });
@@ -59,15 +59,15 @@ test("a band's + starts a task in its project from the add box, and a band folds
   await post("/api/tasks", { title: first, projectId: project.id });
   await page.goto("/tasks");
 
-  // + puts the cursor in the add box with the project picked; Enter adds the task to the band. On a phone the band's
-  // ⋯ has it, and the add box opens as a sheet (#521).
+  // ⋯ → New task in … puts the cursor in the add box with the project picked; Enter adds the task to the band. It was
+  // a + in the band's bar until New section and New project took its place (#650); on a phone the add box opens as a
+  // sheet (#521).
   const band = page.getByRole("region", { name: project.name });
-  if (isMobile) {
-    await band.getByRole("button", { name: `More for ${project.name}` }).click();
-    await page.getByRole("menuitem", { name: `New task in ${project.name}` }).click();
-  } else {
-    await band.getByRole("button", { name: `New task in ${project.name}` }).click();
-  }
+  await expect(band.getByRole("button", { name: `New task in ${project.name}` })).toHaveCount(0);
+  await band.getByRole("button", { name: `More for ${project.name}` }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem").first()).toHaveText(`New task in ${project.name}`);
+  await menu.getByRole("menuitem", { name: `New task in ${project.name}` }).click();
   const input = page.getByRole("textbox", { name: "Add a task", exact: true });
   await expect(input).toBeFocused();
   await expect(page.getByRole("list", { name: "Details you picked" })).toContainText(project.name);
@@ -100,14 +100,15 @@ test("a long project name truncates in its band, and the quick add's text keeps 
   await post("/api/tasks", { title: uniqueName("Long name task"), projectId: project.id });
   await page.goto("/tasks");
 
-  // The name gives way; ⋯ stays on the name's line, and so does + on a computer (a phone's band has it in ⋯, #521).
+  // The name gives way; New section, New project (#650) and ⋯ stay on the name's line, inside the screen.
   const band = page.getByRole("region", { name: project.name });
   const middle = async (box: { y: number; height: number } | null) => (box ? box.y + box.height / 2 : Number.NaN);
   const name = await middle(await band.getByRole("heading", { level: 2 }).boundingBox());
-  const controls = [band.getByRole("button", { name: `More for ${project.name}` })];
-  if (!isMobile) controls.push(band.getByRole("button", { name: `New task in ${project.name}` }));
-  for (const control of controls) {
-    expect(Math.abs((await middle(await control.boundingBox())) - name)).toBeLessThan(6);
+  const width = page.viewportSize()!.width;
+  for (const control of ["New section", "New project", `More for ${project.name}`]) {
+    const box = await band.getByRole("button", { name: control, exact: true }).boundingBox();
+    expect(Math.abs((await middle(box)) - name), control).toBeLessThan(6);
+    expect(box!.x + box!.width, control).toBeLessThanOrEqual(width);
   }
 
   // On phones the add box is a sheet from the + tab, whose buttons sit under the text, which keeps most of the width.

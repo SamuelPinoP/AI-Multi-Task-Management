@@ -1,12 +1,18 @@
 "use client";
 
-import { Check, GitBranch, Hash, Link2, MoreHorizontal, Pencil, Repeat, Trash2 } from "lucide-react";
+import type { DraggableSyntheticListeners } from "@dnd-kit/core";
+import { Check, GitBranch, Hash, Link2, ListTree, MoreHorizontal, Pencil, Repeat, Trash2 } from "lucide-react";
 import { useRef, type MouseEvent, type PointerEvent, type Ref } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
@@ -14,6 +20,7 @@ import { daysFrom, dueLabel } from "@/lib/home-summary";
 import { paletteColor, projectColor } from "@/lib/project-color";
 import { labelsOfTask } from "@/lib/labels";
 import { descriptionPreview } from "@/lib/description-sections";
+import { sectionColorStyle, type Section } from "@/lib/sections";
 import { formatTaskNumber } from "@/lib/task-number";
 import { openBlockers, subtaskProgress } from "@/lib/task-relations";
 import { LabelChips } from "./label-chip";
@@ -31,7 +38,8 @@ function TaskNumber({ number }: { number: number }) {
  * One task as one line (#520, design 1D, after #281's 1B): the select box on the left, shown on
  * hover and while tasks are selected; the title, then its number (#486) and its description beside
  * it in grey; then, in columns that line up down the list, the priority, due date and assignee, a
- * Mark done button and ⋯. The title opens the task.
+ * Mark done button and ⋯. The title opens the task. In a project with sections (#650), ⋯ moves it to another
+ * one, and on the Tasks page the row drags into one (`dragListeners`, from DraggableTaskRow).
  */
 export function TaskRow({
   task,
@@ -47,6 +55,10 @@ export function TaskRow({
   onToggle,
   onOpen,
   onDelete,
+  sections,
+  onMoveToSection,
+  dragListeners,
+  dragging = false,
   ref,
 }: {
   task: Task;
@@ -67,10 +79,19 @@ export function TaskRow({
   onToggle: (task: Task) => void;
   onOpen: (task: Task) => void;
   onDelete: (task: Task) => void;
+  /** Its project's sections, for "Move to section" in ⋯ (#650); left out where it can't move, as for a sub-task. */
+  sections?: readonly Section[];
+  onMoveToSection?: (task: Task, sectionId: string | null) => void;
+  /** Pressing the row and moving starts dragging it into a section (#650). */
+  dragListeners?: DraggableSyntheticListeners;
+  /** It's being dragged: what follows the pointer stands for it, so the row fades. */
+  dragging?: boolean;
   ref?: Ref<HTMLLIElement>;
 }) {
   const done = task.status === "DONE";
   const late = !done && Boolean(task.dueDate) && daysFrom(task.dueDate as string, now) < 0;
+  const moveSections = sections?.length && onMoveToSection ? sections : null;
+  const currentSection = moveSections?.some((section) => section.id === task.sectionId) ? (task.sectionId as string) : "";
   const progress = subtaskProgress(task.subtasks);
   const blockers = done ? [] : openBlockers(task.blockedBy);
   // A ticket's summary rather than its Markdown (#433); plain text as it is.
@@ -81,9 +102,11 @@ export function TaskRow({
     <li
       ref={ref}
       id={`task-${task.id}`}
+      {...dragListeners}
       className={cn(
         "group/row flex h-10 items-center gap-1 pl-1.5 pr-2 transition-colors sm:pl-2 sm:pr-2.5",
         selected ? "bg-accent-soft/70" : highlighted ? "bg-accent-soft/40" : "hover:bg-surface-hover/70",
+        dragging && "opacity-40",
       )}
     >
       {/* Shown on hover, as in Linear, and always on screens without hover. */}
@@ -208,6 +231,25 @@ export function TaskRow({
             <Pencil />
             Edit
           </DropdownMenuItem>
+          {moveSections && onMoveToSection ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <ListTree />
+                Move to section
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
+                <DropdownMenuRadioGroup value={currentSection} onValueChange={(value) => onMoveToSection(task, value || null)}>
+                  <DropdownMenuRadioItem value="">No section</DropdownMenuRadioItem>
+                  {moveSections.map((section) => (
+                    <DropdownMenuRadioItem key={section.id} value={section.id}>
+                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: sectionColorStyle(section.color).color }} />
+                      <span className="min-w-0 truncate">{section.name}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void copy.copyId()}>
             <Hash />

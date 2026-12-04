@@ -15,6 +15,7 @@ export const HISTORY_SELECT = {
   priority: true,
   dueDate: true,
   project: { select: { name: true } },
+  section: { select: { name: true } },
   assignee: { select: { name: true } },
   labels: { select: { label: { select: { name: true } } } },
 } satisfies Prisma.TaskSelect;
@@ -29,6 +30,7 @@ function stateOf(task: HistoryRow): TaskHistoryState {
     priority: task.priority,
     dueDate: task.dueDate ? formatTaskDueDateInput(task.dueDate) : null,
     projectName: task.project?.name ?? null,
+    sectionName: task.section?.name ?? null,
     assigneeName: task.assignee?.name ?? null,
     labelNames: task.labels.map((row) => row.label.name).sort(),
   };
