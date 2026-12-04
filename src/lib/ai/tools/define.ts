@@ -31,6 +31,11 @@ export type ToolContext = {
   /** The person's message the answer replies to: a ticket quotes it as its Original request (#433). */
   request?: string;
   /**
+   * The person's earlier messages in the chat that the model reads, oldest first: a ticket written
+   * from one of them, as when the person accepts tickets offered, quotes it too (#643).
+   */
+  earlierRequests?: string[];
+  /**
    * How "write" tools make their change (#479): the app's shared write functions, as the person,
    * via the connected AI app, in one transaction. Only AI apps the person allowed to make changes
    * get one; without one, those tools refuse.

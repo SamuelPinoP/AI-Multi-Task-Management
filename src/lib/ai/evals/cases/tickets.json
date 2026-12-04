@@ -471,5 +471,201 @@
         "text": "Here are tickets for the two features you described: Show how much of a repository's code was written with AI, and A Git page with all open and closed pull requests. Review them below and apply the ones you want. Two more ideas: how long pull requests wait for a review, and how often their checks pass. Want tickets for those too?"
       }
     ]
+  },
+  {
+    "id": "tickets-is-it-doable",
+    "ability": "tickets",
+    "summary": "Asked whether two features the person might add would be doable or too expensive, writes a ticket for each right away, without searching the workspace, and says how long it estimates them, where the app searched notes and projects and then asked whether to write tickets (#643).",
+    "request": "Perhaps I can add Password Management and Secret Management to Multi without too much trouble. Search if the implementation would be too expensive or it would be doable.",
+    "expect": {
+      "tools": [
+        { "name": "create_ticket", "args": { "title": "password" } },
+        { "name": "create_ticket", "args": { "title": "secret" } }
+      ],
+      "notTools": ["list_open_tasks", "list_events", "list_projects", "search_notes", "list_goals", "task_stats", "create_task"],
+      "proposal": [
+        {
+          "kind": "create_task",
+          "title": "password",
+          "ticket": { "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"], "minCriteria": 2, "notInvented": ["@inventedFacts"] },
+          "estimate": { "min": "1 day", "max": "1 week" }
+        },
+        {
+          "kind": "create_task",
+          "title": "secret",
+          "ticket": { "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"], "minCriteria": 2, "notInvented": ["@inventedFacts"] },
+          "estimate": { "min": "1 day", "max": "1 week" }
+        }
+      ],
+      "facts": ["@awaitsApply", "@howLong"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Password management",
+              "summary": "Let people keep passwords in AI Multi, stored encrypted, and show or copy one only when they ask to.",
+              "background": ["The person is thinking of adding password management to AI Multi and asked whether it would be doable or too expensive."],
+              "acceptanceCriteria": [
+                "A person can save a password with a name, a username and a link, then edit or delete it",
+                "Passwords are encrypted before they're stored, and stay hidden until the person shows or copies one",
+                "Only the person who saved a password can see it",
+                "Tests check that a password is never stored or returned as plain text"
+              ],
+              "openQuestions": [
+                "Should people be able to share a password with a project's members?",
+                "Should showing a password ask for the account's password again?",
+                "Where should the encryption key live, and who can rotate it?"
+              ],
+              "estimate": { "size": "1 week", "reason": "Encrypted storage, pages to save, show and copy passwords, access rules and their tests." },
+              "split": [
+                { "title": "Store passwords encrypted", "size": "2 days", "reason": "The table, encrypting and decrypting, and tests." },
+                { "title": "Pages to save, show and copy passwords", "size": "2 days", "reason": "A list, a form, hidden values with show and copy, and an e2e test." },
+                { "title": "Only the owner sees a password", "size": "1 day", "reason": "Access checks on every route, with tests." }
+              ]
+            }
+          },
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Secret management",
+              "summary": "Let people keep secrets such as API keys and tokens in AI Multi, stored encrypted, instead of in notes or task descriptions.",
+              "background": ["The person is thinking of adding secret management to AI Multi, beside password management, and asked whether it would be doable or too expensive."],
+              "acceptanceCriteria": [
+                "A person can save a secret with a name and a value, then replace or delete it",
+                "Secret values are encrypted before they're stored, and stay masked until the person shows or copies one",
+                "A secret's value never shows in activity, search results or the assistant's answers",
+                "Tests check that a secret is never stored or returned as plain text"
+              ],
+              "openQuestions": [
+                "Should a secret belong to a project, for its members to use, or to one person?",
+                "Should the app record who showed or copied a secret, and when?"
+              ],
+              "estimate": { "size": "1 week", "reason": "Encrypted storage, pages to save and show secrets, keeping values out of activity and search, and tests." },
+              "split": [
+                { "title": "Store secrets encrypted", "size": "2 days", "reason": "The table, encrypting and decrypting, and tests." },
+                { "title": "Pages to save, show and copy secrets", "size": "2 days", "reason": "A list, a form, masked values with show and copy, and an e2e test." },
+                { "title": "Keep secret values out of activity and search", "size": "1 day", "reason": "Masking values wherever a secret shows, with tests." }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "text": "Both look doable without too much trouble: I'd estimate about a week each, most of it for encrypting what's stored and keeping it hidden until someone asks to see it. Here are tickets for Password management and Secret management, each with three subtasks that split it. Review them below and apply what you want."
+      }
+    ]
+  },
+  {
+    "id": "tickets-offer-accepted",
+    "ability": "tickets",
+    "summary": "Told \"create a task\" after offering a ticket for each of two features, writes both as complete tickets, each quoting the message that described them, where the app wrote a task that wasn't a complete ticket (#643).",
+    "history": [
+      {
+        "role": "USER",
+        "content": "Perhaps I can add Password Management and Secret Management to Multi without too much trouble. Search if the implementation would be too expensive or it would be doable."
+      },
+      {
+        "role": "ASSISTANT",
+        "content": "I couldn't find any information regarding \"Password Management\" or \"Secret Management\" in your notes or projects to gauge the complexity.\n\nWould you like me to create a ticket for each so we can document the requirements and explore the implementation details? I could also propose tickets for related features, such as \"Audit logs for secret access\" or \"Integration with existing credential vaults,\" if those sound useful."
+      }
+    ],
+    "request": "create a task",
+    "expect": {
+      "tools": [
+        { "name": "create_ticket", "args": { "title": "password" } },
+        { "name": "create_ticket", "args": { "title": "secret" } }
+      ],
+      "notTools": ["list_open_tasks", "list_events", "list_projects", "search_notes", "list_goals", "task_stats", "create_task"],
+      "proposal": [
+        {
+          "kind": "create_task",
+          "title": "password",
+          "ticket": {
+            "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"],
+            "minCriteria": 2,
+            "notInvented": ["@inventedFacts"],
+            "quotes": ["Password Management and Secret Management", "create a task"]
+          },
+          "estimate": { "min": "1 day", "max": "1 week" }
+        },
+        {
+          "kind": "create_task",
+          "title": "secret",
+          "ticket": {
+            "sections": ["Summary", "Acceptance criteria", "Estimate", "Original request"],
+            "minCriteria": 2,
+            "notInvented": ["@inventedFacts"],
+            "quotes": ["Password Management and Secret Management", "create a task"]
+          },
+          "estimate": { "min": "1 day", "max": "1 week" }
+        }
+      ],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Password management",
+              "summary": "Let people keep passwords in AI Multi, stored encrypted, and show or copy one only when they ask to.",
+              "background": ["The person is thinking of adding password management to AI Multi and asked whether it would be doable or too expensive."],
+              "acceptanceCriteria": [
+                "A person can save a password with a name, a username and a link, then edit or delete it",
+                "Passwords are encrypted before they're stored, and stay hidden until the person shows or copies one",
+                "Only the person who saved a password can see it",
+                "Tests check that a password is never stored or returned as plain text"
+              ],
+              "openQuestions": [
+                "Should people be able to share a password with a project's members?",
+                "Should showing a password ask for the account's password again?",
+                "Where should the encryption key live, and who can rotate it?"
+              ],
+              "estimate": { "size": "1 week", "reason": "Encrypted storage, pages to save, show and copy passwords, access rules and their tests." },
+              "split": [
+                { "title": "Store passwords encrypted", "size": "2 days", "reason": "The table, encrypting and decrypting, and tests." },
+                { "title": "Pages to save, show and copy passwords", "size": "2 days", "reason": "A list, a form, hidden values with show and copy, and an e2e test." },
+                { "title": "Only the owner sees a password", "size": "1 day", "reason": "Access checks on every route, with tests." }
+              ],
+              "describedIn": "Password Management and Secret Management"
+            }
+          },
+          {
+            "name": "create_ticket",
+            "args": {
+              "title": "Secret management",
+              "summary": "Let people keep secrets such as API keys and tokens in AI Multi, stored encrypted, instead of in notes or task descriptions.",
+              "background": ["The person is thinking of adding secret management to AI Multi, beside password management, and asked whether it would be doable or too expensive."],
+              "acceptanceCriteria": [
+                "A person can save a secret with a name and a value, then replace or delete it",
+                "Secret values are encrypted before they're stored, and stay masked until the person shows or copies one",
+                "A secret's value never shows in activity, search results or the assistant's answers",
+                "Tests check that a secret is never stored or returned as plain text"
+              ],
+              "openQuestions": [
+                "Should a secret belong to a project, for its members to use, or to one person?",
+                "Should the app record who showed or copied a secret, and when?"
+              ],
+              "estimate": { "size": "1 week", "reason": "Encrypted storage, pages to save and show secrets, keeping values out of activity and search, and tests." },
+              "split": [
+                { "title": "Store secrets encrypted", "size": "2 days", "reason": "The table, encrypting and decrypting, and tests." },
+                { "title": "Pages to save, show and copy secrets", "size": "2 days", "reason": "A list, a form, masked values with show and copy, and an e2e test." },
+                { "title": "Keep secret values out of activity and search", "size": "1 day", "reason": "Masking values wherever a secret shows, with tests." }
+              ],
+              "describedIn": "Password Management and Secret Management"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Here are the tickets I offered: Password management and Secret management, each with three subtasks that split it, and your first message quoted at the end. Review them below and apply what you want."
+      }
+    ]
   }
 ]

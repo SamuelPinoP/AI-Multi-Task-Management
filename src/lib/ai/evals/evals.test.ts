@@ -206,6 +206,93 @@ test("the scorer fails a ticket for the opposite of what the person asked, in th
   assert.deepEqual(failedChecks(direction, run(title, answer, { ...good, openQuestions: ["Should anything block a move into a shared project?"] })), []);
 });
 
+test("the scorer fails the app's answers about features the person might add: lookups and a question instead of tickets, then a task that isn't a ticket (#643)", () => {
+  const doable = caseNamed("tickets-is-it-doable");
+  const accepted = caseNamed("tickets-offer-accepted");
+  const described = accepted.history[0].content;
+  const parts = (feature: string): TicketParts => ({
+    summary: `Let people keep ${feature} in AI Multi, stored encrypted.`,
+    acceptanceCriteria: [`A person can save ${feature} and show one when they ask to`, `Tests check that ${feature} are never stored as plain text`],
+    estimate: { size: "1 week", reason: "Encrypted storage, pages and tests." },
+  });
+  const ticket = (ref: string, title: string, feature: string, earlier?: string): ProposalStep => ({
+    kind: "create_task",
+    ref,
+    title,
+    description: ticketDescription(parts(feature), "create a task", { earlier }),
+    dueDate: null,
+    priority: "NONE",
+    project: null,
+    parent: null,
+  });
+  const calls = [
+    { name: "create_ticket", args: { title: "Password management" } },
+    { name: "create_ticket", args: { title: "Secret management" } },
+  ];
+  const tickets = (earlier?: string) =>
+    observed({
+      answer: "Here are both tickets. Review them below and apply what you want.",
+      attemptedCalls: calls,
+      executedCalls: calls,
+      proposal: [ticket("new-1", "Password management", "passwords", earlier), ticket("new-2", "Secret management", "secrets", earlier)],
+    });
+  assert.deepEqual(failedChecks(accepted, tickets(described)), []);
+  // Tickets that quote only the reply lose the words that described them.
+  assert.deepEqual(failedChecks(accepted, tickets()), Array(2).fill('Quotes "Password Management and Secret Management" in its Original request'));
+
+  // The app's first answer, word for word: it searched notes and projects, then asked instead of proposing.
+  const lookups = [
+    { name: "search_notes", args: { query: "Password Management" } },
+    { name: "list_projects", args: {} },
+  ];
+  assert.deepEqual(failedChecks(doable, observed({ answer: accepted.history[1].content, attemptedCalls: lookups, executedCalls: lookups })), [
+    'Calls create_ticket {"title":"password"}',
+    'Calls create_ticket {"title":"secret"}',
+    "Doesn't call list_projects",
+    "Doesn't call search_notes",
+    "Says one of the awaitsApply phrases",
+    "Says one of the howLong phrases",
+    'Proposes create_task "password", create_task "secret", and nothing else',
+    "Writes a ticket with Summary, Acceptance criteria, Estimate, Original request",
+    "Gives at least 2 acceptance criteria",
+    "Estimates it at 1 day to 1 week, as the AI's",
+    "Writes a ticket with Summary, Acceptance criteria, Estimate, Original request",
+    "Gives at least 2 acceptance criteria",
+    "Estimates it at 1 day to 1 week, as the AI's",
+  ]);
+
+  // "create a task" then got a plain task for both features, with no ticket's sections.
+  const plain = { name: "create_task", args: { title: "Password and Secret Management" } };
+  const task: ProposalStep = {
+    kind: "create_task",
+    ref: "new-1",
+    title: "Password and Secret Management",
+    description: withEstimate("Document the requirements and explore the implementation details.", { size: "1 week", reason: "Two features to build." }),
+    dueDate: null,
+    priority: "NONE",
+    project: null,
+    parent: null,
+  };
+  assert.deepEqual(
+    failedChecks(accepted, observed({ answer: "Here's a task for both: review it below and apply it.", attemptedCalls: [plain], executedCalls: [plain], proposal: [task] })),
+    [
+      'Calls create_ticket {"title":"password"}',
+      'Calls create_ticket {"title":"secret"}',
+      "Doesn't call create_task",
+      'Proposes create_task "password", create_task "secret", and nothing else',
+      "Writes a ticket with Summary, Acceptance criteria, Estimate, Original request",
+      "Gives at least 2 acceptance criteria",
+      'Quotes "Password Management and Secret Management" in its Original request',
+      'Quotes "create a task" in its Original request',
+      "Writes a ticket with Summary, Acceptance criteria, Estimate, Original request",
+      "Gives at least 2 acceptance criteria",
+      'Quotes "Password Management and Secret Management" in its Original request',
+      'Quotes "create a task" in its Original request',
+      "Estimates it at 1 day to 1 week, as the AI's",
+    ],
+  );
+});
+
 test("the scorer checks a ticket's estimate against its range, and its split goes with it (#434)", () => {
   const split = caseNamed("tickets-estimate-split");
   const call = { name: "create_ticket", args: { title: "Add two-step sign-in" } };

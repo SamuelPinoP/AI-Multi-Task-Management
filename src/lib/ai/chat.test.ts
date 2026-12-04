@@ -315,6 +315,34 @@ test("the model's history is the stored chat's, never the browser's: whole excha
   assert.deepEqual(provider.requests[0].messages, expected);
 });
 
+test("the tools get the person's message, and their earlier ones the model reads, oldest first, for a ticket to quote (#643)", async () => {
+  let seen: Pick<ToolContext, "request" | "earlierRequests"> | undefined;
+  const reader = defineTool({
+    name: "read_context",
+    label: "Reading",
+    description: "Reads.",
+    input: z.strictObject({}),
+    access: "read",
+    async run(_input, toolContext) {
+      seen = { request: toolContext.request, earlierRequests: toolContext.earlierRequests };
+      return { data: {}, sources: [] };
+    },
+  });
+  const history: ChatInput["history"] = [
+    { role: "USER", content: "Unanswered" },
+    { role: "USER", content: "Could the app get an offline mode?" },
+    { role: "ASSISTANT", content: "Want a ticket for it?" },
+    { role: "USER", content: "[429] What's due?" },
+    { role: "PLANNER", content: "- Pay rent" },
+  ];
+  await chat({ tools: [reader], input: { question: "create a task", history }, turns: [{ toolCalls: [{ name: "read_context", args: {} }] }, { text: "Here it is." }] });
+  // Only what the model reads: a question it never saw answered isn't one of them.
+  assert.deepEqual(seen, { request: "create a task", earlierRequests: ["Could the app get an offline mode?", "[429] What's due?"] });
+
+  await chat({ tools: [reader], input: ask("Could the app get an offline mode?"), turns: [{ toolCalls: [{ name: "read_context", args: {} }] }, { text: "Here it is." }] });
+  assert.deepEqual(seen, { request: "Could the app get an offline mode?", earlierRequests: [] });
+});
+
 test("the model sees only the latest messages, starting with the person's, each cut to the limit", () => {
   const history = Array.from({ length: 30 }, (_, index) => ({ role: index % 2 ? ("ASSISTANT" as const) : ("USER" as const), content: `Message ${index}` }));
   const sent = modelMessages(history, "Last one");

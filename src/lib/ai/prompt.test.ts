@@ -77,3 +77,13 @@ test("the prompt writes the ticket for what the person wants, never its opposite
   assert.match(prompt, /What they say people can, could or will be able to do, such as .+, is what the ticket lets them do; what they say goes wrong, such as .+, is what it fixes\./);
   assert.match(prompt, /A ticket blocks, restricts or removes what people can do only when the person says it shouldn't be possible\./);
 });
+
+test("the prompt writes a ticket for each feature the person might add or asks the cost of, at once and without lookups, never asks whether to, and writes the tickets it offered once they're accepted, in any words (#643)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(
+    prompt,
+    /When the person says they might add a feature to something they work on, or asks whether one would be doable, hard or costly to build, such as .+, propose one with create_ticket for each feature in your first turn, without looking anything up, even when they ask you to search or check: their tasks, notes and projects don't say what building it takes\. Then answer their question in a sentence or two from your estimates\./,
+  );
+  assert.match(prompt, /Never ask whether to write a ticket a message calls for: write it, since the person reviews it before anything changes\./);
+  assert.match(prompt, /When they accept tickets you offered, in any words, such as "yes", "write them up" or "create a task", propose each one with create_ticket right away, from what they said earlier in the chat, and give describedIn\./);
+});

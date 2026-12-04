@@ -17,7 +17,7 @@ import {
   type TaskStatus,
 } from "@/lib/ai/proposals";
 import { estimateFields, estimateProblem, withEstimate, type SplitTask, type TaskEstimate } from "@/lib/ai/task-estimate";
-import { ticketDescription, ticketFields, ticketProblem } from "@/lib/ai/ticket";
+import { earlierRequest, ticketDescription, ticketFields, ticketProblem } from "@/lib/ai/ticket";
 import { defineTool, optionalArgument, type ToolContext, type ToolOutput } from "@/lib/ai/tools/define";
 import { dayKey } from "@/lib/ai/tools/read-tools";
 import { hasEstimate } from "@/lib/estimates";
@@ -357,22 +357,27 @@ export const createTicket = defineTool({
   name: "create_ticket",
   label: "Writing a ticket",
   description:
-    "Proposes a new task written as a complete ticket, the way a good GitHub issue is written. Use it when the person asks for a ticket, an issue, a story or a bug report, or to write a task up properly, when they only say what should change or what doesn't work in something they work on, and when they ask for ideas or features to add to it: one ticket for each feature they describe. Work from what the person said and what the tools found: never invent facts, names, numbers or dates; put whatever you assume or don't know under openQuestions. Follow any structure the person asks for. The app writes the description from these parts and adds the person's own words at the end. Nothing changes until the person applies the proposal in the app. Returns a ref that later calls can use as a parent.",
+    "Proposes a new task written as a complete ticket, the way a good GitHub issue is written. Use it when the person asks for a ticket, an issue, a story or a bug report, or to write a task up properly; when they only say what should change or what doesn't work in something they work on; when they ask for ideas or features to add to it, say they might add one, or ask whether one would be doable or costly: one ticket for each feature they describe; and when they accept tickets you offered, in any words. Work from what the person said and what the tools found: never invent facts, names, numbers or dates; put whatever you assume or don't know under openQuestions. Follow any structure the person asks for. The app writes the description from these parts and adds the person's own words at the end. Nothing changes until the person applies the proposal in the app. Returns a ref that later calls can use as a parent.",
   input: z
     .strictObject({
       title: z.string().trim().min(1).max(TITLE_MAX).describe("The problem or the outcome, in plain words, such as \"Export tasks as a CSV file\"."),
       ...ticketFields,
       ...newTaskFields,
+      describedIn: optionalArgument(z.string().trim().max(TITLE_MAX)).describe(
+        'Only when the person described this work in an earlier message of the chat rather than their latest one, such as when they now just say "yes" or "create a task": a few words copied exactly from that message, so the ticket quotes it too.',
+      ),
     })
     .superRefine((ticket, issues) => {
       const problem = ticketProblem(ticket);
       if (problem) issues.addIssue({ code: "custom", message: problem });
     }),
   access: "propose",
-  async run({ title, dueDate, priority, project, parent, estimate, split, ...ticket }, context) {
+  async run({ title, dueDate, priority, project, parent, estimate, split, describedIn, ...ticket }, context) {
+    // Written in reply to an offer, it quotes the message that described it before the reply (#643).
+    const earlier = earlierRequest(describedIn, context.earlierRequests);
     return proposeTask(
       { title, dueDate, priority, project, parent, estimate, split },
-      (kept, subtask) => ticketDescription({ ...ticket, estimate: kept }, context.request, { subtask }),
+      (kept, subtask) => ticketDescription({ ...ticket, estimate: kept }, context.request, { subtask, earlier }),
       context,
       "ticket",
     );

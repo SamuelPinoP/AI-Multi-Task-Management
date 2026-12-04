@@ -245,6 +245,11 @@ function ticketChecks(expected: NonNullable<ExpectedStep["ticket"]>, step: Propo
     const questions = items(TICKET_SECTIONS.openQuestions);
     check(`Asks at least ${expected.minQuestions} open ${expected.minQuestions === 1 ? "question" : "questions"}`, questions.length >= expected.minQuestions, () => `It asked ${questions.length}.`);
   }
+  // The person's words, without the quote marks that start each line.
+  const request = (sections.find((section) => section.title.toLowerCase() === TICKET_SECTIONS.originalRequest.toLowerCase())?.body ?? "").replace(/^>[ \t]?/gm, "");
+  for (const words of expected.quotes) {
+    check(`Quotes "${words}" in its Original request`, mentions(request, words), () => (request.trim() ? `It quoted "${request.trim()}".` : "It has no Original request."));
+  }
   const stated = normalize(sections.filter((section) => !UNSTATED.has(section.title.toLowerCase())).map((section) => `${section.title}\n${section.body}`).join("\n"));
   for (const entry of expected.notInvented) {
     const hit = patternSources(entry)
