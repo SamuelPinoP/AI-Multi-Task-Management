@@ -857,9 +857,10 @@ export function TaskPageView({
         </aside>
 
         <div className="grid content-start gap-8 lg:col-start-1 lg:row-start-2">
-          {/* Plain text, or sections such as a ticket the AI wrote (#433). */}
+          {/* Plain text, or sections such as a ticket the AI wrote (#433). The description and the activity are keyed
+              by the task, so both start afresh for another one, each with its own prefix: siblings can't share a key (#653). */}
           <TaskDescription
-            key={task.id}
+            key={`description-${task.id}`}
             description={task.description ?? ""}
             canEdit={canEdit}
             onSave={(next) => {
@@ -915,7 +916,7 @@ export function TaskPageView({
             </section>
           ) : null}
 
-          <TaskActivity key={task.id} taskId={task.id} refreshKey={task.updatedAt} />
+          <TaskActivity key={`activity-${task.id}`} taskId={task.id} refreshKey={task.updatedAt} />
         </div>
       </div>
 

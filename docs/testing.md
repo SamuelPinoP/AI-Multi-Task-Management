@@ -51,6 +51,7 @@ npx next build
 - CI retries a failed test once. A test that passes only on retry shows "N flaky" in its shard's "Playwright Run Summary" annotation and in the report: treat it as a bug, open an issue and fix the race.
 - CI runs the suite in two shards (#596), each with its own job and log, and the run summary links one report merged from both. To reproduce one locally, `--shard=<n>/2` with `E2E_SERVER_MODE=start` picks the same tests as shard n (a dev server skips the offline tests in `pwa.spec.ts`, which moves the split).
 - Every e2e server logs `pg`'s DeprecationWarning "Calling client.query() when the client is already executing a query", from Prisma, on `main` too. It breaks only in `pg` 9 (unreleased): find the caller with `--trace-deprecation` before upgrading.
+- React's development checks, such as two children with the same key, log to the console only on a dev server: a test that reads the console for them fails with `npm run test:e2e` and passes in CI's production build. Pair it with a check CI runs, such as a lint rule (#653).
 
 ## Visual references
 
