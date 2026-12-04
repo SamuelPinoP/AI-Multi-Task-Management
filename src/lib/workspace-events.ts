@@ -12,10 +12,12 @@ export const TASK_CREATED_EVENT = "workspace:task-created";
 
 /**
  * What the New task pop-up can start with: the project it's added from, or what the phone's add
- * sheet already holds when its "More details" opens the full form (#521).
+ * sheet already holds when its "More details" opens the full form (#521), its section too (#652).
  */
 export type NewTaskDraft = {
   projectId?: string;
+  /** A section of `projectId` (#650); it counts only with that project. */
+  sectionId?: string;
   title?: string;
   dueDate?: string;
   priority?: Priority;

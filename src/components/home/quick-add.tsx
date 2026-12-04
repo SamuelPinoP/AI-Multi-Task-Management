@@ -265,7 +265,7 @@ export function QuickAdd({
   });
   useEffect(() => loadOnOpen(), []);
 
-  /** The sheet's More details: the full New task form, starting from what's typed and picked here (#521). */
+  /** The sheet's More details: the full New task form, starting from what's typed and picked here (#521), the section too (#652). */
   function moreDetails() {
     const result = smart ? parse(text.trim()) : null;
     const project = picked.projectId !== undefined ? picked.projectId : result?.project?.id;
@@ -274,6 +274,7 @@ export function QuickAdd({
       dueDate: (picked.dueDate !== undefined ? picked.dueDate : result?.dueDate) || undefined,
       priority: picked.priority ?? result?.priority ?? undefined,
       projectId: project || undefined,
+      sectionId: project && picked.sectionId && project === picked.projectId ? picked.sectionId : undefined,
       assigneeId: project ? (picked.assigneeId ?? (project === result?.project?.id ? result?.assignee?.id : undefined)) : undefined,
       labelIds: picked.labelIds,
     };

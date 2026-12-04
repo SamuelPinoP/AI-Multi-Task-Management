@@ -73,4 +73,7 @@ test("the New task pop-up comes back only with its fields whole and something wr
   assert.equal(keptNewTask({ ...fields, labelIds: [1] }), null);
   assert.equal(keptNewTask({ ...fields, open: "yes" }), null);
   assert.equal(keptNewTask({ ...fields, dueDate: undefined }), null);
+  // Its section (#652), which what was kept before sections doesn't have.
+  assert.deepEqual(keptNewTask({ ...fields, projectId: "p1", sectionId: "s1" }), { ...fields, projectId: "p1", sectionId: "s1" });
+  assert.equal(keptNewTask({ ...fields, sectionId: 3 }), null);
 });
