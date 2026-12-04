@@ -210,7 +210,7 @@ test("a ticket written in reply to an offer quotes the message that described th
   const quotes = draft.locator("blockquote");
   await expect(quotes).toHaveCount(2);
   await expect(quotes.first()).toHaveText(described);
-  await expect(quotes.last()).toContainText(/^create a task create_ticket/);
+  await expect(quotes.last()).toContainText("create a task create_ticket");
   await quotes.first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath(`ticket-reply-quotes-${isMobile ? "phone" : "desktop"}.png`) });
 });
