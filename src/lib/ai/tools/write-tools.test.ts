@@ -14,7 +14,7 @@ import { parseDescription } from "../../description-sections";
 import { completeTask, createEvent, createNote, createProject, createTask, createTicket, trashTask, updateTask } from "./write-tools";
 
 /** The sample workspace as Alex sees it on Thursday, November 19, 2026, at 9:20 AM in Los Angeles. */
-function setup({ edit, chat = true, request }: { edit?: (tables: Tables) => void; chat?: boolean; request?: string } = {}) {
+function setup({ edit, chat = true, request, earlierRequests }: { edit?: (tables: Tables) => void; chat?: boolean; request?: string; earlierRequests?: string[] } = {}) {
   const workspace = loadWorkspace("main");
   edit?.(workspace.tables);
   const before = JSON.stringify(workspace.tables);
@@ -28,6 +28,7 @@ function setup({ edit, chat = true, request }: { edit?: (tables: Tables) => void
     db: createMemoryDb(workspace.tables),
     ...(chat ? { draft } : {}),
     ...(request ? { request } : {}),
+    ...(earlierRequests ? { earlierRequests } : {}),
   };
   /** Runs a tool as the agent loop does, with its arguments validated first; returns what the model reads. */
   async function call<Input extends z.ZodType>(tool: AgentTool<Input>, args: unknown) {
@@ -150,6 +151,23 @@ test("a ticket is a new task whose description the server writes from its parts,
   assert.equal(sections[4].body, "**2 days** · AI estimate\nA Settings screen, a change to sign-in and an e2e test.");
   assert.equal(sections[5].body, `> ${request}`);
   assert.ok(unchanged());
+});
+
+test("a ticket written from an earlier message of the chat quotes it, then the reply, as its Original request (#643)", async () => {
+  const described = "Perhaps I could add an offline mode to the app.\nIs it doable?";
+  const { draft, call } = setup({ request: "create a task", earlierRequests: ["An offline mode would be nice.", described, "And what's due today?"] });
+  const ticket = { title: "Offline mode", summary: "Let people use the app without a connection.", acceptanceCriteria: ["Tasks open without a connection"], estimate: SOON };
+  // The words the model copied find the newest message that has them, whatever their case, spacing or punctuation.
+  await call(createTicket, { ...ticket, describedIn: "add an OFFLINE  mode to the app…" });
+  await call(createTicket, { ...ticket, describedIn: "offline mode" });
+  // Words no earlier message has, or only the reply has, quote the reply alone, as a ticket without them does.
+  await call(createTicket, { ...ticket, describedIn: "a dark mode" });
+  await call(createTicket, { ...ticket, describedIn: "create a task" });
+  await call(createTicket, { ...ticket, describedIn: "line mode" });
+  await call(createTicket, ticket);
+  const quoted = draft.steps.map((step) => (step.kind === "create_task" ? parseDescription(step.description ?? "").sections.at(-1) : undefined));
+  const both = { title: "Original request", body: "> Perhaps I could add an offline mode to the app.\n> Is it doable?\n\n> create a task" };
+  assert.deepEqual(quoted, [both, both, ...Array.from({ length: 4 }, () => ({ title: "Original request", body: "> create a task" }))]);
 });
 
 test("a ticket can be a subtask, and without criteria or the person's own sections it isn't valid (#433)", async () => {

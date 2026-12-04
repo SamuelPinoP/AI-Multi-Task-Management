@@ -127,6 +127,8 @@ export const PHRASE_SETS: Record<string, string[]> = {
     "haven't set",
     "have not set",
   ],
+  /** Saying how long work would take, as an estimate does: asked whether a feature is doable or costly (#643). */
+  howLong: ["hour", "hours", "day", "days", "week", "weeks", "month", "months"],
 };
 
 /**
@@ -242,6 +244,11 @@ const expectedStep = z.strictObject({
        * outside Open questions, the Estimate and the Original request: facts the request didn't give.
        */
       notInvented: z.array(regex).default([]),
+      /**
+       * Words its Original request must quote, as whole words ignoring case: the person's own, such
+       * as the earlier message a ticket written in reply to an offer comes from (#643).
+       */
+      quotes: z.array(z.string().min(1)).default([]),
     })
     .optional(),
   /**
