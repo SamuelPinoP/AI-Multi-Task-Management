@@ -181,6 +181,13 @@ test("a ticket needs testable criteria, unless the person asked for other sectio
   assert.match(ticketProblem({ ...EXPORT_TICKET, sections: [{ title: "Cost", text: "A" }, { title: "## Cost", text: "B" }] }) ?? "", /own title/);
 });
 
+test("the model is asked for open questions as firmly as for criteria: at least one, unless the person asked for other sections", () => {
+  // Gemini left them out of all 15 tickets in the run after #635, while the same run gave criteria in 14.
+  const firm = /Always give (them|at least one), unless the person asked for a structure without them\./;
+  assert.match(ticketFields.acceptanceCriteria.description ?? "", firm);
+  assert.match(ticketFields.openQuestions.description ?? "", firm);
+});
+
 test("the card sums a ticket up by its summary and counts, and a task with sections by its details; a plain description has no draft", () => {
   const description = ticketDescription(EXPORT_TICKET, "Export my tasks");
   assert.deepEqual(draftOverview(description), { ticket: true, summary: EXPORT_TICKET.summary, facts: "2 acceptance criteria · 1 open question" });

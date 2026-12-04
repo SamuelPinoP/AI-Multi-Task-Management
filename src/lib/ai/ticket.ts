@@ -35,7 +35,7 @@ export const ticketFields = {
   ),
   outOfScope: optionalArgument(items(MAX_ITEMS)).describe("What it deliberately leaves out, when that prevents a misunderstanding."),
   openQuestions: optionalArgument(items(MAX_ITEMS)).describe(
-    "Every decision the request leaves open and everything you assumed, as questions. Never state an assumption as a fact.",
+    "Every decision the request leaves open and everything you assumed, as questions. Always give at least one, unless the person asked for a structure without them. Never state an assumption as a fact.",
   ),
   sections: optionalArgument(
     z
