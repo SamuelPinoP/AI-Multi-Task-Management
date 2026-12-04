@@ -10,6 +10,7 @@ A chat agent inside the app that turns plain requests into finished work, always
 
 - **Tickets the professional way:** "create a ticket that does X" becomes a ticket with the sections of `AGENTS.md`, "Issues": context, testable acceptance criteria and an estimate. So does an idea said as what should change, such as "the export should include due dates" (#603). The ticket asks for what the person wants, never its opposite: "a task in a project could still be dragged to another project" asks for that move to work, and a ticket blocks or takes away what people can do only when the person says it shouldn't be possible (#634). Asked for feature ideas, it writes a ticket for each feature the person describes, a page they describe by what it shows included, and suggests one or two more in its answer (#632).
 - **Notes when asked:** "make a note that the venue needs a deposit" proposes a new note with a title and the person's words, in a project when they name one (#635). A message that doesn't ask for a note or to write something down still becomes a task or a ticket.
+- **Deadlines on the calendar:** "finish the report, the deadline is Friday" proposes the task due Friday and an all-day event that day, such as "Report deadline" (#635). A task only said to be due on a day gets its due date alone, which the Calendar already shows.
 - **Estimates:** every task the AI creates gets one, any other task gets one from its Estimate button, and subtasks follow their parent.
 - **Multi-step actions:** "create a project called Whitewall with a ticket about security and a deadline on the 17th" previews a project, tickets and a calendar entry; one click creates them all.
 - **Times and repeats:** "every Tuesday and Thursday at 10:00" stores the time and the repeat exactly.
@@ -55,6 +56,7 @@ What matters is the engineering around the model: validated tool calls, safety, 
 | Estimates (#434, #540) | Every task the AI creates gets one, shown in the draft and on the task's page, never in lists; subtasks follow their parent; any other task gets one from an Estimate button; no estimates for many tasks at once. | The owner's rules. |
 | Progress answers (#453) | `task_stats` computes counts and percentages in code. | Small models get arithmetic wrong. |
 | Notes from the chat (#635) | A new note only when the person asks for one or to write something down; anything else to do is a task. Never a password, card or ID number in one. | The owner's rules for the chat (#634): a task by default, a note when asked. |
+| Deadlines from the chat (#635) | A deadline the person gives for work also gets an all-day event that day, beside the task's due date; a task only said to be due on a day gets none. | The owner's rules for the chat (#634, #635): the calendar when a deadline comes up. Due dates already show on the Calendar, so a plain one needs no event. |
 | Names | "Work Agent" for the agent; the bar says "Ask AI Multi". | "Ticket Agent" is too narrow: it also handles the calendar, projects, notes and goals. |
 
 ## Rules for this work

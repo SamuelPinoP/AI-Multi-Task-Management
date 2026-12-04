@@ -63,6 +63,14 @@ test("the prompt proposes a new note only when the person asks for one, never wi
   assert.match(prompt, /You can't change or delete events, notes, goals or projects, or add to a note that exists; if asked to, say so/);
 });
 
+test("a deadline the person gives for work also gets an all-day event that day, beside the task's due date; a task only said to be due on a day gets none (#635)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(
+    prompt,
+    /A deadline the person gives for work they want done, such as .+, also gets an all-day event that day with create_event, such as .+, beside the task with that due date; a task only said to be due on a day, such as .+, gets no event./,
+  );
+});
+
 test("the prompt writes the ticket for what the person wants, never its opposite: what they say people can, could or will do is what it lets them do (#634)", () => {
   const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
   assert.match(prompt, /Write the ticket for what the person wants, never its opposite\./);
