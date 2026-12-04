@@ -106,12 +106,30 @@ function quote(text: string) {
     .join("\n");
 }
 
+/** Text as its words alone, lowercase and one space apart, with a space at each end to match whole words. */
+function words(text: string) {
+  const found = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return ` ${found.join(" ")} `;
+}
+
+/**
+ * The person's earlier message a ticket was written from (#643): the newest of `earlier`, oldest
+ * first, that has `copied` as whole words, ignoring case, spacing and punctuation. The model copies
+ * a few words, and the person's own message is what's quoted, so it can't put words in their mouth.
+ */
+export function earlierRequest(copied: string | undefined, earlier: readonly string[] = []) {
+  const needle = words(copied ?? "");
+  if (!needle.trim()) return undefined;
+  return earlier.findLast((message) => words(message).includes(needle));
+}
+
 /**
  * The ticket's description: its sections in a fixed order, the empty ones left out, and the
- * person's words (`request`, the message that asked for it) quoted at the end. A `subtask`'s
+ * person's words (`request`, the message that asked for it) quoted at the end, after the `earlier`
+ * message it was described in when it's a reply, such as "create a task" (#643). A `subtask`'s
  * estimate says nothing about splitting it, since a subtask can't be split (#434).
  */
-export function ticketDescription(ticket: TicketParts, request?: string, { subtask = false }: { subtask?: boolean } = {}) {
+export function ticketDescription(ticket: TicketParts, request?: string, { subtask = false, earlier }: { subtask?: boolean; earlier?: string } = {}) {
   const sections: DescriptionSection[] = [
     { title: TICKET_SECTIONS.summary, body: paragraphs(ticket.summary) },
     { title: TICKET_SECTIONS.background, body: list(ticket.background) },
@@ -123,7 +141,13 @@ export function ticketDescription(ticket: TicketParts, request?: string, { subta
     { title: TICKET_SECTIONS.outOfScope, body: list(ticket.outOfScope) },
     { title: TICKET_SECTIONS.openQuestions, body: list(ticket.openQuestions) },
     { title: TICKET_SECTIONS.estimate, body: ticket.estimate ? estimateBody(ticket.estimate, { subtask }) : "" },
-    { title: TICKET_SECTIONS.originalRequest, body: request?.trim() ? quote(request) : "" },
+    {
+      title: TICKET_SECTIONS.originalRequest,
+      body: [earlier, request]
+        .filter((text): text is string => Boolean(text?.trim()))
+        .map(quote)
+        .join("\n\n"),
+    },
   ];
   return serializeDescription({ intro: "", sections: sections.filter((section) => section.body) });
 }

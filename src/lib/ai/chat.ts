@@ -262,13 +262,16 @@ export async function runAgentChat(
     // The changes this message proposes (#310); the write tools add to it, and change nothing.
     const draft = newDraft();
     const limits = deps.limits ?? AGENT_LIMITS;
+    const messages = modelMessages(input.history, input.question);
+    // The person's earlier messages the model reads, for a ticket written from one of them to quote (#643).
+    const earlierRequests = messages.slice(0, -1).flatMap((message) => (message.role === "user" ? [message.content] : []));
     const loop = await runAgentLoop({
       provider,
       model: config.model,
       system: systemPrompt({ realNow: now, timeZone: context.timeZone, turns: limits.maxModelRequests }),
-      messages: modelMessages(input.history, input.question),
+      messages,
       tools: deps.tools,
-      context: { ...context, draft, request: input.question },
+      context: { ...context, draft, request: input.question, earlierRequests },
       signal: deps.signal,
       limits,
       emit: send,
