@@ -6,6 +6,14 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   {
+    // Two siblings with the same key, such as `key={task.id}` on two components side by side: React may
+    // drop or repeat one of them. It says so only in development, never in CI's production e2e run (#653).
+    files: ["**/*.{js,jsx,mjs,ts,tsx,mts,cts}"],
+    rules: {
+      "react/jsx-key": ["error", { warnOnDuplicates: true }],
+    },
+  },
+  {
     // Activity entries are written before the reply (#399): pages refresh as soon as they
     // hear back and must already list the entry. createActivity catches its own errors.
     files: ["src/**/*.{ts,tsx}"],

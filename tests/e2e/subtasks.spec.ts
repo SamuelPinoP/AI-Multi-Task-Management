@@ -123,3 +123,33 @@ test("a subtask's breadcrumb has one chevron between each pair of names at every
     await expect.soft.poll(shown, `${width} px wide`).toEqual(parts);
   }
 });
+
+test("a task's page and a sub-task opened from it log no duplicate React keys (#653)", async ({ page }) => {
+  await continueAsGuest(page);
+  // React checks keys only in development, so this fails on a dev server (`npm run test:e2e`) and not on CI's
+  // production build: there, ESLint's react/jsx-key rule (eslint.config.mjs) catches two siblings with one key.
+  const keyErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("same key")) keyErrors.push(message.text().split("\n")[0]);
+  });
+  const create = async (data: object) => {
+    const response = await page.request.post("/api/tasks", { data });
+    expect(response.status()).toBe(201);
+    return (await response.json()) as { id: string };
+  };
+  const [parentTitle, title] = [uniqueName("Launch site"), uniqueName("Fix links")];
+  const parent = await create({ title: parentTitle, description: "Ship the new site." });
+  await create({ title, parentId: parent.id, description: "Repair every broken link." });
+
+  await page.goto(`/tasks/${parent.id}`);
+  const description = page.getByRole("textbox", { name: "Description", exact: true });
+  await expect(description).toHaveValue("Ship the new site.");
+  // React has checked the page's keys once it runs it in the browser: the link then has its fiber.
+  const link = page.getByRole("region", { name: /^Sub-tasks/ }).getByRole("link", { name: title, exact: true });
+  await expect.poll(() => link.evaluate((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber")))).toBe(true);
+  // The sub-task's page starts afresh, with its own description.
+  await link.click();
+  await expect(page.getByLabel("Title")).toHaveValue(title);
+  await expect(description).toHaveValue("Repair every broken link.");
+  expect(keyErrors).toEqual([]);
+});
