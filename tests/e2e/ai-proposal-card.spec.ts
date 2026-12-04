@@ -113,6 +113,56 @@ test("the person ticks what to apply: leaving out a new project leaves out what 
   await expect(page.getByRole("region", { name: "Changes to apply" })).toHaveCount(0);
 });
 
+test("a proposed note shows its title, project and text, a long text cut short until opened; Apply makes only the ticked note, which its link opens (#635)", async ({ page, isMobile }, testInfo) => {
+  await signedInWithTheNotice(page, "E2E proposal note");
+  const project = uniqueName("E2E Wedding");
+  const created = await page.request.post("/api/projects", { data: { name: project } });
+  expect(created.status()).toBe(201);
+  const projectId = ((await created.json()) as { id: string }).id;
+  const title = uniqueName("E2E Venue deposit");
+  const text = "The venue needs a deposit.";
+  const leftOut = uniqueName("E2E Venue questions");
+  // Over 140 characters and many lines long on any screen, so it's cut short until its details are open.
+  const questions = "Ask the venue about the deposit, the cancellation terms, the final headcount, parking for the guests, the band's set-up time and the cake table. ".repeat(4).trim();
+
+  await page.goto("/ai");
+  await ask(page, calls(["create_note", { title, content: text, project }], ["create_note", { title: leftOut, content: questions }]));
+  const card = page.getByRole("region", { name: "Changes to apply" });
+  await expect(card).toContainText("2 of 2 selected");
+  const noteBox = card.getByRole("checkbox", { name: `New note ${title}` });
+  const leftOutBox = card.getByRole("checkbox", { name: `New note ${leftOut}` });
+  // The checkbox names the note and where it goes; its text shows under it, from the start.
+  await expect(noteBox).toHaveAccessibleName(`New note ${title} ${project}`);
+  await expect(leftOutBox).toHaveAccessibleName(`New note ${leftOut} Personal`);
+  await expect(card.getByText(text, { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: `Show details of ${title}` })).toHaveCount(0);
+  const longText = card.getByText(questions, { exact: true });
+  const lines = () => longText.evaluate((element) => Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)));
+  expect(await lines()).toBe(3);
+  await page.screenshot({ path: testInfo.outputPath(`proposal-note-${isMobile ? "phone" : "desktop"}.png`) });
+  await card.getByRole("button", { name: `Show details of ${leftOut}` }).click();
+  await expect(card.getByRole("button", { name: `Hide details of ${leftOut}` })).toHaveAttribute("aria-expanded", "true");
+  expect(await lines()).toBeGreaterThan(3);
+
+  await leftOutBox.uncheck();
+  await card.getByRole("button", { name: "Apply 1 of 2" }).click();
+  const applied = page.getByRole("region", { name: "Applied changes" });
+  await expect(applied).toContainText("Applied 1 of 2 changes");
+  await expect(applied).toContainText(`Left out: ${leftOut}`);
+
+  // Only the ticked note was made, in the project, with the person's words.
+  const { rows } = await queryDatabase<{ id: string; content: string | null; projectId: string | null }>(`SELECT id, content, "projectId" FROM "Note" WHERE title = $1`, [title]);
+  expect(rows.map(({ content, projectId }) => ({ content, projectId }))).toEqual([{ content: text, projectId }]);
+  expect((await queryDatabase(`SELECT id FROM "Note" WHERE title = $1`, [leftOut])).rows).toEqual([]);
+  const link = applied.getByRole("link", { name: title });
+  await expect(link).toHaveAttribute("href", `/notes?openNote=${rows[0].id}`);
+
+  await link.click();
+  const editor = page.getByRole("dialog");
+  await expect(editor.getByLabel("Title")).toHaveValue(title);
+  await expect(editor.getByLabel("Note", { exact: true })).toHaveValue(text);
+});
+
 test("Cancel changes nothing and says so; a phone's buttons share the row", async ({ page, isMobile }) => {
   await signedInWithTheNotice(page, "E2E proposal cancel");
   const title = uniqueName("E2E Draft: launch email");

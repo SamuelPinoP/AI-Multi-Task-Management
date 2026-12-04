@@ -103,6 +103,43 @@ test("a step needs the new project or task it goes in, and leaving one out leave
   assert.deepEqual(chosenSteps(steps, leftOut), [0, 1, 3, 4], "the dentist stays left out: it isn't in the project");
 });
 
+test("a new note shows its title, where it goes and its text, a long text cut short until opened, and goes with its new project (#635)", () => {
+  const longText = "Ask the venue about the deposit, the cancellation terms and when they need the final headcount. ".repeat(2).trim();
+  const wedding = { ref: "new-1", name: "Wedding" };
+  const steps: ProposalStep[] = [
+    { kind: "create_project", ref: "new-1", name: "Wedding", description: null },
+    { kind: "create_note", ref: "new-2", title: "Venue deposit", content: "The venue needs a deposit.", project: wedding },
+    { kind: "create_note", ref: "new-3", title: "Guest list", content: null, project: null },
+    { kind: "create_note", ref: "new-4", title: "Venue questions", content: longText, project: { id: "proj-garden", name: "Garden makeover" } },
+    { kind: "create_note", ref: "new-5", title: "Menu", content: "Starters\nMains\nDesserts", project: null },
+    { kind: "create_note", ref: "new-6", title: "Drinks", content: "Water\nJuice\nWine\nCoffee", project: null },
+  ];
+  assert.ok(longText.length > 140);
+  assert.deepEqual(
+    proposalRows(steps, TODAY).map((row) => [row.index, row.kind, row.verb, row.title, row.details, row.depth, row.note, row.description]),
+    [
+      [0, "project", "New project", "Wedding", "", 0, null, null],
+      // A note in a new project shows under it.
+      [1, "note", "New note", "Venue deposit", "Wedding", 1, { text: "The venue needs a deposit.", long: false }, null],
+      // A note can be only a title, as in the app.
+      [2, "note", "New note", "Guest list", "Personal", 0, null, null],
+      // Over 140 characters, or over three lines, the text is cut to its first lines until its details are open.
+      [3, "note", "New note", "Venue questions", "Garden makeover", 0, { text: longText, long: true }, null],
+      [4, "note", "New note", "Menu", "Personal", 0, { text: "Starters\nMains\nDesserts", long: false }, null],
+      [5, "note", "New note", "Drinks", "Personal", 0, { text: "Water\nJuice\nWine\nCoffee", long: true }, null],
+    ],
+  );
+  assert.ok(
+    proposalRows(STEPS, TODAY).every((row) => row.note === null),
+    "only a note has a note's text",
+  );
+
+  // Leaving out the new project leaves out the note in it, which can't be applied alone.
+  assert.deepEqual(stepNeeds(steps), [[], [0], [], [], [], []]);
+  assert.deepEqual(chosenSteps(steps, new Set([0])), [2, 3, 4, 5]);
+  assert.equal(choiceProblem(steps, [1]), "“Venue deposit” can't be applied without “Wedding”.");
+});
+
 test("subtasks the AI only suggests start unticked, stay so when their ticket is ticked again, and say they're suggestions (#434)", () => {
   const ticket = { ref: "new-1", name: "Add two-step sign-in" };
   const steps: ProposalStep[] = [

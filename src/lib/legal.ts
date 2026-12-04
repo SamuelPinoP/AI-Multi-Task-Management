@@ -15,7 +15,7 @@ export const LEGAL_LINK_PREFETCH = false;
 export const LEGAL_CONTACT_EMAIL = "samuelpinopena@gmail.com";
 
 /** Shown at the top of both documents. Change it with every edit to either. */
-export const LEGAL_LAST_UPDATED = "November 28, 2026";
+export const LEGAL_LAST_UPDATED = "December 3, 2026";
 
 /**
  * Accounts are for adults: the planned Gemini assistant (#256) may not be part

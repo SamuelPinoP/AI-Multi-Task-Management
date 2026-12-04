@@ -53,6 +53,16 @@ test("the prompt makes an idea, said as what should change, a ticket proposed ri
   assert.match(prompt, /When what should change is one of their own tasks, .+, propose that change to the task instead\./);
 });
 
+test("the prompt proposes a new note only when the person asks for one, never with a card number, and still can't change or delete notes (#635)", () => {
+  const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
+  assert.match(prompt, /new calendar events such as a meeting or a deadline, new notes, and moving tasks to the Trash\./);
+  assert.match(
+    prompt,
+    /Propose a new note with create_note only when the person asks for a note or to write something down, such as .+, and never with a password or a card or ID number in it; anything else they want done is a task or a ticket, as above\./,
+  );
+  assert.match(prompt, /You can't change or delete events, notes, goals or projects, or add to a note that exists; if asked to, say so/);
+});
+
 test("the prompt writes the ticket for what the person wants, never its opposite: what they say people can, could or will do is what it lets them do (#634)", () => {
   const prompt = systemPrompt({ turns, realNow: new Date("2026-11-19T15:30:00.000Z"), timeZone: "America/Los_Angeles" });
   assert.match(prompt, /Write the ticket for what the person wants, never its opposite\./);

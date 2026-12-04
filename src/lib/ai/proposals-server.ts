@@ -2,10 +2,10 @@ import "server-only";
 
 // The AI assistant's proposals in the database (#310): stored with the answer that made them, then
 // applied or cancelled by the person who asked, and only by them. Applying runs the steps the
-// person ticked through the app's own rules (task-writes.ts, project-writes.ts, event-writes.ts)
-// in one transaction, so either all of those change or none does; it re-checks what the person may
-// change, and it makes no model request. Nothing the model says can apply a proposal: only these
-// functions do, behind the person's Apply button.
+// person ticked through the app's own rules (task-writes.ts, project-writes.ts, event-writes.ts,
+// note-writes.ts) in one transaction, so either all of those change or none does; it re-checks
+// what the person may change, and it makes no model request. Nothing the model says can apply a
+// proposal: only these functions do, behind the person's Apply button.
 import { PROPOSAL_SELECT, proposalView, refusalMessage, storedSteps, taskUpdateInput } from "@/lib/ai/proposals-core";
 import {
   NOT_PENDING_MESSAGES,
@@ -20,6 +20,7 @@ import {
 } from "@/lib/ai/proposals";
 import type { Db } from "@/lib/db-client";
 import { createEvent, parseEventCreateBody } from "@/lib/event-writes";
+import { createNote } from "@/lib/note-writes";
 import { prisma } from "@/lib/prisma";
 import { createProject } from "@/lib/project-writes";
 import { parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
@@ -126,6 +127,11 @@ async function applySteps(actor: WriteActor, steps: ProposalStep[], chosen: numb
         if ("error" in parsed) throw new StepRefused(refusalMessage(step, { status: 400, error: parsed.error }));
         const event = accepted(step, await createEvent(actor, parsed.data, db), followUps);
         link(event.title, `/events?event=${encodeURIComponent(event.id)}`);
+        break;
+      }
+      case "create_note": {
+        const note = accepted(step, await createNote(actor, { title: step.title, content: step.content, projectId: idOf(step.project) }, db), followUps);
+        link(note.title, `/notes?openNote=${encodeURIComponent(note.id)}`);
         break;
       }
       case "trash_task": {

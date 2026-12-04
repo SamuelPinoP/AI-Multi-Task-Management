@@ -318,7 +318,8 @@ export default function PrivacyPage() {
         </ul>
         <p>
           Answers can be wrong; check them before you rely on them. The assistant can propose changes to your tasks,
-          projects and calendar, such as a new task, a new date, or moving a task to the Trash, but it can&apos;t make them.
+          projects, notes and calendar, such as a new task, a new note, a new date, or moving a task to the Trash, but it
+          can&apos;t make them.
           Nothing changes until you tick the ones you want and apply them yourself, as you; you can cancel instead, and
           what you leave expires after an hour. Changes you apply show in Activity as made via AI Multi. Estimates are the
           exception: they go straight into the task&apos;s Estimate section, as you, and show in its Activity the same way.

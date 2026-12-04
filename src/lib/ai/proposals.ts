@@ -73,6 +73,16 @@ export type ProposalStep =
       description: string | null;
       project: ItemRef | null;
     }
+  | {
+      /** A new note (#635), proposed only when the person asks for one. */
+      kind: "create_note";
+      ref: string;
+      title: string;
+      /** What the note says, in the person's words; null for a note with only a title. */
+      content: string | null;
+      /** The project it belongs to; null for a note of the person's own. */
+      project: ItemRef | null;
+    }
   | { kind: "trash_task"; task: ExistingTask };
 
 export type ProposalStepKind = ProposalStep["kind"];
@@ -95,13 +105,14 @@ export function isExisting(item: ItemRef): item is ExistingItem {
   return "id" in item;
 }
 
-/** The project's name, or the task's or event's title, as the person saw it. */
+/** The project's name, or the task's, event's or note's title, as the person saw it. */
 export function stepTitle(step: ProposalStep) {
   switch (step.kind) {
     case "create_project":
       return step.name;
     case "create_task":
     case "create_event":
+    case "create_note":
       return step.title;
     default:
       return step.task.name;
@@ -149,7 +160,7 @@ function refsOf(step: ProposalStep): string[] {
   const items =
     step.kind === "create_task"
       ? [step.parent, step.project]
-      : step.kind === "create_event"
+      : step.kind === "create_event" || step.kind === "create_note"
         ? [step.project]
         : step.kind === "update_task"
           ? step.changes.flatMap((change) => (change.field === "project" ? [change.to] : []))
@@ -295,10 +306,12 @@ const STATUS_LABELS: Record<TaskStatus, string> = { TODO: "To do", IN_PROGRESS: 
 const PERSONAL = "Personal";
 /** A project description longer than this goes behind its row's details button. */
 const SHORT_DESCRIPTION = 140;
+/** A note's text longer than SHORT_DESCRIPTION, or with more lines than this, is cut to them until its details are open. */
+const NOTE_LINES = 3;
 /** Longer values in a change are cut short. */
 const CHANGE_TEXT = 80;
 
-export type ProposalRowKind = "project" | "task" | "event" | "done" | "update" | "trash";
+export type ProposalRowKind = "project" | "task" | "event" | "note" | "done" | "update" | "trash";
 
 /** One change as the card lists it. */
 export type ProposalRow = {
@@ -317,6 +330,11 @@ export type ProposalRow = {
    * or a task with the AI's estimate (#434). Its summary and counts; null for any other row.
    */
   draft: DraftOverview | null;
+  /**
+   * A new note's text (#635), shown under its row from the start. A `long` one is cut to its first
+   * lines until the row's details button opens it whole. Null for every other row.
+   */
+  note: { text: string; long: boolean } | null;
   /** For a change: each field, before and after. */
   changes: Array<{ label: string; from: string; to: string }>;
   /** How far it's indented under the new project or task it goes in: 0, 1 or 2. */
@@ -368,7 +386,7 @@ function taskPlace(task: ExistingTask, today: string) {
 }
 
 function row(step: ProposalStep, index: number, depth: number, today: string): ProposalRow {
-  const base = { index, depth, details: "", description: null, draft: null, changes: [] };
+  const base = { index, depth, details: "", description: null, draft: null, note: null, changes: [] };
   switch (step.kind) {
     case "create_project": {
       const long = (step.description?.length ?? 0) > SHORT_DESCRIPTION;
@@ -391,6 +409,11 @@ function row(step: ProposalStep, index: number, depth: number, today: string): P
       };
     case "create_event":
       return { ...base, kind: "event", verb: "New event", title: step.title, details: eventFacts(step, today), description: step.description };
+    case "create_note": {
+      const text = step.content;
+      const long = text !== null && (text.length > SHORT_DESCRIPTION || text.split("\n").length > NOTE_LINES);
+      return { ...base, kind: "note", verb: "New note", title: step.title, details: step.project?.name ?? PERSONAL, note: text === null ? null : { text, long } };
+    }
     case "update_task":
       return { ...base, kind: "update", verb: "Change", title: step.task.name, changes: step.changes.map((change) => changeRow(change, yearOf(today))) };
     case "complete_task":
