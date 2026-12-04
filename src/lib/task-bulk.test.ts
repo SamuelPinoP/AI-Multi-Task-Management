@@ -39,6 +39,13 @@ test("project and assignee: an id, or null (or empty) to clear", () => {
   assert.ok(parseBulkChange({ projectId: 7 }).error);
 });
 
+test("section (#650): an id, or null (or empty) to take the tasks out of theirs", () => {
+  assert.deepEqual(parseBulkChange({ sectionId: "s1" }).change, { sectionId: "s1" });
+  assert.deepEqual(parseBulkChange({ sectionId: "" }).change, { sectionId: null });
+  assert.deepEqual(parseBulkChange({ sectionId: null }).change, { sectionId: null });
+  assert.ok(parseBulkChange({ sectionId: 3 }).error);
+});
+
 test("labels: lists of ids, never the same label added and removed", () => {
   assert.deepEqual(parseBulkChange({ addLabelIds: ["l1", "l1"] }).change, { addLabelIds: ["l1"] });
   assert.ok(parseBulkChange({ addLabelIds: ["l1"], removeLabelIds: ["l1"] }).error);
@@ -55,6 +62,11 @@ test("snapshots for Undo carry every field, once per task", () => {
   assert.ok(parseSnapshots([{ ...snapshot, dueDate: "soon" }]).error);
   assert.ok(parseSnapshots([]).error);
   assert.ok(parseSnapshots("t1").error);
+  // A section (#650): kept when there, and left out by snapshots from before sections, which leave it as it is.
+  assert.equal(parseSnapshots([{ ...snapshot, sectionId: "s1" }]).snapshots?.[0].sectionId, "s1");
+  assert.equal(parseSnapshots([{ ...snapshot, sectionId: null }]).snapshots?.[0].sectionId, null);
+  assert.equal("sectionId" in (parseSnapshots([snapshot]).snapshots?.[0] ?? {}), false);
+  assert.ok(parseSnapshots([{ ...snapshot, sectionId: 4 }]).error);
 });
 
 test("completedAt: kept for tasks already done, now for newly done, cleared otherwise", () => {
@@ -73,6 +85,8 @@ test("toasts say what happened in plain words", () => {
   assert.equal(describeBulkChange({ dueDate: null }, 2), "Due date cleared on 2 tasks");
   assert.equal(describeBulkChange({ dueDate: "2026-11-13" }, 2, { due: "Fri, Nov 13" }), "2 tasks due Fri, Nov 13");
   assert.equal(describeBulkChange({ projectId: "p" }, 2, { project: "Babel" }), "2 tasks moved to Babel");
+  assert.equal(describeBulkChange({ sectionId: "s" }, 1, { section: "Security" }), "1 task moved to Security");
+  assert.equal(describeBulkChange({ sectionId: null }, 3), "3 tasks taken out of their section");
   assert.equal(describeBulkChange({ assigneeId: null }, 4), "4 tasks unassigned");
   assert.equal(describeBulkChange({ addLabelIds: ["l"] }, 2, { label: "bug" }), "Label “bug” added to 2 tasks");
 });

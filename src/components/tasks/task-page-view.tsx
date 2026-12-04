@@ -40,6 +40,7 @@ import { dropDraft, readDraft, useKeepDraft, useRestoreDraft } from "@/lib/local
 import { keptText, taskDescriptionBox, taskTitleBox } from "@/lib/local-drafts-core";
 import { PRIORITY_MENU_ORDER, priorityLabels } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
+import { sectionColorStyle, sortSections } from "@/lib/sections";
 import { formatTaskDueDateInput } from "@/lib/task-date-buckets";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
 import { formatTaskNumber } from "@/lib/task-number";
@@ -204,6 +205,9 @@ export function TaskPageView({
   const waiting = done ? [] : openBlockers(task.blockedBy);
   const project = task.project ? (projects.find((item) => item.id === task.project?.id) ?? task.project) : null;
   const editableProjects = projects.filter((item) => item.status !== "ARCHIVED");
+  // The sections of the task's project (#650): a task sits in one of them or in none.
+  const projectSections = sortSections(projects.find((item) => item.id === task.projectId)?.sections ?? []);
+  const section = projectSections.find((item) => item.id === task.sectionId) ?? null;
   const memberList = task.projectId && members?.projectId === task.projectId ? members.list : [];
 
   // Previous and next follow the order the Tasks page last showed.
@@ -716,6 +720,43 @@ export function TaskPageView({
                 </button>
               </PropertyPicker>
             </Property>
+            {projectSections.length ? (
+              <Property label="Section">
+                <PropertyPicker
+                  label="Move to section"
+                  value={section?.id ?? ""}
+                  options={[
+                    { value: "", label: "No section", icon: <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px] border-[1.5px] border-dashed border-muted" /> },
+                    ...projectSections.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                      icon: <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: sectionColorStyle(item.color).color }} />,
+                    })),
+                  ]}
+                  onSelect={(id) => {
+                    const item = projectSections.find((candidate) => candidate.id === id);
+                    void save({ sectionId: id }, item ? `Moved to ${item.name}` : "Taken out of its section");
+                  }}
+                >
+                  <button
+                    type="button"
+                    disabled={!canEdit || busy || isSubtask}
+                    title={isSubtask ? "A sub-task stays in its parent's section" : undefined}
+                    className={valueClass}
+                    aria-label={`Section: ${section?.name ?? "No section"}`}
+                  >
+                    {section ? (
+                      <>
+                        <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: sectionColorStyle(section.color).color }} />
+                        <span className="truncate">{section.name}</span>
+                      </>
+                    ) : (
+                      <span className="text-muted">No section</span>
+                    )}
+                  </button>
+                </PropertyPicker>
+              </Property>
+            ) : null}
             <Property label="Due date">
               <DueDatePicker
                 value={task.dueDate ? formatTaskDueDateInput(task.dueDate) : ""}

@@ -78,6 +78,20 @@
   --tree-rose: #e11d48;
   --tree-slate: #475569;
 
+  /* Sections inside a project (#650): each name sits on its own tint, at 4.5:1 or more in both themes. */
+  --section-rose: #be123c;
+  --section-rose-soft: #fde8ec;
+  --section-violet: #6d28d9;
+  --section-violet-soft: #efe9fd;
+  --section-blue: #1d4ed8;
+  --section-blue-soft: #e6edfc;
+  --section-amber: #9c5300;
+  --section-amber-soft: #f8ecd9;
+  --section-teal: #0a6f68;
+  --section-teal-soft: #dcefeb;
+  --section-slate: #475569;
+  --section-slate-soft: #e9edf2;
+
   /* Geist and Geist Mono from next/font (layout.tsx, DES-08). The system fonts
      after them only show if the font files fail to load. */
   --font-app-sans: var(--font-geist-sans), "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -129,6 +143,19 @@
 
   --chart-done: #1fa596;
   --chart-scope: #d95926;
+
+  --section-rose: #fb7185;
+  --section-rose-soft: #3b1c24;
+  --section-violet: #b39dfb;
+  --section-violet-soft: #2a2342;
+  --section-blue: #86affd;
+  --section-blue-soft: #1b2a44;
+  --section-amber: #f0ab5b;
+  --section-amber-soft: #3a2a15;
+  --section-teal: #3fc2b4;
+  --section-teal-soft: #143532;
+  --section-slate: #a9b6c6;
+  --section-slate-soft: #26303b;
 }
 
 @theme inline {

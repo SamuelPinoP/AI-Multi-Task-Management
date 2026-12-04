@@ -7,7 +7,7 @@ import { continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogI
  * Home is also taken in dark mode (DES-10), with a teammate who has left an
  * unread message in Team chat (DES-11), and Tasks with the Blue accent and the
  * account menu open (DES-15). On phones, Tasks also has its Filter and sort sheet
- * and its add box taken (#521). The AI page is taken with a ticket's card and its
+ * and its add box taken (#521), and with a project's sections (#650). The AI page is taken with a ticket's card and its
  * draft, a task's page with its description in sections (#433), and Integrations
  * with one app's steps open (#480).
  *
@@ -134,6 +134,21 @@ test("Tasks", async ({ page }) => {
 });
 
 // DES-15: another accent palette, with the account menu open on its swatches.
+test("Tasks with a project's sections", async ({ page }) => {
+  await signUp(page);
+  const website = await addTasks(page);
+  const security = await post(page, `/api/projects/${website}/sections`, { name: "Security" });
+  await post(page, `/api/projects/${website}/sections`, { name: "Design" });
+  const tasks = (await (await page.request.get("/api/tasks")).json()) as { id: string; title: string }[];
+  const ids = tasks.filter((task) => task.title === "Write the launch post").map((task) => task.id);
+  expect((await page.request.patch("/api/tasks/bulk", { data: { ids, change: { sectionId: security.id } } })).ok()).toBe(true);
+
+  await page.goto("/tasks");
+  await expect(page.getByRole("region", { name: "Security" }).getByRole("button", { name: "Write the launch post", exact: true })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveScreenshot("tasks-project-sections.png", { mask: changing(page) });
+});
+
 test("Tasks with the Blue accent", async ({ page }) => {
   await signUp(page);
   await addTasks(page);

@@ -35,7 +35,7 @@ export type FollowUp = {
   estimate?: EstimateFollowUp;
 };
 
-export type WriteRefusal = { ok: false; status: 400 | 403 | 404 | 429; error: string };
+export type WriteRefusal = { ok: false; status: 400 | 403 | 404 | 409 | 429; error: string };
 
 export type WriteResult<Value> = { ok: true; value: Value; followUp: FollowUp } | WriteRefusal;
 

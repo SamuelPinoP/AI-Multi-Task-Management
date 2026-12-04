@@ -70,6 +70,7 @@ export function taskRequestBody(input: TaskInput) {
     projectId: input.projectId,
     assigneeId: input.projectId ? input.assigneeId : "",
     ...(input.labelIds ? { labelIds: input.labelIds } : {}),
+    ...(input.sectionId !== undefined ? { sectionId: input.sectionId || null } : {}),
   };
 }
 

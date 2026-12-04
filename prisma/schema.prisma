@@ -561,8 +561,12 @@ model Task {
   user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   project    Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
   assignee   ProjectMember? @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+  /// The section of its project the task sits in (#650), or none. Always one of the task's own project's sections:
+  /// moving the task to another project takes it out, and deleting the section leaves its tasks with none.
+  sectionId  String?
+  section    ProjectSection? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
 
-  // Subtasks (SMART-02): one level deep; a subtask shares its parent's project.
+  // Subtasks (SMART-02): one level deep; a subtask shares its parent's project and section.
   parentId  String?
   parent    Task?            @relation("TaskSubtasks", fields: [parentId], references: [id], onDelete: Cascade)
   subtasks  Task[]           @relation("TaskSubtasks")
@@ -576,6 +580,26 @@ model Task {
 
   @@index([parentId])
   @@index([deletedById])
+  @@index([sectionId])
+}
+
+/// A named part of a project's task list (#650), such as Security or Design. The Tasks page lists a project's tasks
+/// under its sections, in `position` order, after the tasks in none.
+model ProjectSection {
+  id        String   @id @default(cuid())
+  name      String
+  /// A color key from SECTION_COLORS in src/lib/sections.ts, such as "rose"; the theme decides the shade.
+  color     String
+  /// The section's place in its project, from 0.
+  position  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+
+  @@index([projectId, position])
 }
 
 /// A web address a task is linked to (#479), such as the pull request it was made from. An AI app that creates a task
@@ -673,6 +697,7 @@ enum TaskEventKind {
   LABEL_REMOVED
   TITLE
   DESCRIPTION
+  SECTION
 }
 
 /// The labels on a task (#276). Deleting a label removes it from its tasks.
@@ -779,6 +804,7 @@ model Project {
   chatReads         ProjectChatRead[]
   labels            Label[]
   photo             ProjectPhoto?
+  sections          ProjectSection[]
 }
 
 /// A project's photo (#403), shown in Chats. A table of its own, so project queries never load the image.

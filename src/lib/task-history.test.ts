@@ -9,6 +9,7 @@ const base: TaskHistoryState = {
   priority: "NONE",
   dueDate: null,
   projectName: null,
+  sectionName: null,
   assigneeName: null,
   labelNames: ["research"],
 };
@@ -40,6 +41,17 @@ test("each changed field becomes one entry, with the values as they read", () =>
   ]);
 });
 
+test("moving between sections of a project is recorded; leaving the project with its section says only that (#650)", () => {
+  const inBabel: TaskHistoryState = { ...base, projectName: "Babel" };
+  assert.deepEqual(diffTaskHistory(inBabel, { ...inBabel, sectionName: "Security" }), [{ kind: "SECTION", fromValue: null, toValue: "Security" }]);
+  assert.deepEqual(diffTaskHistory({ ...inBabel, sectionName: "Security" }, { ...inBabel, sectionName: "Design" }), [
+    { kind: "SECTION", fromValue: "Security", toValue: "Design" },
+  ]);
+  assert.deepEqual(diffTaskHistory({ ...inBabel, sectionName: "Security" }, { ...base, projectName: "Atlas" }), [
+    { kind: "PROJECT", fromValue: "Babel", toValue: "Atlas" },
+  ]);
+});
+
 test("title and description changes are recorded; the description's text isn't copied", () => {
   assert.deepEqual(diffTaskHistory(base, { ...base, title: "Usage page", description: "New text" }), [
     { kind: "TITLE", fromValue: "Free tier metrics", toValue: "Usage page" },
@@ -61,6 +73,8 @@ test("entries read as plain sentences", () => {
   assert.equal(describeTaskEvent({ kind: "PROJECT", fromValue: "Babel", toValue: null }), "took it out of Babel");
   assert.equal(describeTaskEvent({ kind: "ASSIGNEE", fromValue: "Ana", toValue: null }), "unassigned Ana");
   assert.equal(describeTaskEvent({ kind: "LABEL_ADDED", fromValue: null, toValue: "bug" }), "added the label “bug”");
+  assert.equal(describeTaskEvent({ kind: "SECTION", fromValue: null, toValue: "Security" }), "moved it to the “Security” section");
+  assert.equal(describeTaskEvent({ kind: "SECTION", fromValue: "Security", toValue: null }), "took it out of the “Security” section");
 });
 
 test("a change made through a connected AI app, or the in-app assistant, says which (#479)", () => {

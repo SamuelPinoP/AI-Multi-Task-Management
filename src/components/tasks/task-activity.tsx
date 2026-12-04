@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CircleCheck,
   FolderInput,
+  ListTree,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -43,6 +44,7 @@ const EVENT_ICONS: Record<TaskEventKind, LucideIcon> = {
   LABEL_REMOVED: Tag,
   TITLE: Type,
   DESCRIPTION: ArrowRightLeft,
+  SECTION: ListTree,
 };
 
 const filters: [Filter, string][] = [

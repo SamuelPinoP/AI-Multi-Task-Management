@@ -17,7 +17,8 @@ import { isPressingPriority, PRIORITY_MENU_ORDER, priorityLabels, type Priority 
 import { projectColor } from "@/lib/project-color";
 import { parseQuickAdd, type QuickAddKind, type QuickAddResult } from "@/lib/quick-add-parse";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
-import { notifyWorkspaceChanged, openGuestSignupFor, openNewTask, QUICK_ADD_IN_PROJECT_EVENT, type NewTaskDraft } from "@/lib/workspace-events";
+import { sectionColorStyle, type Section } from "@/lib/sections";
+import { notifyWorkspaceChanged, openGuestSignupFor, openNewTask, QUICK_ADD_IN_PROJECT_EVENT, type NewTaskDraft, type QuickAddTarget } from "@/lib/workspace-events";
 
 export const QUICK_ADD_INPUT_ID = "quick-add-input";
 
@@ -46,17 +47,19 @@ type QuickAddProps = {
   inputId?: string;
   /** A project picked from the start, as a project's + picks it: "" for no project. */
   initialProjectId?: string;
+  /** A section of that project picked from the start, as a section's "New task in …" picks it (#650). */
+  initialSectionId?: string;
   /** The sheet's More details handed what was typed to the full New task form, so the sheet can close. */
   onMoreDetails?: () => void;
 };
 
-type ProjectOption = { id: string; name: string; color: string | null };
+type ProjectOption = { id: string; name: string; color: string | null; sections?: Section[] };
 type ProjectListItem = ProjectOption & { status?: string };
 
 const TASKS_ENDPOINT = "/api/tasks";
 
 /** Values picked with the quick add's buttons (#362); they win over typed codes. An empty string means "none". */
-type Picked = { dueDate?: string; projectId?: string; priority?: Priority; assigneeId?: string; labelIds?: string[] };
+type Picked = { dueDate?: string; projectId?: string; sectionId?: string; priority?: Priority; assigneeId?: string; labelIds?: string[] };
 
 const pickerClass =
   "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-4 [&_svg]:w-4";
@@ -86,7 +89,7 @@ async function fetchTaskProjects(): Promise<ProjectOption[]> {
     const projects = (await response.json()) as ProjectListItem[];
     return projects
       .filter((project) => project.status !== "ARCHIVED")
-      .map(({ id, name, color }) => ({ id, name, color }));
+      .map(({ id, name, color, sections }) => ({ id, name, color, sections }));
   } catch {
     return [];
   }
@@ -115,6 +118,7 @@ export function QuickAdd({
   variant = "box",
   inputId = QUICK_ADD_INPUT_ID,
   initialProjectId,
+  initialSectionId,
   onMoreDetails,
 }: QuickAddProps = {}) {
   const router = useRouter();
@@ -128,7 +132,9 @@ export function QuickAdd({
   const [ignore, setIgnore] = useState<ReadonlySet<QuickAddKind>>(new Set());
   const [projects, setProjects] = useState<ProjectOption[] | undefined>(undefined);
   const [members, setMembers] = useState<{ projectId: string; list: Member[] } | null>(null);
-  const [picked, setPicked] = useState<Picked>(() => (initialProjectId !== undefined ? { projectId: initialProjectId } : {}));
+  const [picked, setPicked] = useState<Picked>(() =>
+    initialProjectId !== undefined ? { projectId: initialProjectId, ...(initialProjectId && initialSectionId ? { sectionId: initialSectionId } : {}) } : {},
+  );
   const allLabels = useLabels();
   const projectsRequest = useRef<Promise<ProjectOption[]> | null>(null);
 
@@ -191,6 +197,8 @@ export function QuickAdd({
             ...(dueDate ? { dueDate } : {}),
             ...((picked.priority ?? result.priority) ? { priority: picked.priority ?? result.priority } : {}),
             ...(project ? { projectId: project } : {}),
+            // A section's + picked it (#650); it only counts in its own project.
+            ...(project && picked.sectionId && project === picked.projectId ? { sectionId: picked.sectionId } : {}),
             ...(project && assignee ? { assigneeId: assignee } : {}),
             ...(picked.labelIds?.length ? { labelIds: picked.labelIds } : {}),
           }
@@ -226,18 +234,27 @@ export function QuickAdd({
     }
   }
 
-  // A project's + on the Tasks page picks that project here and puts the cursor in the box (#520). A box that's
-  // hidden, as the Tasks page's row is on phones, where the page opens its sheet instead (#521), leaves it alone.
-  const startInProject = useEffectEvent((projectId: string | undefined) => {
+  // A project's "New task in …" on the Tasks page picks that project here, and a section's + its section too (#650),
+  // and puts the cursor in the box (#520). A box that's hidden, as the Tasks page's row is on phones, where the page
+  // opens its sheet instead (#521), leaves it alone.
+  const startInProject = useEffectEvent((target: QuickAddTarget | undefined) => {
     const input = inputRef.current;
     if (!input?.checkVisibility()) return;
+    // A section added since the projects loaded needs them again, for its name on the chip.
+    const sectionId = target?.sectionId;
+    if (sectionId && projects && !projects.some((project) => project.sections?.some((section) => section.id === sectionId))) {
+      projectsRequest.current = null;
+    }
     void loadProjects();
-    if (projectId !== undefined) setPicked((current) => ({ ...current, projectId, assigneeId: undefined, labelIds: undefined }));
+    const projectId = target?.projectId;
+    if (projectId !== undefined) {
+      setPicked((current) => ({ ...current, projectId, sectionId: (projectId && target?.sectionId) || undefined, assigneeId: undefined, labelIds: undefined }));
+    }
     input.focus();
   });
   useEffect(() => {
     if (!smart) return;
-    const listener = (event: Event) => startInProject((event as CustomEvent<{ projectId?: string }>).detail?.projectId);
+    const listener = (event: Event) => startInProject((event as CustomEvent<QuickAddTarget>).detail);
     window.addEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
     return () => window.removeEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
   }, [smart]);
@@ -299,6 +316,15 @@ export function QuickAdd({
       // An id whose project hasn't loaded yet shows "…", not "No project".
       value: pickedProject?.name ?? (picked.projectId ? "…" : "No project"),
       icon: <span aria-hidden="true" className="h-2 w-2 rounded-[3px]" style={{ backgroundColor: pickedProject ? projectColor(pickedProject) : "transparent" }} />,
+    });
+  }
+  const pickedSection = picked.sectionId ? pickedProject?.sections?.find((section) => section.id === picked.sectionId) : undefined;
+  if (picked.sectionId && picked.projectId) {
+    pickedChips.push({
+      key: "sectionId",
+      name: "Section",
+      value: pickedSection?.name ?? "…",
+      icon: <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: pickedSection ? sectionColorStyle(pickedSection.color).color : "transparent" }} />,
     });
   }
   if (picked.priority) {
@@ -427,7 +453,7 @@ export function QuickAdd({
                 })),
               ]}
               emptyText={projects ? "No project matches." : "Loading projects…"}
-              onSelect={(id) => pick({ projectId: id, assigneeId: undefined, labelIds: undefined })}
+              onSelect={(id) => pick({ projectId: id, sectionId: undefined, assigneeId: undefined, labelIds: undefined })}
             >
               <button type="button" onClick={() => void loadProjects()} {...pickerButton("Project", picked.projectId)}>
                 <FolderInput aria-hidden="true" />
@@ -496,7 +522,8 @@ export function QuickAdd({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setPicked((current) => ({ ...current, [chip.key]: undefined }))}
+                        // A section belongs to its project, so clearing the project clears it too (#650).
+                        onClick={() => setPicked((current) => ({ ...current, [chip.key]: undefined, ...(chip.key === "projectId" ? { sectionId: undefined } : {}) }))}
                         aria-label={`Clear ${chip.name.toLowerCase()}`}
                         title={`Clear ${chip.name.toLowerCase()}`}
                         className="rounded-full p-1 text-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"

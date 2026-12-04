@@ -10,6 +10,7 @@ import { parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { getUserNow } from "@/lib/user-time-server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createProject, parseProjectCreateBody } from "@/lib/project-writes";
+import { SECTIONS_INCLUDE } from "@/lib/section-writes";
 
 // About 20 inserts for the largest template; Prisma's 5-second default is tight on a cold database.
 const TEMPLATE_TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
@@ -38,6 +39,8 @@ export async function GET(req: Request) {
         members: { where: { userId: user.id }, select: { userId: true, role: true } },
         _count: { select: { members: true, tasks: { where: { deletedAt: null, status: { not: "DONE" } } } } },
         photo: { select: { updatedAt: true } },
+        // The Tasks page groups each project's tasks under them (#650).
+        sections: SECTIONS_INCLUDE,
       },
       orderBy: { createdAt: "desc" },
     });

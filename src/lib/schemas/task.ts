@@ -50,6 +50,16 @@ const description = trimmedText.default("");
 const labelIds = z.unknown().optional();
 
 /**
+ * The task's section (#650): an id, or null for none ("" and anything but a string count as none).
+ * Left out, a new task gets none and a changed task keeps its own, unless it moves to another project.
+ * Whether the section belongs to the task's project is checked against the database.
+ */
+const sectionId = z.preprocess(
+  (value) => (value === undefined ? undefined : typeof value === "string" ? value.trim() || null : null),
+  z.string().nullable().optional(),
+);
+
+/**
  * A new task. Keys are in the order the route used to check them, so the first problem reported is
  * the same. `labelIds` stays unchecked here: resolveTaskLabelIds checks it against the task's scope.
  */
@@ -65,6 +75,7 @@ export const taskCreateSchema = z.object({
   parentId: optionalId,
   noteId: optionalId,
   labelIds,
+  sectionId,
 });
 
 /** A task's new state: every field, as the task's edit form sends it. */
@@ -78,6 +89,7 @@ export const taskUpdateSchema = z.object({
   projectId: optionalId,
   assigneeId: optionalId,
   labelIds,
+  sectionId,
 });
 
 export type TaskCreateData = z.output<typeof taskCreateSchema>;

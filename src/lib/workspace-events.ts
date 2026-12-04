@@ -32,13 +32,23 @@ export function openNewTask(draft: NewTaskDraft = {}) {
 
 /**
  * Opens the Tasks page's quick add (#520, #521): on a computer it puts the cursor in the add box,
- * on a phone it opens the add box as a sheet. A project's + or "New task in …" picks that project
- * first (`detail: { projectId }`, where "" means no project); the phone's + picks none.
+ * on a phone it opens the add box as a sheet. "New task in …" picks that project first
+ * (`detail: { projectId }`, where "" means no project), and a section's + picks the section too
+ * (`sectionId`, #650); the phone's + picks none.
  */
 export const QUICK_ADD_IN_PROJECT_EVENT = "workspace:quick-add-in-project";
 
-export function quickAddInProject(projectId?: string) {
-  window.dispatchEvent(new CustomEvent<{ projectId?: string }>(QUICK_ADD_IN_PROJECT_EVENT, { detail: { projectId } }));
+export type QuickAddTarget = { projectId?: string; sectionId?: string };
+
+export function quickAddInProject(projectId?: string, sectionId?: string) {
+  window.dispatchEvent(new CustomEvent<QuickAddTarget>(QUICK_ADD_IN_PROJECT_EVENT, { detail: { projectId, sectionId } }));
+}
+
+/** Asks the shell to open its New project form (#650): the Tasks page's New project button does. */
+export const OPEN_NEW_PROJECT_EVENT = "workspace:open-new-project";
+
+export function openNewProject() {
+  window.dispatchEvent(new Event(OPEN_NEW_PROJECT_EVENT));
 }
 
 /** Below 640px the Tasks page is laid out for phones (#521, design 2A), as Tailwind's `max-sm:`. */
