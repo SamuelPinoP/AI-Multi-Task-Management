@@ -5,6 +5,7 @@
 // (src/lib/ai/proposals-server.ts). When a request names an item that several match, or none, the
 // tool proposes nothing and says so, and the model asks the person instead of guessing.
 import { z } from "zod";
+import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import {
   MAX_PROPOSAL_STEPS,
   takeRef,
@@ -34,6 +35,8 @@ const SHOWN_MATCHES = 5;
 const TITLE_MAX = 200;
 const NAME_MAX = 100;
 const TEXT_MAX = 2000;
+/** A new note holds as much as one message can say: the person may paste in what they want kept (#635). */
+const NOTE_TEXT_MAX = MAX_MESSAGE_CHARS;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const reference = (what: string) => z.string().trim().min(1).max(TITLE_MAX).describe(what);
@@ -216,13 +219,13 @@ export const createProject = defineTool({
   name: "create_project",
   label: "Preparing a new project",
   description:
-    "Proposes a new project. Nothing changes until the person applies the proposal in the app. Returns a ref, such as new-1, that create_task and create_event take as the project of items that go in it.",
+    "Proposes a new project. Nothing changes until the person applies the proposal in the app. Returns a ref, such as new-1, that create_task, create_event and create_note take as the project of items that go in it.",
   input: z.strictObject({
     name: z.string().trim().min(1).max(NAME_MAX).describe("The project's name."),
     description: optionalArgument(z.string().trim().max(TEXT_MAX)).describe("What the project is for, when the person said."),
   }),
   access: "propose",
-  // So tasks and events proposed in the same breath find the new project by its name.
+  // So tasks, events and notes proposed in the same breath find the new project by its name.
   runsFirst: true,
   async run({ name, description }, context) {
     const { draft, problem } = draftFor(context);
@@ -488,6 +491,32 @@ export const createEvent = defineTool({
   },
 });
 
+export const createNote = defineTool({
+  name: "create_note",
+  label: "Preparing a new note",
+  description: "Proposes a new note, when the person asks for one. Nothing changes until the person applies the proposal in the app.",
+  input: z.strictObject({
+    title: z.string().trim().min(1).max(TITLE_MAX).describe('A short title that says what the note is about, such as "Venue deposit".'),
+    content: optionalArgument(z.string().trim().max(NOTE_TEXT_MAX)).describe("What the note says: what the person asked to note, in their words."),
+    project: optionalArgument(z.string().trim().max(NAME_MAX)).describe(
+      "The project it belongs to, when the person names one: the name or id of one of the person's projects, or the ref create_project returned.",
+    ),
+  }),
+  access: "propose",
+  async run({ title, content, project }, context) {
+    const { draft, problem } = draftFor(context);
+    if (problem) return problem;
+    let projectRef: ItemRef | null = null;
+    if (project) {
+      const found = await findProject(project, context, draft);
+      if (found.problem) return found.problem;
+      projectRef = found.item;
+    }
+    const step: ProposalStep = { kind: "create_note", ref: takeRef(draft), title, content: content || null, project: projectRef };
+    return proposed(draft, step, `New note "${title}"${projectRef ? ` in "${projectRef.name}"` : ""}`);
+  },
+});
+
 export const trashTask = defineTool({
   name: "trash_task",
   label: "Preparing to move a task to the Trash",
@@ -507,4 +536,4 @@ export const trashTask = defineTool({
   },
 });
 
-export const WRITE_TOOLS = [createProject, createTask, createTicket, updateTask, completeTask, createEvent, trashTask];
+export const WRITE_TOOLS = [createProject, createTask, createTicket, updateTask, completeTask, createEvent, createNote, trashTask];

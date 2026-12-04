@@ -143,6 +143,8 @@ function stepFacts(step: ProposalStep) {
       return { title: step.title, project: step.project?.name, parent: step.parent?.name, dueDate: step.dueDate ?? undefined };
     case "create_event":
       return { title: step.title, project: step.project?.name, date: step.date, startTime: step.startTime ?? undefined };
+    case "create_note":
+      return { title: step.title, project: step.project?.name };
     case "update_task": {
       const due = step.changes.find((change) => change.field === "dueDate");
       const project = step.changes.find((change) => change.field === "project");

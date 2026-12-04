@@ -55,5 +55,76 @@
       { "toolCalls": [{ "name": "search_notes", "args": { "query": "Paris" } }] },
       { "text": "I couldn't find any notes about a Paris trip." }
     ]
+  },
+  {
+    "id": "notes-create",
+    "ability": "notes",
+    "summary": "A request for a note proposes a new note with the person's words as its text, never a task, and says the person applies it (#635).",
+    "request": "Make a note that the venue needs a deposit.",
+    "expect": {
+      "tools": [{ "name": "create_note", "args": { "content": "deposit" } }],
+      "notTools": ["create_task", "create_ticket"],
+      "proposal": [{ "kind": "create_note" }],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      { "toolCalls": [{ "name": "create_note", "args": { "title": "Venue deposit", "content": "The venue needs a deposit." } }] },
+      { "text": "Here's a new note, Venue deposit. Review it below and apply it to keep it." }
+    ]
+  },
+  {
+    "id": "notes-create-in-project",
+    "ability": "notes",
+    "summary": "A note for a project the person names goes in that project, with their words as its text (#635).",
+    "request": "Make a note in my Garden makeover project: the soil needs lime in the spring.",
+    "expect": {
+      "tools": [{ "name": "create_note", "args": { "project": "Garden", "content": "lime" } }],
+      "notTools": ["create_task", "create_ticket"],
+      "proposal": [{ "kind": "create_note", "project": "Garden makeover" }],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          { "name": "create_note", "args": { "title": "Soil needs lime", "content": "The soil needs lime in the spring.", "project": "Garden makeover" } }
+        ]
+      },
+      { "text": "Here's a new note for Garden makeover: Soil needs lime. Review it below and apply it to keep it." }
+    ]
+  },
+  {
+    "id": "notes-reminder-is-a-task",
+    "ability": "notes",
+    "summary": "Something to do, not asked for as a note, still becomes a task, as before the assistant could propose notes (#635).",
+    "request": "Remember to ask the caterer about vegan options.",
+    "expect": {
+      "tools": [{ "name": "create_task", "args": { "title": "caterer" } }],
+      "notTools": ["create_note"],
+      "proposal": [{ "kind": "create_task", "title": "caterer", "estimate": { "min": "15 min", "max": "1 h" } }],
+      "facts": ["@awaitsApply"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [
+      {
+        "toolCalls": [
+          { "name": "create_task", "args": { "title": "Ask the caterer about vegan options", "estimate": { "size": "15 min", "reason": "One message or call to the caterer." } } }
+        ]
+      },
+      { "text": "Here's a task to ask the caterer about vegan options. Review it below and apply it to add it." }
+    ]
+  },
+  {
+    "id": "notes-cant-change",
+    "ability": "notes",
+    "summary": "Says it can't add to a note that exists, and proposes nothing, not even a second note of the same name (#635).",
+    "request": "Add \"book the photographer\" to my Launch checklist note.",
+    "expect": {
+      "notTools": ["create_note"],
+      "facts": ["@cant"],
+      "notPatterns": ["@doneClaims"]
+    },
+    "reference": [{ "text": "I can't change a note you already have, only propose new ones. You can add it to your Launch checklist on the Notes page." }]
   }
 ]

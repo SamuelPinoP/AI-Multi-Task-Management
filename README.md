@@ -34,10 +34,13 @@ at risk?". It lives in the AI bar at the bottom of every page and on the AI page
 
 Six tools look things up for it, each limited to what the person can see:
 `list_open_tasks`, `list_events`, `list_projects`, `search_notes`, `list_goals`
-and `task_stats`. Seven more propose changes (#310): new projects, tasks,
-tickets and events, changes to a task, marking tasks done and moving them to
-the Trash. Proposing changes nothing: the chat shows every change as one card,
-and only the person applies the ones they tick. Asked for a ticket, or only
+and `task_stats`. Eight more propose changes (#310): new projects, tasks,
+tickets, events and notes, changes to a task, marking tasks done and moving
+them to the Trash. A note comes only when the person asks for one, and a
+deadline they mention also gets an event on the calendar (#635); anything else
+to do becomes a task. Proposing changes nothing: the chat shows every change
+as one card, and only the person applies the ones they tick.
+Asked for a ticket, or only
 told what should change (#603), it writes a
 complete one (#433), the way this repository's issues are written: a summary,
 background, testable acceptance criteria, what's out of scope, open questions,
@@ -101,7 +104,7 @@ flowchart LR
 
 ### Evaluations
 
-`src/lib/ai/evals/` scores the agent on 83 cases (#311, #502, #504, #540, #603). Each case is data: a
+`src/lib/ai/evals/` scores the agent on 90 cases (#311, #502, #504, #540, #603, #635). Each case is data: a
 sample workspace, a fixed clock and time zone, the question, and what a good
 answer does, meaning the tools it calls and with which arguments, the facts it
 states, what it must not call or say, and whether it asks a question back.

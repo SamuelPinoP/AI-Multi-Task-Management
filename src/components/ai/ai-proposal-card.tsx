@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, ChevronRight, CircleAlert, CircleCheck, FolderKanban, Info, PanelRightOpen, Pencil, SquareCheckBig, Trash2, type LucideIcon } from "lucide-react";
+import { CalendarDays, ChevronRight, CircleAlert, CircleCheck, FolderKanban, Info, NotebookPen, PanelRightOpen, Pencil, SquareCheckBig, Trash2, type LucideIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,6 +21,7 @@ const ICONS: Record<ProposalRowKind, LucideIcon> = {
   project: FolderKanban,
   task: SquareCheckBig,
   event: CalendarDays,
+  note: NotebookPen,
   done: CircleCheck,
   update: Pencil,
   trash: Trash2,
@@ -31,6 +32,7 @@ const TONES: Record<ProposalRowKind, { tile: string; verb: string }> = {
   project: { tile: "bg-sunken text-muted", verb: "text-muted" },
   task: { tile: "bg-sunken text-muted", verb: "text-muted" },
   event: { tile: "bg-sunken text-muted", verb: "text-muted" },
+  note: { tile: "bg-sunken text-muted", verb: "text-muted" },
   done: { tile: "bg-success-soft text-success", verb: "text-success" },
   update: { tile: "bg-warning-soft text-warning", verb: "text-warning" },
   trash: { tile: "bg-danger-soft text-danger", verb: "text-danger" },
@@ -97,6 +99,8 @@ function ChangeRow({
   const Icon = ICONS[row.kind];
   const tone = TONES[row.kind];
   const descriptionId = useId();
+  // A description shows on request; a long note's text, cut to its first lines, opens whole (#635).
+  const expandable = Boolean((row.description && !row.draft) || row.note?.long);
   // The spaces between the label's parts are for screen readers; flex layout doesn't show them.
   return (
     <li className={cn("flex flex-col py-[0.4375rem] pr-2", INDENTS[row.depth], blockedNote && "opacity-55")}>
@@ -122,12 +126,12 @@ function ChangeRow({
             {blockedNote ? <span className="text-xs leading-[1.125rem] text-warning">{blockedNote}</span> : null}
           </span>
         </label>
-        {row.description && !row.draft ? (
+        {expandable ? (
           <button
             type="button"
             aria-label={`${open ? "Hide" : "Show"} details of ${row.title}`}
             aria-expanded={open}
-            aria-controls={open ? descriptionId : undefined}
+            aria-controls={open || row.note ? descriptionId : undefined}
             onClick={onOpen}
             className="-my-1.5 -mr-1 grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-ink sm:m-0 sm:h-7 sm:w-7"
           >
@@ -154,6 +158,15 @@ function ChangeRow({
         // Under the title: past the checkbox, its gap, the icon and its gap.
         <p id={descriptionId} className="mt-1 whitespace-pre-wrap pl-16 text-[0.78125rem] leading-[1.1875rem] text-ink [overflow-wrap:anywhere]">
           {row.description}
+        </p>
+      ) : null}
+      {row.note ? (
+        // Where a description opens, from the start: a long one keeps its first 3 lines (NOTE_LINES in proposals.ts) until opened.
+        <p
+          id={descriptionId}
+          className={cn("mt-1 whitespace-pre-wrap pl-16 text-[0.78125rem] leading-[1.1875rem] text-ink [overflow-wrap:anywhere]", row.note.long && !open && "line-clamp-3")}
+        >
+          {row.note.text}
         </p>
       ) : null}
     </li>

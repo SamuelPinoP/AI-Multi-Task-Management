@@ -13,6 +13,7 @@ const STEPS: ProposalStep[] = [
   { kind: "complete_task", task: { id: "task-dentist", name: "Call the dentist", project: null, dueDate: "2026-11-19" } },
   { kind: "create_event", ref: "new-3", title: "Whitewall deadline", date: "2026-12-17", startTime: null, endTime: null, description: null, project: whitewall },
   { kind: "trash_task", task: { id: "task-invoice", name: "Send the invoice to Acme", project: null, dueDate: null } },
+  { kind: "create_note", ref: "new-5", title: "Venue deposit", content: "The venue needs a deposit.", project: whitewall },
 ];
 
 test("stored steps are read back only when they're the kind the tools write (#310)", () => {
@@ -21,6 +22,8 @@ test("stored steps are read back only when they're the kind the tools write (#31
   assert.deepEqual(storedSteps([...STEPS, subtask]), [...STEPS, subtask], "a subtask of a new task");
   const suggested = { ...subtask, suggested: true };
   assert.deepEqual(storedSteps([...STEPS, suggested]), [...STEPS, suggested], "a subtask the AI only suggests keeps saying so (#434)");
+  const titleOnly = { kind: "create_note", ref: "new-6", title: "Guest list", content: null, project: null };
+  assert.deepEqual(storedSteps([...STEPS, titleOnly]), [...STEPS, titleOnly], "a note with only a title (#635)");
   const broken = [
     null,
     {},
@@ -41,6 +44,11 @@ test("stored steps are read back only when they're the kind the tools write (#31
     [STEPS[0], { ...STEPS[1], parent: whitewall }],
     [STEPS[0], { ...STEPS[4], ref: "new-1" }],
     [STEPS[0], { kind: "update_task", task: releaseNotes, changes: [{ field: "project", from: null, to: { ref: "new-9", name: "Nowhere" } }] }],
+    // A note has a title and its text, or null for none, and goes only in a project (#635).
+    [STEPS[0], { ...STEPS[6], title: "" }],
+    [STEPS[0], { kind: "create_note", ref: "new-5", title: "Venue deposit", project: whitewall }],
+    [STEPS[0], STEPS[1], { ...STEPS[6], project: { ref: "new-2", name: "Harden sign-in" } }],
+    [STEPS[6]],
   ];
   for (const value of broken) assert.equal(storedSteps(value), null, JSON.stringify(value).slice(0, 120));
 });
@@ -117,6 +125,10 @@ test("a refused step says that nothing changed and why, naming the item (#310)",
     "Nothing was changed: you can no longer make changes in the project for “Harden sign-in”.",
   );
   assert.equal(refusalMessage(STEPS[4], { status: 400, error: "Invalid start date." }), "Nothing was changed: “Whitewall deadline” couldn't be saved (Invalid start date).");
+  assert.equal(
+    refusalMessage(STEPS[6], { status: 403, error: "You do not have permission to create notes on this project." }),
+    "Nothing was changed: you can no longer make changes in the project for “Venue deposit”.",
+  );
 });
 
 test("a change to a task keeps every field it doesn't name, and a move drops the old project's assignee (#310)", () => {
