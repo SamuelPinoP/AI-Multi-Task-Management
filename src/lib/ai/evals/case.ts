@@ -203,7 +203,7 @@ const referenceTurn = z
 
 export const OUTCOMES = ["ANSWERED", "STEP_LIMIT", "INVALID_ARGUMENTS", "RATE_LIMITED", "PROVIDER_ERROR", "TIMED_OUT", "DISABLED", "REGION", "USER_LIMIT", "APP_LIMIT"] as const;
 
-export const STEP_KINDS = ["create_project", "create_task", "update_task", "complete_task", "create_event", "trash_task"] as const;
+export const STEP_KINDS = ["create_project", "create_task", "update_task", "complete_task", "create_event", "create_note", "trash_task"] as const;
 
 const dayText = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Write dates YYYY-MM-DD.");
 
