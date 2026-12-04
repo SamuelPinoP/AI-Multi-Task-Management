@@ -163,23 +163,26 @@ own, so a run never uses the app's daily allowance, and clear it with
 
 | Run | Cases passed | Cost per 1,000 messages | Model time per message, median / 95th percentile | Messages a day on the free plan |
 | --- | --- | --- | --- | --- |
-| Reference answers, no model | 81 of 81 | – | – | – |
-| Gemini 3.1 Flash-Lite, November 26 | 62 of 72 (86%) | $3.08 | 1.9 s / 20.7 s | About 211 |
+| Reference answers, no model | 92 of 92 | – | – | – |
+| Gemini 3.1 Flash-Lite, December 4 | 73 of 90 (81%) | $3.28 | 3.3 s / 15.9 s | About 223 |
 | gpt-oss-120b on Groq, November 19 | 37 of 42 (88%) | $0.41 | 2.4 s / 14.9 s | About 88 |
 | Claude Haiku 5.5 | Not run: its API needs paid credits | | | |
 | Gemini 3.5 Flash-Lite | Not run: no free tier | | | |
 
 The reference replay runs on every push, in CI, and checks the cases and the
-scorer rather than a model. Gemini's run is on the 72 cases there were on November 26, after #504; Groq's
-is on the 42 cases there were on November 19, and #505 runs it again. Results
-are in `src/lib/ai/evals/results/`, and costs are at list prices. Gemini hit
-the step limit in four cases: it looked in the wrong places first for a task
-and a note, and searched on instead of asking for a missing day or saying it
-found nothing. It made one lookup too many in a fifth, wrote a ticket with no
-open questions and a ticket where a task was asked for, and said there was no
-yoga class after looking only ten days ahead. Two misses are the scorer's: it
-named a subtask's parent by its id, which `create_task` accepts, and put a
-goal's title in italics. Groq read "next week" as the wrong week, took 37
+scorer rather than a model. Gemini's run is on the 90 cases there were on
+December 4, after #635; Groq's is on the 42 cases there were on November 19,
+and #505 runs it again. Results are in `src/lib/ai/evals/results/`, and costs
+are at list prices. Four of Gemini's 17 misses are tickets with no open
+questions: no ticket in that run had any, against 9 of 15 the day before
+(#656). It gave up on two more tickets the tools refused, one of them for a
+project that doesn't exist, and wrote a ticket where a task with subtasks was
+asked for. Three estimates came out a step or more too high. It ran out of
+lookups for a task in the Trash and made one lookup too many for a note there,
+answered a checklist note from the tasks, missed a repeating yoga class and
+left a plain task's "tomorrow" out. It said it couldn't find a way to move an
+event rather than that it can't, and proposed trashing one of two tasks
+instead of asking which. Groq read "next week" as the wrong week, took 37
 seconds on one answer, searched notes for a task, and twice sent `task_stats`
 an empty or null project, which Groq refused; since #504 the tools' schemas
 allow both. Groq's results file shows those two as not scored, because the
