@@ -21,10 +21,18 @@ import { dropDraft, keepDraft, readDraft, useDraftClaim } from "@/lib/local-draf
 import { keptNewTask, NEW_TASK_BOX, type KeptNewTask } from "@/lib/local-drafts-core";
 import { PRIORITY_MENU_ORDER, priorityLabels, type Priority } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
+import { sectionColorStyle, sortSections, type Section } from "@/lib/sections";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
 import { notifyWorkspaceChanged, openGuestSignupFor, TASK_CREATED_EVENT, type NewTaskDraft } from "@/lib/workspace-events";
 
-type ProjectOption = { id: string; name: string; color: string | null; status?: string };
+type ProjectOption = { id: string; name: string; color: string | null; status?: string; sections?: Section[] };
+
+/**
+ * The header's Project and Section buttons (#652). On a phone the project's name gives way first
+ * (`min-w-0` lets its button shrink below the name's width), so the section and "New task" stay on screen.
+ */
+const headerButtonClass =
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent";
 
 const chipClass =
   "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[0.8125rem] text-ink outline-none transition-colors hover:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0";
@@ -81,6 +89,8 @@ export function NewTaskDialog({
   const [status, setStatus] = useState<TaskStatus>("TODO");
   const [priority, setPriority] = useState<Priority>("NONE");
   const [projectId, setProjectId] = useState("");
+  // A section of the project (#652): picked here, or the one the phone's add sheet started in.
+  const [sectionId, setSectionId] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [labelIds, setLabelIds] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState("");
@@ -106,6 +116,7 @@ export function NewTaskDialog({
     setStatus("TODO");
     setPriority(start?.priority ?? "NONE");
     setProjectId(start?.projectId ?? "");
+    setSectionId(start?.projectId ? (start.sectionId ?? "") : "");
     setAssigneeId(start?.projectId ? (start.assigneeId ?? "") : "");
     setLabelIds(start?.labelIds ?? []);
     setDueDate(start?.dueDate ?? "");
@@ -129,6 +140,7 @@ export function NewTaskDialog({
     setStatus(kept.status in statusLabels ? (kept.status as TaskStatus) : "TODO");
     setPriority(kept.priority in priorityLabels ? (kept.priority as Priority) : "NONE");
     setProjectId(kept.projectId);
+    setSectionId(kept.projectId ? (kept.sectionId ?? "") : "");
     setAssigneeId(kept.projectId ? kept.assigneeId : "");
     setLabelIds(kept.labelIds);
     setDueDate(kept.dueDate);
@@ -177,9 +189,9 @@ export function NewTaskDialog({
       dropDraft(NEW_TASK_BOX);
       return;
     }
-    const kept: KeptNewTask = { title, description, status, priority, projectId, assigneeId, labelIds, dueDate, recurrence, open };
+    const kept: KeptNewTask = { title, description, status, priority, projectId, sectionId, assigneeId, labelIds, dueDate, recurrence, open };
     keepDraft(NEW_TASK_BOX, kept);
-  }, [keeping, open, title, description, status, priority, projectId, assigneeId, labelIds, dueDate, recurrence]);
+  }, [keeping, open, title, description, status, priority, projectId, sectionId, assigneeId, labelIds, dueDate, recurrence]);
 
   /** Discard: what was brought back goes, and the pop-up starts over. */
   function discardRestored() {
@@ -220,13 +232,17 @@ export function NewTaskDialog({
 
   const editableProjects = projects.filter((project) => project.status !== "ARCHIVED");
   const project = projects.find((item) => item.id === projectId) ?? null;
+  // Once the project has sections (#650), a Section button beside it offers them (#652).
+  const projectSections = sortSections(project?.sections ?? []);
+  const section = projectSections.find((item) => item.id === sectionId) ?? null;
   const memberList = projectId && members?.projectId === projectId ? members.list : [];
   const assignee = memberList.find((member) => member.id === assigneeId) ?? null;
   const chosenLabels = (allLabels ?? []).filter((label) => labelIds.includes(label.id));
 
   function chooseProject(next: string) {
-    // Assignees and labels belong to a project, so a new project starts without them.
+    // Sections, assignees and labels belong to a project, so a new project starts without them.
     setProjectId(next);
+    setSectionId("");
     setAssigneeId("");
     setLabelIds([]);
   }
@@ -255,6 +271,9 @@ export function NewTaskDialog({
           dueDate: dueDate || undefined,
           recurrence,
           projectId: projectId || undefined,
+          // A section the loaded project no longer has, such as a kept one deleted since, is left out;
+          // before the projects load, the server checks it.
+          sectionId: projectId && sectionId && (!project || section) ? sectionId : undefined,
           assigneeId: projectId && assigneeId ? assigneeId : undefined,
           labelIds: labelIds.filter((id) => !allLabels || allLabels.some((label) => label.id === id)),
         }),
@@ -308,7 +327,8 @@ export function NewTaskDialog({
             void submit();
           }
         }}
-        className="top-[10vh] max-h-[80vh] max-w-2xl translate-y-0 gap-0 p-0 max-sm:inset-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-full max-sm:translate-x-0 max-sm:rounded-none max-sm:border-0"
+        // One minmax(0, 1fr) column: an auto one would grow to the header's width and push the pop-up off a phone's screen.
+        className="top-[10vh] max-h-[80vh] max-w-2xl translate-y-0 grid-cols-1 gap-0 p-0 max-sm:inset-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-full max-sm:translate-x-0 max-sm:rounded-none max-sm:border-0"
       >
         <form onSubmit={submit} className="flex min-h-0 flex-col max-sm:h-full">
           <div className="flex items-center gap-1.5 px-4 pt-4 sm:px-5">
@@ -328,7 +348,7 @@ export function NewTaskDialog({
             >
               <button
                 type="button"
-                className="inline-flex h-7 max-w-56 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent"
+                className={cn(headerButtonClass, "max-w-56")}
               >
                 <span className="sr-only">Project: </span>
                 <span
@@ -340,8 +360,39 @@ export function NewTaskDialog({
                 <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
               </button>
             </PropertyPicker>
-            <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
-            <DialogTitle className="text-xs font-medium text-muted">New task</DialogTitle>
+            <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
+            {projectSections.length ? (
+              <>
+                <PropertyPicker
+                  modal
+                  label="Add to section"
+                  value={section?.id ?? ""}
+                  options={[
+                    { value: "", label: "No section", icon: <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px] border-[1.5px] border-dashed border-muted" /> },
+                    ...projectSections.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                      icon: <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: sectionColorStyle(item.color).color }} />,
+                    })),
+                  ]}
+                  onSelect={setSectionId}
+                >
+                  {/* It keeps its size, up to 40% of the row on a phone, and the project's name gives way. */}
+                  <button type="button" className={cn(headerButtonClass, "max-w-44 shrink-0 max-sm:max-w-[40%]")}>
+                    <span className="sr-only">Section: </span>
+                    <span
+                      aria-hidden="true"
+                      className={cn("h-2.5 w-2.5 shrink-0 rounded-[3px]", !section && "border-[1.5px] border-dashed border-muted")}
+                      style={section ? { backgroundColor: sectionColorStyle(section.color).color } : undefined}
+                    />
+                    <span className={cn("truncate", !section && "text-muted")}>{section?.name ?? "No section"}</span>
+                    <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  </button>
+                </PropertyPicker>
+                <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted" />
+              </>
+            ) : null}
+            <DialogTitle className="shrink-0 text-xs font-medium text-muted">New task</DialogTitle>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">

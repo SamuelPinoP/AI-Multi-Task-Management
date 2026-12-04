@@ -82,6 +82,61 @@ test("New task: every property from its buttons, then the task's page shows them
   await expect(page.getByLabel("Description")).toHaveValue("Written in the pop-up.");
 });
 
+test("New task: a project's sections show beside it, and the task goes in the one picked", async ({ page }) => {
+  // An account: guests have one project (#458), and this needs two.
+  await signUpAndLogIn(page, "New task sections");
+  const post = async <T>(url: string, data: Record<string, unknown>) => (await (await page.request.post(url, { data })).json()) as T;
+  const project = await post<{ id: string; name: string }>("/api/projects", { name: uniqueName("Sections project") });
+  const plain = await post<{ id: string; name: string }>("/api/projects", { name: uniqueName("Plain project") });
+  for (const name of ["Security", "Design"]) await post(`/api/projects/${project.id}/sections`, { name });
+  const title = uniqueName("Sectioned task");
+  await page.goto("/tasks");
+  await page.getByRole("button", { name: "New task", exact: true }).filter({ visible: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByLabel("Title").fill(title);
+  const section = dialog.getByRole("button", { name: /^Section: / });
+  async function chooseProject(from: string, to: string) {
+    await dialog.getByRole("button", { name: `Project: ${from}` }).click();
+    await page.getByRole("option", { name: to }).click();
+    await expect(dialog.getByRole("button", { name: `Project: ${to}` })).toBeVisible();
+  }
+
+  // No project, or a project without sections: no Section button.
+  await expect(section).toHaveCount(0);
+  await chooseProject("Add project", plain.name);
+  await expect(section).toHaveCount(0);
+
+  // A project with sections: No section, then its sections in their order.
+  await chooseProject(plain.name, project.name);
+  await dialog.getByRole("button", { name: "Section: No section" }).click();
+  await expect(page.getByRole("option")).toHaveText([/^No section/, /^Security/, /^Design/]);
+  await page.getByRole("option", { name: "Design" }).click();
+  await expect(dialog.getByRole("button", { name: "Section: Design" })).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
+  const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(axe.violations.map((violation) => `${violation.id}: ${violation.nodes[0]?.target.join(" ")}`)).toEqual([]);
+
+  // Another project clears it, as it clears the assignee and labels.
+  await chooseProject(project.name, plain.name);
+  await expect(section).toHaveCount(0);
+  await chooseProject(plain.name, project.name);
+  await dialog.getByRole("button", { name: "Section: No section" }).click();
+  await page.getByRole("option", { name: "Design" }).click();
+
+  // Esc keeps it with the rest of what's written (#619), and the next New task brings it back.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "New task", exact: true }).filter({ visible: true }).click();
+  await expect(dialog.getByText("Restored the task you were writing.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Section: Design" })).toBeVisible();
+
+  // Created, the task is in Design on the Tasks page.
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toBeHidden();
+  const design = page.getByRole("region", { name: project.name }).getByRole("region", { name: "Design" });
+  await expect(design.getByRole("button", { name: title, exact: true })).toBeVisible();
+});
+
 test("New task: a click outside closes the open picker first, then the pop-up", async ({ page }) => {
   const { project } = await setUp(page);
   await page.goto("/tasks");

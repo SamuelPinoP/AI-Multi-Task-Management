@@ -238,3 +238,39 @@ test("on a phone: sections are set up in a sheet, a section's ⋯ adds a task in
   await expect(page.getByText("1 task moved to Security")).toBeVisible();
   await expect(security.getByRole("button", { name: loose, exact: true })).toBeVisible();
 });
+
+test("on a phone: the add sheet's More details keeps the section it started in, and the task lands there", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Phones only; new-task-popup.spec.ts picks a section on a computer.");
+  await continueAsGuest(page);
+  // A long name: the pop-up's header shortens it, so the section and "New task" stay on screen (#652).
+  const project = await post(page, "/api/projects", { name: uniqueName("Phone details for a project with a long name") });
+  await post(page, `/api/projects/${project.id}/sections`, { name: "Security" });
+  await page.goto("/tasks");
+  const security = page.getByRole("region", { name: project.name }).getByRole("region", { name: "Security" });
+
+  // A section's ⋯ → New task in Security, a title, then More details.
+  await security.getByRole("button", { name: "More for Security" }).click();
+  await page.getByRole("menuitem", { name: "New task in Security" }).click();
+  const sheet = page.getByRole("dialog", { name: "Add a task" });
+  const title = uniqueName("Detailed in Security");
+  await sheet.getByRole("textbox", { name: "Add a task", exact: true }).fill(title);
+  await sheet.getByRole("button", { name: "More details" }).click();
+
+  // The New task pop-up starts in the project and in Security.
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await expect(dialog.getByLabel("Title")).toHaveValue(title);
+  await expect(dialog.getByRole("button", { name: `Project: ${project.name}` })).toBeVisible();
+  const section = dialog.getByRole("button", { name: "Section: Security" });
+  await expect(section).toBeVisible();
+  expect(await violations(page, "[role=dialog]")).toEqual([]);
+
+  // Once it has opened, the long project name gives way: Security shows whole, and "New task" stays on screen.
+  expect(await section.locator(".truncate").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+  const heading = (await dialog.getByRole("heading", { name: "New task" }).boundingBox())!;
+  expect(heading.x + heading.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+
+  // Create task puts it in Security.
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(security.getByRole("button", { name: title, exact: true })).toBeVisible();
+});

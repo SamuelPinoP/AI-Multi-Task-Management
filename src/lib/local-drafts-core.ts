@@ -71,6 +71,8 @@ export type KeptNewTask = {
   status: string;
   priority: string;
   projectId: string;
+  /** A section of the project (#652); what was kept before sections has none. */
+  sectionId?: string;
   assigneeId: string;
   labelIds: string[];
   dueDate: string;
@@ -83,6 +85,7 @@ export function keptNewTask(value: unknown): KeptNewTask | null {
   const fields = value as Record<string, unknown>;
   const text = ["title", "description", "status", "priority", "projectId", "assigneeId", "dueDate", "recurrence"] as const;
   if (!text.every((name) => typeof fields[name] === "string")) return null;
+  if (fields.sectionId !== undefined && typeof fields.sectionId !== "string") return null;
   if (!Array.isArray(fields.labelIds) || !fields.labelIds.every((id) => typeof id === "string")) return null;
   if (typeof fields.open !== "boolean") return null;
   const kept = fields as KeptNewTask;
