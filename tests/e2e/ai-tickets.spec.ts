@@ -10,6 +10,7 @@ import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 // they change it, so a plain task opens as a draft too; a subtask of a task without one gets none.
 // Work over 2 days comes with subtasks that split it, unticked, each with its own estimate (#434).
 // A message cut short after the model wrote a ticket keeps it on the card, not the planner (#632).
+// A ticket written in reply to an offer quotes the message that described it, then the reply (#643).
 // The server's fake model (src/lib/ai/providers/fake.ts) calls every tool a message names, with the
 // JSON after each name; with "[cut short]" in the message, the request after the tools fails.
 
@@ -188,6 +189,30 @@ test("a message cut short after the AI wrote a ticket keeps it on the card and s
   await card.getByRole("button", { name: "Apply all 1" }).click();
   await expect(page.getByRole("region", { name: "Applied changes" })).toContainText("Applied 1 change");
   expect((await queryDatabase(`SELECT id FROM "Task" WHERE title = $1`, [title])).rows).toHaveLength(1);
+});
+
+test("a ticket written in reply to an offer quotes the message that described the work, then the reply (#643)", async ({ page, isMobile }, testInfo) => {
+  await signedInWithTheNotice(page, "E2E ticket reply");
+  const title = uniqueName("E2E Offline mode");
+  const described = "Perhaps I could add an offline mode to the app. Would it be doable?";
+
+  await page.goto("/ai");
+  await ask(page, described);
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await expect(conversation.getByText(`You asked: ${described}`)).toBeVisible();
+
+  // The reply names none of the work, so the model copies a few words of the message that did.
+  await ask(page, `create a task ${calls(["create_ticket", { title, ...ticket, describedIn: "an offline mode" }])}`);
+  await expect(conversation).toContainText(`Proposed: New task written as a ticket "${title}"`);
+  await page.getByRole("region", { name: "Changes to apply" }).getByRole("button", { name: `Open draft of ${title}` }).click();
+  const draft = page.getByRole("dialog", { name: title });
+  await fold(draft, "Original request").click();
+  const quotes = draft.locator("blockquote");
+  await expect(quotes).toHaveCount(2);
+  await expect(quotes.first()).toHaveText(described);
+  await expect(quotes.last()).toContainText(/^create a task create_ticket/);
+  await quotes.first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath(`ticket-reply-quotes-${isMobile ? "phone" : "desktop"}.png`) });
 });
 
 test("work over 2 days: the subtasks that split it start unticked, and only the ones the person ticks are created (#434)", async ({ page, isMobile }, testInfo) => {
