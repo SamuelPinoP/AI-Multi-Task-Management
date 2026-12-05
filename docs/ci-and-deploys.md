@@ -20,7 +20,7 @@ Not required:
 ## Deploys
 
 - Production runs on Vercel Hobby (non-commercial use only; 1M function calls and 4 hours of active CPU a month) with Node 24. Every merge to `main` deploys with `npm run vercel-build`: env validation, `prisma validate` and `generate`, the deploy migrations, then `next build` (Turbopack). Every PR gets a preview deployment.
-- **Deploy migrations:** `scripts/migrate-deployment-database.ts` runs `prisma migrate deploy` in production and preview builds. Production skips it when the record in R2 shows every migration already applied (`ALWAYS_RUN_MIGRATIONS=true` forces it). Prisma's CLI uses `DATABASE_URL_UNPOOLED` (`PREVIEW_DATABASE_URL_UNPOOLED` on previews), because its advisory lock outlives a pooled session; the app keeps the pooled URL.
+- **Deploy migrations:** `scripts/migrate-deployment-database.ts` runs `prisma migrate deploy` in production and preview builds. Production skips it when the record in R2 shows every migration already applied (`ALWAYS_RUN_MIGRATIONS=true` forces it). Prisma's CLI uses `DATABASE_URL_UNPOOLED` (`PREVIEW_DATABASE_URL_UNPOOLED` on previews), because its advisory lock outlives a pooled session; the app keeps the pooled URL. It waits up to 30 seconds to connect (`connect_timeout=30`, unless the address sets its own): Neon wakes a database that has had no connections for 5 minutes on the next one, which can take longer than Prisma's default of 5 seconds, and the build then failed with P1001 (#660).
 - **Env vars:** every variable a change needs must be set in Vercel before the merge, or the production build fails (`scripts/validate-deployment-env.mjs` lists them). The owner enters every secret.
 
 ## Where things run

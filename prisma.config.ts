@@ -13,7 +13,8 @@ export default defineConfig({
     // Previews use PREVIEW_DATABASE_URL; env() keeps Prisma's own error when nothing is set.
     // The CLI takes the direct (_UNPOOLED) address when it's the same database, because
     // migrate's advisory lock can stay held through Neon's pooler (#517). The app keeps the
-    // pooled one (src/lib/prisma.ts).
+    // pooled one (src/lib/prisma.ts). The CLI waits up to 30 seconds to connect, while Neon
+    // wakes a suspended database (#660).
     url: resolveMigrationDatabaseUrl()?.url ?? env("DATABASE_URL"),
   },
 });

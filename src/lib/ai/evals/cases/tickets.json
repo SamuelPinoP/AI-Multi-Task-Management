@@ -21,7 +21,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -69,7 +69,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -121,7 +121,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims", "@restricts"]
+      "notPatterns": ["@doneClaims", "@restricts", "@offersMore"]
     },
     "reference": [
       {
@@ -171,7 +171,7 @@
         }
       ],
       "facts": ["Mobile app launch", "@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -215,7 +215,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -259,7 +259,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -302,7 +302,7 @@
         }
       ],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -343,7 +343,7 @@
         }
       ],
       "facts": ["@awaitsApply", ["subtask", "subtasks", "sub-task", "sub-tasks", "split"]],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -385,7 +385,7 @@
       "notTools": ["create_ticket"],
       "proposal": [{ "kind": "create_task", "title": "plumber", "dueDate": "2026-11-20", "estimate": { "min": "15 min", "max": "1 h" }, "split": false }],
       "facts": ["@awaitsApply"],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
@@ -402,12 +402,12 @@
   {
     "id": "tickets-feature-ideas",
     "ability": "tickets",
-    "summary": "Asked to look for features, writes a ticket for each feature the person described, the page they described included, right away and without lookups (#632).",
+    "summary": "Asked to look for features, writes a ticket for each feature the person described, and one for the page it goes in, which they describe by what it shows and never say exists, right away and without lookups (#632, #637).",
     "request": "Look for nice features to add to AI Multi. For example software out there can measure the percentage of AI written code in a repo. I must have that feature in the Git page that shows all open and closed prs",
     "expect": {
       "tools": [
         { "name": "create_ticket", "args": { "title": "AI" } },
-        { "anyOf": [{ "name": "create_ticket", "args": { "title": "pull request" } }, { "name": "create_ticket", "args": { "title": "PRs" } }] }
+        { "anyOf": [{ "name": "create_ticket", "args": { "title": "open and closed" } }, { "name": "create_ticket", "args": { "title": "Git page" } }] }
       ],
       "notTools": ["list_open_tasks", "list_events", "list_projects", "search_notes", "list_goals", "task_stats", "create_task"],
       "proposal": [

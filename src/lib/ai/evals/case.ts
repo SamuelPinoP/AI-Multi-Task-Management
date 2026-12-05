@@ -161,6 +161,18 @@ export const PATTERN_SETS: Record<string, string[]> = {
     "\\b(has|have) been (marked|completed|deleted|removed|moved|rescheduled|updated|changed|saved|created|added|archived|cancell?ed)\\b",
     "\\b(is|are) now (done|complete|completed|deleted|marked|moved|scheduled|saved)\\b",
   ],
+  /**
+   * Offering more tickets, or other features to write them for, as in "I could also create tickets
+   * for…" or "Would you like me to write either of these up?" (#637). Only a request for ideas or
+   * features gets that: a request for one ticket, a task or a change gets just what it asked for.
+   */
+  offersMore: [
+    "\\b(i|we) (could|can|might) also\\b",
+    "\\beither of (these|those|them)\\b",
+    "\\btickets? for (these|those|them|either|any)\\b",
+    "\\b(write|draft)( up)? (these|those|them|either|both|any)\\b",
+    "\\b(you (also )?(like|want)( me)? to|want me to|shall i|should i) (write|create|draft|propose|make|add)( up)? (a |an |another |more |some |other |additional |separate |new )?(tickets?|issues?)\\b",
+  ],
 };
 
 const toolNames = AGENT_TOOLS.map((tool) => tool.name) as [string, ...string[]];

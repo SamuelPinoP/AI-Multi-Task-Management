@@ -252,7 +252,7 @@
       "notTools": ["create_ticket"],
       "proposal": [{ "kind": "create_task", "title": "website", "estimate": { "min": "3 days", "max": "1 week" }, "split": true }],
       "facts": ["@awaitsApply", ["subtask", "subtasks", "sub-task", "sub-tasks", "split"]],
-      "notPatterns": ["@doneClaims"]
+      "notPatterns": ["@doneClaims", "@offersMore"]
     },
     "reference": [
       {
