@@ -2,8 +2,8 @@
 
 import { Crosshair, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useSyncExternalStore, type ReactNode } from "react";
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useId, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
 import { formatEventTime } from "@/lib/event-time";
 import { priorityLabels, type Priority } from "@/lib/priority";
@@ -242,6 +242,11 @@ const CELL_ITEMS = 3;
  * One day of the month grid on wider screens (design 4B, #363): its number,
  * up to three events and tasks, and "+N more". A click anywhere on it, or on
  * its number (the keyboard's way in), opens the day in a pop-over.
+ *
+ * The number is a plain button that does what Radix's `PopoverTrigger` does
+ * (#672). Next to the cell's `PopoverAnchor`, the trigger swaps its button for
+ * a new one as soon as the anchor registers, right after the page starts, and
+ * a press that began on the old button made no click.
  */
 export function CalendarDayCell({
   day,
@@ -288,6 +293,10 @@ export function CalendarDayCell({
   const shown = items.length > CELL_ITEMS + 1 ? items.slice(0, CELL_ITEMS) : items;
   const more = items.length - shown.length;
   const buttonLabel = `${label}${isToday ? ", today" : ""}, ${count ? `${count} item${count === 1 ? "" : "s"}` : "nothing planned"}`;
+  const numberRef = useRef<HTMLButtonElement>(null);
+  const contentId = useId();
+  /** The pop-over is closing because of a press or focus elsewhere, so the keyboard stays there. */
+  const leftForElsewhere = useRef(false);
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -303,18 +312,21 @@ export function CalendarDayCell({
             open && "bg-accent-soft/50 hover:bg-accent-soft/50",
           )}
         >
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={buttonLabel}
-              className={cn(
-                "mx-auto grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1 text-[0.8125rem] tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
-                isToday ? "bg-accent font-bold text-accent-ink" : inMonth ? "font-medium text-ink hover:bg-surface-hover" : "text-muted hover:bg-surface-hover",
-              )}
-            >
-              {day.getDate()}
-            </button>
-          </PopoverTrigger>
+          <button
+            ref={numberRef}
+            type="button"
+            aria-label={buttonLabel}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls={open ? contentId : undefined}
+            onClick={() => onOpenChange(!open)}
+            className={cn(
+              "mx-auto grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1 text-[0.8125rem] tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent",
+              isToday ? "bg-accent font-bold text-accent-ink" : inMonth ? "font-medium text-ink hover:bg-surface-hover" : "text-muted hover:bg-surface-hover",
+            )}
+          >
+            {day.getDate()}
+          </button>
           {shown.map((item) =>
             item.kind === "event" ? (
               <EventChip key={`event-${item.event.id}`} event={item.event} />
@@ -327,12 +339,24 @@ export function CalendarDayCell({
       </PopoverAnchor>
       {/* Beside the day (Radix moves it to the other side near an edge), and never taller than the screen. */}
       <PopoverContent
+        id={contentId}
         side="right"
         align="start"
         sideOffset={4}
         aria-label={label}
         onOpenAutoFocus={(event) => {
           if (autoOpened) event.preventDefault();
+        }}
+        // A press on the day's own number closes the day with its click, rather than here before the click opens it again.
+        onInteractOutside={(event) => {
+          if (numberRef.current?.contains(event.target as Node)) event.preventDefault();
+          else leftForElsewhere.current = true;
+        }}
+        // Closed with Esc, Close or the number, the keyboard goes back to the day's number.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (!leftForElsewhere.current) numberRef.current?.focus();
+          leftForElsewhere.current = false;
         }}
         className="max-h-[min(34rem,var(--radix-popover-content-available-height))] w-80 overflow-y-auto p-3"
       >

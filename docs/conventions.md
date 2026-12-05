@@ -45,6 +45,7 @@ How the code does things, and the traps that cost time. Read what your change to
 - React bubbles events from portals to the surrounding form: a picker's button inside a form submitted it.
 - A key or click while React is still hydrating the page makes it finish at once, from its listener on the document, and run the effects during that very event. A `window` capture listener an effect adds then misses the event, which has passed the window, but the shell's shortcuts (a bubble listener on `window`) still get it. So the AI's focus keeper listens for keys on `<html>`, which the event has yet to reach (#609).
 - Memoize context values: a new object on every render forces React to client-render pages still hydrating.
+- An element React replaces loses the press on it: Chrome makes no click from a press that began on an element the page then removed. Radix's `PopoverTrigger` does that beside a `PopoverAnchor`: it draws its button inside a positioning wrapper until the anchor registers, in an effect right after the page starts, then without it, so React replaces the button. Open a pop-over that has an anchor from a plain button, as the Calendar's day cells do (#672).
 - A window key listener whose effect depends on refreshed data re-registers on every refresh and drops half-typed shortcuts ("g then a letter"): read the data through a ref.
 - A `String.replace` replacement containing `` $` `` inserts the text before the match: pass a function.
 - Escaping by hand fails CodeQL unless `\` is escaped first; better, don't build a RegExp from data.
