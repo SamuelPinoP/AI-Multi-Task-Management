@@ -170,7 +170,7 @@ test("scrolled up, a button brings the reader back to the latest message and cou
 
   await chat.getByText(OLDEST).scrollIntoViewIfNeeded();
   await expect(jump).toBeVisible();
-  // A teammate writes meanwhile; the open chat checks every 7 seconds.
+  // A teammate writes meanwhile; the open chat checks 7 and 14 seconds after it opens, then less often.
   const fresh = "Fresh news while you were reading.";
   await postMessage(teammate, fresh);
   await expect(chat.getByRole("button", { name: "Jump to the latest message, 1 new" })).toBeVisible({ timeout: 20_000 });

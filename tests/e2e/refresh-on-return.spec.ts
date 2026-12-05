@@ -76,7 +76,7 @@ test("an open chat stops checking after ten idle minutes and catches up when you
   const conversation = page.getByRole("region", { name: "Conversation" });
   await expect(conversation.getByRole("heading", { name: project.name })).toBeVisible();
 
-  // In use: it checks every 7 seconds.
+  // In use: it checks 7 seconds after it opens (then less often while the chat is quiet).
   const before = checks.length;
   await page.clock.fastForward(7_000);
   await expect.poll(() => checks.length).toBeGreaterThan(before);

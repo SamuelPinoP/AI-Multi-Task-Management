@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Request } from "@playwright/test";
 import { Pool } from "pg";
 import { signUpAndLogIn, uniqueName } from "./helpers";
 
@@ -55,4 +55,69 @@ test("a teammate's message appears in an open chat without reloading", async ({ 
   }
 
   await teammateContext.close();
+});
+
+test("a quiet open chat checks less and less often, typing brings it back to every 7 seconds, and no check downloads what it has", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "E2E quiet chat");
+  const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("E2E quiet chat") } })).json()) as {
+    id: string;
+  };
+  const earlier = uniqueName("Already in the chat");
+  expect((await page.request.post(`/api/projects/${project.id}/comments`, { data: { message: earlier } })).status()).toBe(201);
+
+  // Every check the open chat makes, and whether its answer brought the messages back.
+  const isCheck = (request: Request) => request.method() === "GET" && request.url().includes(`/api/projects/${project.id}/comments`);
+  let checks = 0;
+  let unanswered = 0;
+  const downloads: boolean[] = [];
+  page.on("request", (request) => {
+    if (!isCheck(request)) return;
+    checks += 1;
+    unanswered += 1;
+  });
+  page.on("requestfailed", (request) => {
+    if (isCheck(request)) unanswered -= 1;
+  });
+  page.on("response", async (response) => {
+    if (!isCheck(response.request())) return;
+    downloads.push(Boolean(((await response.json()) as { comments?: unknown[] }).comments));
+    unanswered -= 1;
+  });
+
+  await page.clock.install();
+  await page.goto(`/projects/${project.id}/chat`);
+  const box = page.getByPlaceholder("Type here", { exact: true });
+  await expect(page.getByText(earlier)).toBeVisible();
+  // From here the page's clock moves only when the test moves it, a second at a time, each check answered before the next second.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+  async function wait(seconds: number) {
+    for (let second = 0; second < seconds; second += 1) {
+      await page.clock.runFor(1_000);
+      await expect.poll(() => unanswered).toBe(0);
+    }
+  }
+
+  // Two quiet minutes: checks at about 7, 14, 29, 44, 74 and 104 seconds, where every 7 seconds made 17.
+  await wait(120);
+  expect(checks).toBeGreaterThanOrEqual(5);
+  expect(checks).toBeLessThanOrEqual(7);
+  // The chat sent the version of the messages the page brought, so none of them came back again.
+  expect(downloads).not.toContain(true);
+
+  // Typing brings the next check within 7 seconds, though the chat was waiting up to 30.
+  const beforeTyping = checks;
+  await box.fill(uniqueName("Typing a reply"));
+  await wait(7);
+  await expect.poll(() => checks).toBe(beforeTyping + 1);
+
+  // Sending: the chat works out the version with the new message, so the next check downloads nothing either.
+  const reply = uniqueName("A reply");
+  await box.fill(reply);
+  await box.press("Enter");
+  await expect(page.getByRole("article").filter({ hasText: reply }).getByText("You", { exact: true })).toBeVisible();
+  const beforeNext = downloads.length;
+  await wait(8);
+  await expect.poll(() => downloads.length).toBeGreaterThan(beforeNext);
+  expect(downloads).not.toContain(true);
 });
