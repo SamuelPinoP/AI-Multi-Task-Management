@@ -165,7 +165,7 @@ test("Tasks with the Blue accent", async ({ page }) => {
 
 // The phone's Filter and sort sheet, with a chip on, and its add box with text typed (#521).
 test("Tasks on a phone: Filter and sort, and the add box", async ({ page, isMobile }) => {
-  test.skip(!isMobile, "Phones only: computers filter from menus and add from the box on the page.");
+  test.skip(!isMobile, "Phones only: computers filter from menus and add in the New task pop-up (#659).");
   await signUp(page);
   await addTasks(page);
 

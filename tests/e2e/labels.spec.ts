@@ -31,8 +31,7 @@ test("labels: create from a task, filter by it, rename and delete", async ({ pag
   const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: labeled, exact: true }) });
   await expect(row).toContainText(label);
 
-  // Filter (#520): only the labeled task stays. (The quick add has a Labels button too.) Phones filter from the
-  // Filter and sort sheet (#521).
+  // Filter (#520): only the labeled task stays. Phones filter from the Filter and sort sheet (#521).
   if (isMobile) {
     const sheet = page.getByRole("dialog", { name: "Filter and sort" });
     await page.getByRole("button", { name: "Filter and sort", exact: true }).click();

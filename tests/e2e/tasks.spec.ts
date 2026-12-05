@@ -25,6 +25,9 @@ test("tasks: create in the pop-up, edit, complete into Done, filter and delete",
   await continueAsGuest(page);
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "No tasks yet." })).toBeVisible();
+  // The projects start right under the header, with no add box between (#659); the empty page says where to add.
+  await expect(page.getByRole("textbox", { name: "Add a task", exact: true })).toHaveCount(0);
+  await expect(page.getByText(isMobile ? "Tap + at the bottom of the screen to add one." : "Click New task in the sidebar, or press N.")).toBeVisible();
 
   // Create with full details in the pop-up (#362); a past date goes through the date field.
   await openNewTask(page, isMobile);
@@ -84,16 +87,17 @@ test("tasks: create in the pop-up, edit, complete into Done, filter and delete",
   await expect(page.getByRole("heading", { name: "No tasks yet." })).toBeVisible();
 });
 
-test("tasks: on a tablet the bottom bar's + puts the cursor in the add box on the page (#521)", async ({ page, isMobile }) => {
+test("tasks: on a tablet the bottom bar's + opens the New task pop-up, as the page has no add box (#659)", async ({ page, isMobile }) => {
   test.skip(isMobile, "Phones open the add box as a sheet; tasks-phone.spec.ts covers it.");
   await continueAsGuest(page);
   // Wide enough for the computer's layout, narrow enough for the bottom bar.
   await page.setViewportSize({ width: 800, height: 1000 });
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "No tasks yet." })).toBeVisible();
+  await expect(page.getByText("Tap + at the bottom of the screen to add one.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Add a task", exact: true })).toHaveCount(0);
   await plusTab(page).click();
-  await expect(page.getByRole("textbox", { name: "Add a task", exact: true })).toBeFocused();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
 });
 
 test("tasks: the Done tab shows finished tasks unfolded (#520)", async ({ page }) => {

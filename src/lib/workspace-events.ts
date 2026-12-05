@@ -33,10 +33,10 @@ export function openNewTask(draft: NewTaskDraft = {}) {
 }
 
 /**
- * Opens the Tasks page's quick add (#520, #521): on a computer it puts the cursor in the add box,
- * on a phone it opens the add box as a sheet. "New task in …" picks that project first
- * (`detail: { projectId }`, where "" means no project), and a section's + picks the section too
- * (`sectionId`, #650); the phone's + picks none.
+ * Starts a task on the Tasks page: on a phone it opens the add box as a sheet (#521), and on wider
+ * screens, where the page has no add box, the New task pop-up (#659). "New task in …" picks that
+ * project first (`detail: { projectId }`, where "" means no project), and a section's + picks the
+ * section too (`sectionId`, #650); the bottom bar's + picks none.
  */
 export const QUICK_ADD_IN_PROJECT_EVENT = "workspace:quick-add-in-project";
 

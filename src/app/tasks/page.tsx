@@ -4,9 +4,10 @@
  * Tasks (#520, design 1D): the list fills the width, from the sidebar to the scrollbar, like Linear.
  *
  * - One header row: the title, All / Active / Done, search, Filter (priorities, projects, labels)
- *   and Display (sort, descriptions).
- * - The quick add is a full-width row under it, and the only way to add on this page; the sidebar's
- *   New task and the N key stay. While tasks are selected, the bulk bar floats at the bottom.
+ *   and Display (sort, descriptions). The projects start right under it, with no add box between
+ *   (#659): tasks are added from the sidebar's New task, the N key, or a project's or section's
+ *   "New task in …", which open the New task pop-up. While tasks are selected, the bulk bar floats at
+ *   the bottom.
  * - One band per project (#348): tasks with no project first, then projects by priority, ties in the
  *   sidebar's order. A band folds, sets up its project's sections (New section, #650), opens the New
  *   project form, and has "New task in …" and the project's Calendar, notes and page in ⋯; "No
@@ -22,8 +23,8 @@
  *
  * Phones (#521, design 2A, below 640px): the title shares its line with a search button and Filter,
  * which opens "Filter and sort" as a sheet; the tabs sit under it. Each task is two lines
- * (`TaskRowPhone`), with a circle to mark it done; pressing and holding selects. The add box leaves
- * the page: the bottom bar's + and a project's "New task in …" open it as a sheet.
+ * (`TaskRowPhone`), with a circle to mark it done; pressing and holding selects. The bottom bar's +
+ * and a project's or section's "New task in …" open the add box as a sheet.
  */
 
 import {
@@ -91,6 +92,7 @@ import { usePhoneLayout } from "@/lib/use-phone-layout";
 import {
   notifyWorkspaceChanged,
   openNewProject,
+  openNewTask,
   PHONE_LAYOUT_QUERY,
   QUICK_ADD_IN_PROJECT_EVENT,
   quickAddInProject,
@@ -214,16 +216,20 @@ export default function TasksPage() {
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [addSheet, setAddSheet] = useState<QuickAddTarget | null>(null);
 
-  // The bottom bar's +, a project's "New task in …" and a section's ask for the add box; on a phone it opens as a sheet.
-  const openAddSheet = useEffectEvent((target: QuickAddTarget | undefined) => {
-    if (window.matchMedia(PHONE_LAYOUT_QUERY).matches) setAddSheet({ projectId: target?.projectId, sectionId: target?.sectionId });
+  // The bottom bar's +, a project's "New task in …" and a section's start a task in that project and section: in the
+  // add box as a sheet on a phone, in the New task pop-up on wider screens, where the page has no add box (#659).
+  const startTask = useEffectEvent((target: QuickAddTarget | undefined) => {
+    const projectId = target?.projectId;
+    const sectionId = target?.sectionId;
+    if (window.matchMedia(PHONE_LAYOUT_QUERY).matches) setAddSheet({ projectId, sectionId });
+    else openNewTask({ projectId: projectId || undefined, sectionId: (projectId && sectionId) || undefined });
   });
   useEffect(() => {
-    const listener = (event: Event) => openAddSheet((event as CustomEvent<QuickAddTarget>).detail);
+    const listener = (event: Event) => startTask((event as CustomEvent<QuickAddTarget>).detail);
     window.addEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
     return () => window.removeEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
   }, []);
-  // "New task in …" in a band's ⋯ opens the add box once the menu has closed, so the menu doesn't take the keyboard back.
+  // "New task in …" in a band's ⋯ starts the task once the menu has closed, so the menu doesn't take the keyboard back.
   const pendingAdd = useRef<QuickAddTarget | null>(null);
 
   // Sections (#650): their changes, and dragging tasks into them on a computer.
@@ -709,11 +715,6 @@ export default function TasksPage() {
         </div>
       </header>
 
-      {/* On phones the add box is a sheet, from the bottom bar's + (#521). */}
-      <div className="max-sm:hidden">
-        <QuickAdd variant="row" onAdded={() => void fetchTasks(false)} />
-      </div>
-
       {loadError ? (
         <p role="alert" className="border-b border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger sm:px-6">
           {loadError}{" "}
@@ -733,11 +734,15 @@ export default function TasksPage() {
         <div className="px-6 py-14 text-center">
           <h2 className="text-base font-semibold">{tasks.length === 0 ? "No tasks yet." : "No tasks match these filters."}</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-muted">
-            {tasks.length === 0
-              ? phone
-                ? "Tap + at the bottom of the screen to add one."
-                : "Type one in the box above and press Enter, or press N for the full form."
-              : "Clear the search or switch back to all tasks."}
+            {tasks.length === 0 ? (
+              // Where tasks are added (#659): the bottom bar's + while it shows, below 1024px; the sidebar's New task above.
+              <>
+                <span className="lg:hidden">Tap + at the bottom of the screen to add one.</span>
+                <span className="max-lg:hidden">Click New task in the sidebar, or press N.</span>
+              </>
+            ) : (
+              "Clear the search or switch back to all tasks."
+            )}
           </p>
           {tasks.length !== 0 && filtersActive ? (
             <button type="button" onClick={clearFilters} className={cn(uiButtonClass, "mt-4 px-3 py-1.5")}>
@@ -921,7 +926,7 @@ export default function TasksPage() {
                             quickAddInProject(target.projectId, target.sectionId);
                           }}
                         >
-                          {/* The add box with this band's project picked: the row above on a computer, a sheet on a phone (#521). */}
+                          {/* A task in this band's project: the New task pop-up on a computer (#659), the add sheet on a phone (#521). */}
                           <DropdownMenuItem
                             onSelect={() => {
                               pendingAdd.current = { projectId: group.projectId ?? "" };
@@ -1084,7 +1089,6 @@ export default function TasksPage() {
           {addSheet ? (
             <QuickAdd
               variant="sheet"
-              inputId="quick-add-sheet-input"
               initialProjectId={addSheet.projectId}
               initialSectionId={addSheet.sectionId}
               onAdded={() => {

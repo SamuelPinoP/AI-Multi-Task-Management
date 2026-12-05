@@ -93,16 +93,15 @@ test("New section sets up a project's sections, and tasks go in from ⋯ with Un
   await expect(page.getByText("1 task moved to Design")).toBeVisible();
   await expect(design.getByRole("button", { name: second, exact: true })).toBeVisible();
 
-  // A section's + starts a task in it from the add box, with the project and the section picked.
+  // A section's + starts a task in it from the New task pop-up, with the project and the section picked (#659).
   await design.getByRole("button", { name: "New task in Design" }).click();
-  const input = page.getByRole("textbox", { name: "Add a task", exact: true });
-  await expect(input).toBeFocused();
-  const picked = page.getByRole("list", { name: "Details you picked" });
-  await expect(picked).toContainText(project.name);
-  await expect(picked).toContainText("Design");
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await expect(dialog.getByRole("button", { name: `Project: ${project.name}` })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Section: Design" })).toBeVisible();
   const third = uniqueName("Added in Design");
-  await input.fill(third);
-  await input.press("Enter");
+  await dialog.getByLabel("Title").fill(third);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toBeHidden();
   await expect(design.getByRole("button", { name: third, exact: true })).toBeVisible();
   await expect(design.getByRole("heading", { level: 3 })).toHaveText("Design");
   await expect(design).toContainText("2 active");
