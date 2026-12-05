@@ -29,14 +29,14 @@ function useNarrowScreen() {
 }
 
 /**
- * The text of the AI's message boxes, the chat's and the bar's: 15 px (16 px on phones, globals.css,
- * so iOS doesn't zoom in when it's tapped) in 24 px lines, 4 px above and below. They grow up to 6
+ * The text of the AI's message boxes, the chat's and the bar's: 15 px (16 px on phones, so iOS
+ * doesn't zoom in when it's tapped, #670) in 24 px lines, 4 px above and below. They grow up to 6
  * lines on a phone and 8 on wider screens, never past 40% of the screen's height, then scroll
  * (#569). ChatGPT stops at 8 lines and Gemini at 7; the chats' box goes to 10 on a computer, but
  * the AI's chat is a smaller window, and the bar floats over the page.
  */
 export const AI_TEXT_CLASS =
-  "max-h-[min(calc(6lh+0.5rem),40dvh)] py-1 text-[0.9375rem] leading-6 sm:max-h-[min(calc(8lh+0.5rem),40dvh)]";
+  "max-h-[min(calc(6lh+0.5rem),40dvh)] py-1 text-[0.9375rem] leading-6 max-sm:text-base sm:max-h-[min(calc(8lh+0.5rem),40dvh)]";
 
 const TEXT_CLASS = cn(AI_TEXT_CLASS, "px-0.5");
 
