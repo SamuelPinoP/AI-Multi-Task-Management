@@ -56,23 +56,25 @@ function backupStore(): BackupStore | null {
   // Never write to the read-only filesystem of a Vercel deployment.
   if (process.env.VERCEL) return null;
 
-  // Keys start with "backups/database/", so they map onto ./backups/database.
-  const root = process.cwd();
+  // Keys are "backups/database/<file>", kept in ./backups/database. The folder is spelled out rather than
+  // built from a key: a path the build can't follow makes it pack the whole project into this function,
+  // about 7 MB of every deployment's Functions storage (#662).
+  const dir = path.join(process.cwd(), "backups", "database");
+  const fileFor = (key: string) => path.join(dir, path.basename(key));
   return {
     location: "./backups",
     async list() {
-      const dir = path.join(root, BACKUP_PREFIX);
       const names = await readdir(dir).catch(() => [] as string[]);
       return Promise.all(
-        names.map(async (name) => ({ key: `${BACKUP_PREFIX}${name}`, lastModified: (await stat(path.join(dir, name))).mtime })),
+        names.map(async (name) => ({ key: `${BACKUP_PREFIX}${name}`, lastModified: (await stat(fileFor(name))).mtime })),
       );
     },
     async put(key, body) {
-      await mkdir(path.dirname(path.join(root, key)), { recursive: true });
-      await writeFile(path.join(root, key), body);
+      await mkdir(dir, { recursive: true });
+      await writeFile(fileFor(key), body);
     },
     async remove(key) {
-      await unlink(path.join(root, key));
+      await unlink(fileFor(key));
     },
   };
 }

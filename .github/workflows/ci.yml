@@ -58,6 +58,9 @@ jobs:
       - name: Fail on high or critical advisories in production dependencies
         run: npm audit --omit=dev --audit-level=high
       - run: npm run build
+      # Every deployment Vercel keeps stores its functions, and Hobby allows 10 GB of them (#662).
+      - name: Fail if a function packs the docs, tests or CI files
+        run: node scripts/check-function-traces.mjs
 
   # Two runners split the suite, two tests at once on each (#596). From the shards' start, the
   # check took 10.8 to 14.4 minutes in the runs measured for #596; one runner took 15.6 to 25.8

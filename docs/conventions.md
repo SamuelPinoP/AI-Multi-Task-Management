@@ -34,6 +34,7 @@ How the code does things, and the traps that cost time. Read what your change to
 
 ## Code traps
 
+- A file-system call whose path the build can't follow, such as `path.join(process.cwd(), key)`, makes Turbopack trace the whole project into that route's function: the docs, the tests and the source, about 7 MB of every deployment's Functions storage (#662). Spell the folder out, as in `path.join(process.cwd(), "backups", "database", name)`. `next build` warns "Dynamic filesystem access causes tracing of the whole project", and CI fails it (`scripts/check-function-traces.mjs`).
 - A client component and every file it imports are bundled for the browser, which has none of Node's built-in modules. Turbopack built a client file that reached `node:crypto`, but webpack (`next build --webpack`, `next dev --webpack`, Playwright's servers) fails the whole build (#594). Keep what client code needs in a module without Node imports; `src/lib/client-imports.test.ts` follows every client file's imports.
 - `notFound()` in a page sends the not-found page with a 200, not a 404: `src/app/loading.tsx` makes every page stream, so the status goes first. Tests check for "This page could not be found." instead. `redirect()` in a page likewise happens in the browser, so an answer that must be a real 303, such as Allow on the consent page, comes from a route handler.
 - Join Tailwind classes with `cn()`: a template string such as `` `${uiPrimaryButtonClass} px-3 py-1.5` `` keeps the base `py-2`, and the button grows.
