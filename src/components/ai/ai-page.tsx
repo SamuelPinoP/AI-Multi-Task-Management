@@ -16,11 +16,13 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AiChatList, KEPT_CHATS_TEXT } from "@/components/ai/ai-chat-list";
 import { useAiChat, useAiDock } from "@/components/ai/ai-chat-provider";
 import { AiComposer, AiFooter } from "@/components/ai/ai-composer";
 import { AiNotice } from "@/components/ai/ai-notice";
+import { AiPageDraftProvider, type AiPageDraft, type OpenDraft } from "@/components/ai/ai-page-draft";
 import { AiSpark } from "@/components/ai/ai-spark";
 import { AI_SUGGESTIONS } from "@/components/ai/ai-suggestions";
 import { AiThread, AiThreadLoading } from "@/components/ai/ai-thread";
@@ -36,7 +38,12 @@ import type { AiDock } from "@/lib/ai/dock";
 import { cn } from "@/lib/cn";
 import { AI_CHAT_LIST_COLLAPSED_COOKIE, AI_CHAT_LIST_LIMITS, AI_CHAT_LIST_WIDTH_COOKIE, savePanelCookies, shownWidth, type PanelSize } from "@/lib/panel-resize";
 import { isAskAiShortcut } from "@/lib/shortcuts";
+import { useWideScreen } from "@/lib/use-wide-screen";
 import { openGuestSignup } from "@/lib/workspace-events";
+
+// A new task's draft as the page's column (#551), with its Markdown renderer, which the card loads
+// as soon as it holds a draft.
+const AiTicketDraftColumn = dynamic(() => import("@/components/ai/ai-ticket-draft").then((module) => module.AiTicketDraftColumn), { ssr: false });
 
 /**
  * The AI page for a guest (#458): what the assistant answers, and the sign-up pop-up, which opens on
@@ -194,10 +201,11 @@ const railButtonClass =
  * The AI page (#308, the classic layout picked on the round-3 canvas): the person's chats on the
  * left (their last 20, stored on the server, #452), in a list whose edge resizes from 220 to 360 px
  * like the sidebar's, or folds to a rail of icons (a click on the edge, its Collapse button, or a
- * drag past its narrowest), and the conversation in a 760 px column with one message box. Phones
- * show the conversation, and the list full screen from the clock button. The chat itself lives
- * above the page (AiChatProvider in the root layout), so a conversation stays while people look at
- * the items it links to.
+ * drag past its narrowest), and the conversation in a 760 px column with one message box. A new
+ * task's draft opens as a column beside the conversation, in the list's place, so the chat stays in
+ * use (#551, design 2C). Phones show the conversation, the list full screen from the clock button,
+ * and a draft full screen. The chat itself lives above the page (AiChatProvider in the root
+ * layout), so a conversation stays while people look at the items it links to.
  */
 export function AiPage({ firstName, initialList }: { firstName: string; initialList: PanelSize }) {
   const chat = useAiChat();
@@ -205,6 +213,8 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
   const [list, setList] = useState<PanelSize>(initialList);
   const [showList, setShowList] = useState(false);
   const [query, setQuery] = useState("");
+  const wide = useWideScreen();
+  const [openDraft, setOpenDraft] = useState<OpenDraft | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const thread = useRef<HTMLDivElement>(null);
@@ -235,6 +245,17 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
     const element = thread.current;
     if (element && atEnd.current) element.scrollTop = element.scrollHeight;
   }, [turns, notice.open]);
+
+  // The open draft's proposal, while this chat holds it and it waits to be applied: another chat,
+  // Apply and Cancel close the draft.
+  const draftProposal = openDraft ? current?.turns?.find((turn) => turn.answer.proposal?.id === openDraft.proposalId)?.answer.proposal : undefined;
+  if (openDraft && draftProposal?.state !== "pending") setOpenDraft(null);
+  const draftValue = useMemo<AiPageDraft>(() => ({ open: openDraft, setOpen: setOpenDraft, column: wide }), [openDraft, wide]);
+  // On a computer the page shows it, beside the conversation; below that, the card opens it as a sheet.
+  const draftColumn =
+    wide && openDraft && draftProposal?.state === "pending" && draftProposal.steps[openDraft.step]?.kind === "create_task"
+      ? { proposal: draftProposal, step: openDraft.step }
+      : null;
 
   const matches = query.trim() ? chats.filter((item) => item.title.toLowerCase().includes(query.trim().toLowerCase())) : chats;
   const allowance = allowanceLine(status);
@@ -274,7 +295,8 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
         aria-labelledby="ai-chats-heading"
         className={cn(
           "relative min-h-0 w-full flex-col bg-canvas transition-[width] duration-200 data-[resizing]:transition-none lg:w-[var(--ai-chats-width)] lg:shrink-0 lg:border-r lg:border-line",
-          showList ? "flex" : "hidden lg:flex",
+          // An open draft takes the list's place (design 2C); the list comes back as it was.
+          draftColumn ? "hidden" : showList ? "flex" : "hidden lg:flex",
         )}
         style={{ "--ai-chats-width": `${shownWidth(list, AI_CHAT_LIST_LIMITS)}rem` } as CSSProperties}
       >
@@ -407,7 +429,9 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
           {opening ? (
             <AiThreadLoading />
           ) : current?.turns?.length ? (
-            <AiThread turns={current.turns} busy={busy} onRetry={chat.retry} className="mx-auto w-full max-w-[47.5rem] px-4 pb-2 pt-6 sm:px-6" />
+            <AiPageDraftProvider value={draftValue}>
+              <AiThread turns={current.turns} busy={busy} onRetry={chat.retry} className="mx-auto w-full max-w-[47.5rem] px-4 pb-2 pt-6 sm:px-6" />
+            </AiPageDraftProvider>
           ) : notice.open ? null : (
             <div className="m-auto flex w-full flex-col items-center gap-4 px-4 py-6 text-center sm:px-6">
               <AiSpark className="h-10 w-10" />
@@ -440,6 +464,15 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
           <AiFooter allowance={allowance} />
         </div>
       </section>
+
+      {draftColumn ? (
+        <AiTicketDraftColumn
+          key={`${draftColumn.proposal.id}:${draftColumn.step}`}
+          proposal={draftColumn.proposal}
+          step={draftColumn.step}
+          onClose={() => setOpenDraft(null)}
+        />
+      ) : null}
 
       {/* "Answering…", then the whole answer once it's in, rather than every streamed piece. */}
       <p role="status" className="sr-only">

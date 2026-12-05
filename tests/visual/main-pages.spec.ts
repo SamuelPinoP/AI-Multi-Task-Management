@@ -273,10 +273,10 @@ test("AI changes to apply", async ({ page }) => {
   await expect(page).toHaveScreenshot("ai-changes.png", { mask: changing(page) });
 });
 
-// #433: a ticket the AI wrote, as its card sums it up and as its draft opens beside the chat (full
-// screen on a phone), where each section folds and edits on its own, ending with the AI's estimate
-// (#434).
-test("AI ticket and its draft", async ({ page }) => {
+// #433: a ticket the AI wrote, as its card sums it up and as its draft opens: a column beside the
+// chat, in the list of chats' place (#551), or full screen on a phone. Each section folds and edits
+// on its own, ending with the AI's estimate (#434).
+test("AI ticket and its draft", async ({ page, isMobile }) => {
   await signUp(page);
   expect((await page.request.post("/api/agent/notice", { data: { version: AI_NOTICE_VERSION } })).ok()).toBe(true);
   const ticket = {
@@ -296,13 +296,13 @@ test("AI ticket and its draft", async ({ page }) => {
   await expect(page).toHaveScreenshot("ai-ticket.png", { mask: changing(page) });
 
   await open.click();
-  await expect(page.getByRole("dialog", { name: ticket.title })).toBeVisible();
+  await expect(page.getByRole(isMobile ? "dialog" : "complementary", { name: ticket.title })).toBeVisible();
   await expect(page).toHaveScreenshot("ai-ticket-draft.png", { mask: changing(page) });
 });
 
 // #434: a plain task the AI created: its details, then the AI's estimate, in the draft beside the
-// chat (full screen on a phone).
-test("AI task and its draft", async ({ page }) => {
+// chat (#551; full screen on a phone).
+test("AI task and its draft", async ({ page, isMobile }) => {
   await signUp(page);
   expect((await page.request.post("/api/agent/notice", { data: { version: AI_NOTICE_VERSION } })).ok()).toBe(true);
   const task = {
@@ -317,7 +317,7 @@ test("AI task and its draft", async ({ page }) => {
   await expect(open).toBeVisible();
   await page.waitForLoadState("networkidle");
   await open.click();
-  await expect(page.getByRole("dialog", { name: task.title })).toBeVisible();
+  await expect(page.getByRole(isMobile ? "dialog" : "complementary", { name: task.title })).toBeVisible();
   await expect(page).toHaveScreenshot("ai-task-draft.png", { mask: changing(page) });
 });
 

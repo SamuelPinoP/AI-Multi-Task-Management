@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { leaveAiBox, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Tickets the AI writes (#433), on computers and phones. The card sums a ticket up and opens it as
 // a draft with every section, where the person changes, renames, removes and adds sections before
@@ -11,10 +11,15 @@ import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 // Work over 2 days comes with subtasks that split it, unticked, each with its own estimate (#434).
 // A message cut short after the model wrote a ticket keeps it on the card, not the planner (#632).
 // A ticket written in reply to an offer quotes the message that described it, then the reply (#643).
+// On a computer the draft is a column beside the chat, which stays in use (#551); on a phone it fills
+// the screen.
 // The server's fake model (src/lib/ai/providers/fake.ts) calls every tool a message names, with the
 // JSON after each name; with "[cut short]" in the message, the request after the tools fails.
 
 const messageBox = (page: Page) => page.getByRole("textbox", { name: "Message the AI" });
+
+/** A new task's draft: a sheet on a phone; on a computer, a column beside the chat (#551). */
+const draftOf = (page: Page, isMobile: boolean, title: string) => page.getByRole(isMobile ? "dialog" : "complementary", { name: title });
 
 /** Types a question and sends it with the button: on a touch screen Enter starts a new line (#303). */
 async function ask(page: Page, question: string) {
@@ -74,7 +79,7 @@ test("a ticket: the card sums it up, the draft changes it, and Apply creates the
 
   // The draft: every section in order, the person's own words folded at the end.
   await card.getByRole("button", { name: `Open draft of ${title}` }).click();
-  const draft = page.getByRole("dialog", { name: title });
+  const draft = draftOf(page, isMobile, title);
   await expect(draft).toBeVisible();
   await expect(draft).toContainText("Draft ticket · not created until you apply");
   await expect(headings(draft, 3)).toHaveText(["Summary", "Background", "Acceptance criteria 0 of 3", "Out of scope", "Open questions", "Estimate", "Original request"]);
@@ -84,8 +89,15 @@ test("a ticket: the card sums it up, the draft changes it, and Apply creates the
   await expect(draft.getByText("Write a ticket for a CSV export.")).toHaveCount(0);
   await fold(draft, "Original request").click();
   await expect(draft.getByText(/^Write a ticket for a CSV export\./)).toBeVisible();
-  // A phone's draft fills the screen.
+  // A phone's draft fills the screen; a computer's is a column at the right, beside the conversation,
+  // in the list of chats' place (#551).
   if (isMobile) expect((await draft.boundingBox())!.width).toBeCloseTo(page.viewportSize()!.width, 0);
+  else {
+    const [chat, column] = [(await page.getByRole("region", { name: "Conversation" }).boundingBox())!, (await draft.boundingBox())!];
+    expect(column.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
+    expect(column.x + column.width).toBeCloseTo(page.viewportSize()!.width, 0);
+    await expect(page.locator("#ai-chats")).toBeHidden();
+  }
   await page.screenshot({ path: testInfo.outputPath(`ticket-draft-${isMobile ? "phone" : "desktop"}.png`) });
 
   // Change the summary's text.
@@ -145,10 +157,11 @@ test("a ticket: the card sums it up, the draft changes it, and Apply creates the
   expect(description).not.toContain("## Background");
   expect((await queryDatabase(`SELECT id FROM "Task" WHERE title = $1`, [title])).rows).toEqual([]);
 
-  // Back to the card, which sums up the changed ticket.
+  // Back to the card, which sums up the changed ticket; on a computer, the list of chats comes back.
   await draft.getByRole("button", { name: isMobile ? "Back to the chat" : "Back to the card" }).last().click();
   await expect(draft).toBeHidden();
   await expect(box).toHaveAccessibleName(new RegExp(`${summary} 3 acceptance criteria · 2 open questions`));
+  if (!isMobile) await expect(page.locator("#ai-chats")).toBeVisible();
 
   // Apply creates the task with the description as the draft left it.
   await card.getByRole("button", { name: "Apply all 1" }).click();
@@ -205,7 +218,7 @@ test("a ticket written in reply to an offer quotes the message that described th
   await ask(page, `create a task ${calls(["create_ticket", { title, ...ticket, describedIn: "an offline mode" }])}`);
   await expect(conversation).toContainText(`Proposed: New task written as a ticket "${title}"`);
   await page.getByRole("region", { name: "Changes to apply" }).getByRole("button", { name: `Open draft of ${title}` }).click();
-  const draft = page.getByRole("dialog", { name: title });
+  const draft = draftOf(page, isMobile, title);
   await fold(draft, "Original request").click();
   const quotes = draft.locator("blockquote");
   await expect(quotes).toHaveCount(2);
@@ -245,7 +258,7 @@ test("work over 2 days: the subtasks that split it start unticked, and only the 
 
   // The draft says why.
   await card.getByRole("button", { name: `Open draft of ${title}` }).click();
-  const draft = page.getByRole("dialog", { name: title });
+  const draft = draftOf(page, isMobile, title);
   await expect(draft.locator("p", { hasText: "AI estimate" })).toHaveText("1 week · AI estimate An app to set up, a code at sign-in, recovery codes, and tests for each.");
   await expect(draft.getByText("More than 2 days of work: worth splitting into subtasks.")).toBeVisible();
   await draft.getByRole("button", { name: isMobile ? "Back to the chat" : "Back to the card" }).last().click();
@@ -253,7 +266,7 @@ test("work over 2 days: the subtasks that split it start unticked, and only the 
 
   // Each subtask has an estimate of its own, of 2 days or less, so it opens as a draft too, with no advice to split it.
   await card.getByRole("button", { name: `Open draft of ${titles[2]}` }).click();
-  const subtaskDraft = page.getByRole("dialog", { name: titles[2] });
+  const subtaskDraft = draftOf(page, isMobile, titles[2]);
   await expect(subtaskDraft).toContainText("Draft task · not created until you apply");
   await expect(subtaskDraft.locator("p", { hasText: "AI estimate" })).toHaveText(`1 day · AI estimate ${split[2].reason}`);
   await expect(subtaskDraft.getByText("worth splitting")).toHaveCount(0);
@@ -308,7 +321,7 @@ test("a plain task: the AI's estimate follows its details and opens it as a draf
 
   // The draft: the details first, then the AI's estimate.
   await card.getByRole("button", { name: `Open draft of ${title}` }).click();
-  const draft = page.getByRole("dialog", { name: title });
+  const draft = draftOf(page, isMobile, title);
   await expect(draft).toContainText("Draft task · not created until you apply");
   await expect(draft.getByRole("textbox", { name: "Description" })).toHaveValue("The kitchen sink leaks.");
   await expect(headings(draft, 3)).toHaveText(["Estimate"]);
@@ -333,6 +346,86 @@ test("a plain task: the AI's estimate follows its details and opens it as a draf
   // The list shows the task's details, not its estimate.
   await page.goto("/tasks");
   await expect(page.getByRole("button", { name: title, exact: true })).toHaveAccessibleDescription("The kitchen sink leaks.");
+});
+
+test("on a computer the draft is a column beside the chat, which stays in use; one draft shows at a time, and Escape, Apply and Cancel close it (#551)", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  test.skip(isMobile, "A phone's draft fills the screen, as the first test shows.");
+  test.setTimeout(60_000);
+  await signedInWithTheNotice(page, "E2E draft column");
+  const [first, second] = [uniqueName("E2E Book the venue"), uniqueName("E2E Send the invitations")];
+  await page.goto("/ai");
+  await ask(
+    page,
+    calls(
+      ["create_task", { title: first, estimate: { size: "1 h", reason: "Two calls and a booking form." } }],
+      ["create_task", { title: second, estimate: { size: "30 min", reason: "One email to everyone." } }],
+    ),
+  );
+  const card = page.getByRole("region", { name: "Changes to apply" });
+  const chats = page.locator("#ai-chats");
+  await expect(card).toContainText("2 of 2 selected");
+  await expect(chats).toBeVisible();
+
+  // The draft opens at the right, as wide as design 2C's 520 px at this size, in the list of chats' place.
+  await card.getByRole("button", { name: `Open draft of ${first}` }).click();
+  const draft = page.getByRole("complementary", { name: first });
+  await expect(draft).toContainText("Draft task · not created until you apply");
+  await expect(chats).toBeHidden();
+  const [chat, column] = [(await page.getByRole("region", { name: "Conversation" }).boundingBox())!, (await draft.boundingBox())!];
+  expect(column.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
+  expect(column.width).toBeCloseTo(520, 0);
+  await page.screenshot({ path: testInfo.outputPath("draft-column-desktop.png") });
+
+  // Nothing covers the chat: the card's boxes tick, and the message box takes a click and typing.
+  const secondBox = card.getByRole("checkbox", { name: `New task ${second}` });
+  await secondBox.uncheck();
+  await expect(card).toContainText("1 of 2 selected");
+  await secondBox.check();
+  await messageBox(page).click();
+  await messageBox(page).pressSequentially("Still here");
+  await expect(messageBox(page)).toHaveValue("Still here");
+  await messageBox(page).fill("");
+
+  // Another draft takes its place.
+  await card.getByRole("button", { name: `Open draft of ${second}` }).click();
+  await expect(page.getByRole("complementary", { name: second })).toContainText("30 min");
+  await expect(draft).toHaveCount(0);
+
+  // With the keyboard: Enter on Open draft moves it into the draft, and Escape closes the draft and
+  // gives it back to Open draft. The list of chats comes back.
+  await leaveAiBox(page);
+  const open = card.getByRole("button", { name: `Open draft of ${first}` });
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(draft).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(draft).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await expect(chats).toBeVisible();
+
+  // Apply closes the draft that's open.
+  await open.click();
+  await expect(draft).toBeVisible();
+  await card.getByRole("button", { name: "Apply all 2" }).click();
+  await expect(page.getByRole("region", { name: "Applied changes" })).toContainText("Applied 2 changes");
+  await expect(draft).toHaveCount(0);
+  await expect(chats).toBeVisible();
+
+  // So does Cancel, which the draft no longer covers. The applied card is no longer "Changes to
+  // apply", so `card` is the new one.
+  const third = uniqueName("E2E Order the cake");
+  await ask(page, calls(["create_task", { title: third, estimate: { size: "15 min", reason: "One order online." } }]));
+  await card.getByRole("button", { name: `Open draft of ${third}` }).click();
+  const thirdDraft = page.getByRole("complementary", { name: third });
+  await expect(thirdDraft).toContainText("15 min");
+  await expect(chats).toBeHidden();
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Conversation" }).getByText("Cancelled. Nothing was changed.")).toBeVisible();
+  await expect(thirdDraft).toHaveCount(0);
+  await expect(chats).toBeVisible();
 });
 
 test("a task's page: sections fold, edit with their titles, tick, go with the bin and come back with Undo", async ({ page, isMobile }, testInfo) => {
