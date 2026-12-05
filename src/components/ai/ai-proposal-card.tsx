@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAiChat } from "@/components/ai/ai-chat-provider";
+import { useAiPageDraft } from "@/components/ai/ai-page-draft";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { OFFLINE_MESSAGE } from "@/lib/ai/chat-client";
 import { NOT_PENDING_MESSAGES, initiallyLeftOut, needsNote, proposalRows, stepChoices, toggleStep, type ProposalRow, type ProposalRowKind, type ProposalView } from "@/lib/ai/proposals";
@@ -185,8 +186,14 @@ export function AiProposalCard({ proposal, onNavigate }: { proposal: ProposalVie
   // Subtasks the AI only suggests start unticked (#434).
   const [leftOut, setLeftOut] = useState<Set<number>>(() => initiallyLeftOut(proposal.steps));
   const [open, setOpen] = useState<Set<number>>(() => new Set());
-  // The new task whose draft is open beside the chat, by its step's index (#433).
-  const [draft, setDraft] = useState<number | null>(null);
+  // The new task whose draft is open, by its step's index (#433). The AI page keeps its one open
+  // draft, and on a computer shows it as a column beside the chat (#551); the AI bar's chat keeps
+  // one per card, in a sheet.
+  const page = useAiPageDraft();
+  const [ownDraft, setOwnDraft] = useState<number | null>(null);
+  const draft = page ? (page.open?.proposalId === proposal.id ? page.open.step : null) : ownDraft;
+  const setDraft = (step: number | null) => (page ? page.setOpen(step === null ? null : { proposalId: proposal.id, step }) : setOwnDraft(step));
+  const inSheet = !page?.column;
   const [busy, setBusy] = useState<"apply" | "cancel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const result = useRef<HTMLDivElement>(null);
@@ -334,9 +341,17 @@ export function AiProposalCard({ proposal, onNavigate }: { proposal: ProposalVie
         </p>
       ) : null}
       {rows.map((row) =>
-        // An open draft stays open even once its last section is removed and it has no sections.
+        // An open draft stays open even once its last section is removed and it has no sections. A
+        // closed one renders nothing, but loads the draft's code with the card, so it opens at once,
+        // here or as the AI page's column.
         row.draft || draft === row.index ? (
-          <AiTicketDraft key={row.index} proposal={proposal} row={row} open={draft === row.index} onOpenChange={(now) => setDraft(now ? row.index : null)} />
+          <AiTicketDraft
+            key={row.index}
+            proposal={proposal}
+            row={row}
+            open={inSheet && draft === row.index}
+            onOpenChange={(now) => setDraft(now ? row.index : null)}
+          />
         ) : null,
       )}
       <div className="flex items-center gap-2 border-t border-line px-3 py-2.5">

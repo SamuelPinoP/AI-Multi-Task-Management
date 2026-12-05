@@ -249,14 +249,18 @@ for (const theme of ["light", "dark"] as const) {
     await expect(card.getByRole("button", { name: `Open draft of ${ticket.title}` })).toBeVisible();
     found.push(...(await violations(page, "AI page, a ticket's card")));
     await card.getByRole("button", { name: `Open draft of ${ticket.title}` }).click();
-    const draft = page.getByRole("dialog", { name: ticket.title });
+    // A sheet on a phone; on a computer, a column beside the chat (#551).
+    const draft = page.getByRole(isMobile ? "dialog" : "complementary", { name: ticket.title });
     await draft.getByRole("button", { name: "Edit Summary" }).click();
     await expect(draft.getByRole("group", { name: "Editing Summary" })).toBeVisible();
     found.push(...(await violations(page, "AI page, a ticket's draft with a section being edited")));
     await page.keyboard.press("Escape");
     await expect(draft.getByRole("group", { name: "Editing Summary" })).toHaveCount(0);
     await expect(draft).toBeVisible();
-    await page.keyboard.press("Escape");
+    // Escape closes the sheet; the column's Escape needs the keyboard in it, which the message box
+    // has on a computer (#609), so it closes with its X here (ai-tickets.spec.ts tries its Escape).
+    if (isMobile) await page.keyboard.press("Escape");
+    else await draft.getByRole("button", { name: "Close the draft" }).click();
     await expect(draft).toBeHidden();
     await card.getByRole("button", { name: "Apply all 1" }).click();
     await page.getByRole("region", { name: "Applied changes" }).getByRole("link", { name: ticket.title }).click();

@@ -3,7 +3,7 @@
 import { ArrowUp, ChevronDown, EyeOff, Minimize2, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AiChatPanel } from "@/components/ai/ai-chat-panel";
 import { useAiChat, useAiDock, useAiDockSlot } from "@/components/ai/ai-chat-provider";
@@ -18,21 +18,7 @@ import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import { CHAT_SIZE, CHAT_SIZE_KEY, dragChatSize, keyChatSize, parseChatSize, type ChatEdge, type ChatSize } from "@/lib/ai/chat-size";
 import { cn } from "@/lib/cn";
 import { isAskAiShortcut, sendsChatMessage } from "@/lib/shortcuts";
-
-const WIDE_QUERY = "(min-width: 1024px)";
-
-/** True where the sidebar shows (Tailwind's lg): the chat floats over the page there, and opens full screen below it. */
-function useWideScreen() {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia(WIDE_QUERY);
-      query.addEventListener("change", onChange);
-      return () => query.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia(WIDE_QUERY).matches,
-    () => true,
-  );
-}
+import { useWideScreen } from "@/lib/use-wide-screen";
 
 function readSavedSize() {
   try {
