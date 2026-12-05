@@ -15,7 +15,8 @@ Head branches are deleted on merge. Loosening a check needs the owner's OK. Depe
 Not required:
 
 - `visual.yml`, "Visual regression (not required)": screenshots on every PR and push to `main` ([testing.md](testing.md#visual-references)).
-- `preview-smoke.yml`: the `@smoke` tests plus Lighthouse on `/`, `/login` and `/signup` (accessibility below 95 fails), on every preview.
+- `preview-smoke.yml`: the `@smoke` tests on every preview, the only check of a real deployment (its variables, its database and Vercel's runtime) before the merge.
+- `lighthouse.yml`: Lighthouse on `/`, `/login` and `/signup` of a deployment you name (accessibility below 95 fails), on demand: Actions → Lighthouse → Run workflow. Until #663 it ran on every preview, but its one failing check repeated CI's accessibility spec (axe on those pages and every other), and each run spent about 3 seconds of Active CPU.
 
 ## Deploys
 
@@ -28,12 +29,12 @@ Not required:
 
 - **Databases:** production is Neon through Vercel Storage (Free: 1 GB and 100 CU-hours a month). Previews have their own Neon database (`PREVIEW_DATABASE_URL`), migrated by every preview build; keep `@smoke` tests read-only anyway. Local is whatever `DATABASE_URL` points at.
 - **File storage:** production uses a Cloudflare R2 bucket (8 GB in total, 500 MB per user, no uploads for guests). It also holds backups, calendar feeds and the deploy-migration records. Previews and local use the `local` provider. See [aws-s3-storage.md](aws-s3-storage.md) for the S3 option.
-- **Scheduled jobs:** Vercel Cron (`vercel.json`): a backup to R2 at 07:00 UTC (newest 30 kept; `npm run restore:database`), cleanup at 09:00 (also deletes guests 30 days after their last visit), due-soon reminders at 13:00. GitHub Actions: `uptime.yml` every 30 minutes (a "downtime" issue that closes itself), `maintenance-report.yml` on the 1st (a "Monthly maintenance check" issue; asking an agent to work through the latest one hands it over), `security-audit.yml` daily (one `security-audit` issue for high and critical advisories).
+- **Scheduled jobs:** Vercel Cron (`vercel.json`): a backup to R2 at 07:00 UTC (newest 30 kept; `npm run restore:database`), cleanup at 09:00 (also deletes guests 30 days after their last visit), due-soon reminders at 13:00. GitHub Actions: `uptime.yml` every hour, at 17 past (a "downtime" issue that closes itself; it reaches only the pages' function, since starting a sleeping one spends Active CPU, #663), `maintenance-report.yml` on the 1st (a "Monthly maintenance check" issue; asking an agent to work through the latest one hands it over), `security-audit.yml` daily (one `security-audit` issue for high and critical advisories).
 - **Email and sign-in:** Gmail SMTP in production (about 500 a day; Brevo is supported), disabled in Preview. Sessions and passwords are the app's own; Google sign-in, public signup and guest mode are on in Production.
 
 ## Gotchas
 
-- **A red "Vercel" check:** read the build log first (Vercel's deployment events, or the deployment's page); don't push empty commits to retry blind. A failing preview shows only 7 or 8 checks, because smoke and Lighthouse skip without a live preview: an effect, not the cause.
+- **A red "Vercel" check:** read the build log first (Vercel's deployment events, or the deployment's page); don't push empty commits to retry blind. A failing preview shows fewer checks, because the smoke tests skip without a live preview: an effect, not the cause.
 - `npx playwright install --with-deps` sometimes spends over 10 minutes on apt and hits the job's limit: `gh run rerun --failed`.
 - CI and deploys can start late: GitHub incidents delayed pushes by about 30 minutes, and Vercel can lag 10 to 12 minutes or skip a push (merging `main` in again retriggers it).
 - **Don't poll CI.** `gh pr checks --watch` exits on a network timeout as if done. Check once, or let the app report it.

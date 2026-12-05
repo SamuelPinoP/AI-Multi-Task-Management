@@ -480,6 +480,13 @@ Preview URLs are behind Vercel Deployment Protection; the workflow sends the
 set. Run them locally with
 `npm run test:e2e -- --grep @smoke`.
 
+Lighthouse (`.github/workflows/lighthouse.yml`, with the budgets in
+`lighthouserc.cjs`) checks `/`, `/login` and `/signup` of a deployment on
+demand: in the Actions tab, open Lighthouse, click "Run workflow" and give the
+deployment's `https://….vercel.app` address. It doesn't run on every preview:
+CI's accessibility spec already checks those pages with axe, and each run
+spent Vercel Active CPU (#663).
+
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for npm packages,
 with minor and patch updates grouped, and for GitHub Actions. Major versions
 are skipped; security updates still arrive. `dependabot-auto-merge.yml` turns
@@ -505,12 +512,14 @@ end-of-life date, and a short checklist (usage and billing dashboards). It
 closes the previous month's issue. Run it any time from the Actions tab
 ("Run workflow").
 
-Every 30 minutes, `.github/workflows/uptime.yml` checks production the way a
-visitor would (`scripts/uptime-check.mjs`: the login page, the signed-out
-redirect, and the API). If it still fails after about two minutes of retries,
-it opens a "Production is down" issue assigned to the repository owner, and
-closes it with a note once the site answers again. The checks don't touch the
-database, so they don't use Neon's free compute hours.
+Every hour, `.github/workflows/uptime.yml` checks production the way a
+visitor would (`scripts/uptime-check.mjs`: the login page and the signed-out
+redirect; the previews' smoke tests check the API). Each check that finds the
+site asleep spends Vercel Active CPU starting it, so it runs hourly and reaches
+only the pages' function (#663). If it still fails after about two minutes of
+retries, it opens a "Production is down" issue assigned to the repository
+owner, and closes it with a note once the site answers again. The checks don't
+touch the database, so they don't use Neon's free compute hours.
 
 Every day, and after each merge that changes `package.json` or
 `package-lock.json`, `.github/workflows/security-audit.yml` runs `npm audit` on

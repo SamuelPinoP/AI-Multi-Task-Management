@@ -1,0 +1,60 @@
+name: Lighthouse
+
+# TEST-06 (#140): Lighthouse on the signed-out pages of a deployment, with the budgets in
+# lighthouserc.cjs. On demand: Actions, then Lighthouse, then "Run workflow", with a preview's
+# address. Until #663 it ran on every preview, but its one failing check (accessibility below 95
+# on /, /login and /signup) repeated CI's accessibility spec, which checks those pages and every
+# other with axe, the engine behind Lighthouse's score; and each run spent about 3 seconds of
+# Vercel Active CPU, which Hobby caps at 4 hours a month, mostly starting the preview's functions.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "The deployment to check: its https://….vercel.app address, such as a preview's"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Previews sit behind Vercel Deployment Protection; this secret lets Lighthouse through.
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      LIGHTHOUSE_BASE_URL: ${{ inputs.url }}
+    steps:
+      # Lighthouse sends the bypass secret with every request, so only to a Vercel deployment.
+      - name: Check the address
+        run: |
+          if ! [[ "$LIGHTHOUSE_BASE_URL" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]]; then
+            echo "::error::Give a Vercel deployment's address, such as a preview's https://<name>.vercel.app."
+            exit 1
+          fi
+      - name: Skip when the bypass secret isn't set
+        if: env.VERCEL_AUTOMATION_BYPASS_SECRET == ''
+        run: echo "::notice::Set the VERCEL_AUTOMATION_BYPASS_SECRET repository secret to run Lighthouse on previews."
+      - uses: actions/checkout@v7
+        if: env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+      - uses: actions/setup-node@v7
+        if: env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+        with:
+          node-version: 24
+      - name: Run Lighthouse CI
+        if: env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+        run: npx -y @lhci/cli@0.15.1 autorun --config=lighthouserc.cjs
+      # The reports record the bypass header, and anyone can download a public repo's artifacts.
+      - name: Remove the bypass secret from the reports
+        id: scrub
+        if: always() && env.VERCEL_AUTOMATION_BYPASS_SECRET != ''
+        run: node scripts/scrub-lighthouse-reports.mjs .lighthouseci
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.scrub.outcome == 'success'
+        with:
+          name: lighthouse-report-${{ github.run_number }}
+          path: .lighthouseci/
+          # The folder's name starts with a dot, which upload-artifact skips unless told otherwise.
+          include-hidden-files: true
+          retention-days: 14

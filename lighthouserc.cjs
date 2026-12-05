@@ -1,5 +1,5 @@
-// TEST-06 (#140): Lighthouse CI against each Vercel preview, run by the lighthouse job in
-// .github/workflows/preview-smoke.yml. It checks the signed-out pages, since Lighthouse
+// TEST-06 (#140): Lighthouse CI against a Vercel deployment, run on demand by
+// .github/workflows/lighthouse.yml (#663). It checks the signed-out pages, since Lighthouse
 // can't sign in. Locally: LIGHTHOUSE_BASE_URL=http://localhost:3000 npx -y @lhci/cli@0.15.1 autorun
 const baseUrl = process.env.LIGHTHOUSE_BASE_URL;
 if (!baseUrl) throw new Error("Set LIGHTHOUSE_BASE_URL to the site to check.");

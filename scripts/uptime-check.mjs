@@ -2,6 +2,10 @@
 // few times before calling it down. Prints a Markdown summary and exits 1 when
 // the site is down. Used by .github/workflows/uptime.yml.
 // These checks don't touch the database, so they don't wake Neon's free compute.
+// Each one that finds a function asleep starts it, which spends Vercel Active CPU (Hobby
+// allows 4 hours a month), so they reach one function: the pages'. The redirect comes
+// from the proxy before any page runs. The API's answer to signed-out requests is
+// checked on every preview by the @smoke tests (#663).
 const baseUrl = (process.env.UPTIME_URL || "https://ai-multi-task-management-vercel.vercel.app").replace(/\/+$/, "");
 const attempts = Number(process.env.UPTIME_ATTEMPTS || 3);
 const retryDelayMs = Number(process.env.UPTIME_RETRY_DELAY_MS || 60_000);
@@ -9,7 +13,6 @@ const retryDelayMs = Number(process.env.UPTIME_RETRY_DELAY_MS || 60_000);
 const checks = [
   { name: "Login page loads", path: "/login", expect: 200 },
   { name: "Signed-out visitors are sent to log in", path: "/projects", expect: 307 },
-  { name: "The API answers (refuses signed-out requests)", path: "/api/projects", expect: 401 },
 ];
 
 async function runChecks() {
