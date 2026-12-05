@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { plusTab, signUpAndLogIn, uniqueName } from "./helpers";
+import { signUpAndLogIn, uniqueName } from "./helpers";
 
-test("quick add reads dates, #project, !priority and @person before saving", async ({ page, isMobile }) => {
+test("quick add reads dates, #project, !priority and @person before saving", async ({ page }) => {
   // An account: it adds a member, which guests can't (#458).
   await signUpAndLogIn(page, "Quick add");
   const projectName = uniqueName("Capstone");
@@ -11,21 +11,14 @@ test("quick add reads dates, #project, !priority and @person before saving", asy
   ).toBe(true);
   const projectToken = `#${projectName.replace(/\s+/g, "-")}`;
 
-  // On a computer the add box is Home's, as the Tasks page has none (#659), and the task shows on the Tasks page. On a
-  // phone it's the Tasks page's sheet from the + tab, which closes once it adds the task (#521).
-  if (isMobile) await page.goto("/tasks");
+  // The add box is Home's, as the Tasks page has none on a computer (#659) or a phone (#667), and the task shows on the
+  // Tasks page.
   const input = page.getByRole("textbox", { name: "Add a task", exact: true });
   const details = page.getByRole("list", { name: "Details from your text" });
-  const openBox = async () => {
-    if (isMobile) await plusTab(page).click();
-    else await page.goto("/");
-  };
+  const openBox = () => page.goto("/");
   const expectSaved = async () => {
-    if (isMobile) await expect(page.getByRole("dialog", { name: "Add a task" })).toBeHidden();
-    else {
-      await expect(input).toHaveValue("");
-      await page.goto("/tasks");
-    }
+    await expect(input).toHaveValue("");
+    await page.goto("/tasks");
   };
 
   // Hints explain tokens that can't be used yet.

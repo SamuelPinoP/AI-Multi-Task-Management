@@ -1,5 +1,4 @@
 import { guestRefusalReason, type GuestSignupReason } from "@/lib/guest-limits-core";
-import type { Priority } from "@/lib/priority";
 
 /**
  * Window events that keep the app shell's sidebar counts in sync with changes
@@ -10,19 +9,11 @@ export const WORKSPACE_CHANGED_EVENT = "workspace:changed";
 /** Fired by the shell's New task dialog, so the Tasks page can refetch. */
 export const TASK_CREATED_EVENT = "workspace:task-created";
 
-/**
- * What the New task pop-up can start with: the project it's added from, or what the phone's add
- * sheet already holds when its "More details" opens the full form (#521), its section too (#652).
- */
+/** What the New task pop-up can start with: the project it's added from, and its section (#652). */
 export type NewTaskDraft = {
   projectId?: string;
   /** A section of `projectId` (#650); it counts only with that project. */
   sectionId?: string;
-  title?: string;
-  dueDate?: string;
-  priority?: Priority;
-  assigneeId?: string;
-  labelIds?: string[];
 };
 
 /** Asks the shell to open its New task pop-up (#362), optionally with a draft: `detail: NewTaskDraft`. */
@@ -30,20 +21,6 @@ export const OPEN_NEW_TASK_EVENT = "workspace:open-new-task";
 
 export function openNewTask(draft: NewTaskDraft = {}) {
   window.dispatchEvent(new CustomEvent(OPEN_NEW_TASK_EVENT, { detail: draft }));
-}
-
-/**
- * Starts a task on the Tasks page: on a phone it opens the add box as a sheet (#521), and on wider
- * screens, where the page has no add box, the New task pop-up (#659). "New task in …" picks that
- * project first (`detail: { projectId }`, where "" means no project), and a section's + picks the
- * section too (`sectionId`, #650); the bottom bar's + picks none.
- */
-export const QUICK_ADD_IN_PROJECT_EVENT = "workspace:quick-add-in-project";
-
-export type QuickAddTarget = { projectId?: string; sectionId?: string };
-
-export function quickAddInProject(projectId?: string, sectionId?: string) {
-  window.dispatchEvent(new CustomEvent<QuickAddTarget>(QUICK_ADD_IN_PROJECT_EVENT, { detail: { projectId, sectionId } }));
 }
 
 /** Asks the shell to open its New project form (#650): the Tasks page's New project button does. */

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, plusTab, uniqueName } from "./helpers";
+import { continueAsGuest, uniqueName } from "./helpers";
 
 // Permanent task numbers (#486, design 5B): AM-142 after the title in the list and on the task's
 // page, Copy ID, Copy link and Copy branch name, search by number, and the short address /t/142.
@@ -175,11 +175,10 @@ test("search finds a task by AM-142 or 142, on the Tasks page and in Ctrl K", as
   await expect(page).toHaveURL(new RegExp(`/tasks/${found.id}$`));
 });
 
-test("quick add keeps a task number in the title, never reading it as a date", async ({ page, isMobile }) => {
+test("quick add keeps a task number in the title, never reading it as a date", async ({ page }) => {
   await continueAsGuest(page);
-  // Home's quick add on a computer, as the Tasks page has none (#659); the Tasks page's add sheet on a phone.
-  await page.goto(isMobile ? "/tasks" : "/");
-  if (isMobile) await plusTab(page).click();
+  // Home's quick add, as the Tasks page has none (#659, #667).
+  await page.goto("/");
   const input = page.getByRole("textbox", { name: "Add a task", exact: true });
   const details = page.getByRole("list", { name: "Details from your text" });
 
@@ -192,10 +191,7 @@ test("quick add keeps a task number in the title, never reading it as a date", a
   await input.fill("Review AM-3 Dec");
   await expect(details).toHaveCount(0);
   await input.press("Enter");
-  if (isMobile) await expect(page.getByRole("dialog", { name: "Add a task" })).toBeHidden();
-  else {
-    await expect(input).toHaveValue("");
-    await page.goto("/tasks");
-  }
+  await expect(input).toHaveValue("");
+  await page.goto("/tasks");
   await expect(page.getByRole("region", { name: /^No due date/ }).getByRole("button", { name: "Review AM-3 Dec", exact: true })).toBeVisible();
 });

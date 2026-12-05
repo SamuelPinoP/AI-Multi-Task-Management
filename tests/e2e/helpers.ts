@@ -127,12 +127,24 @@ export async function openAccountMenu(page: Page) {
   await button.click();
 }
 
-/**
- * The + in a phone's bottom tabs. It opens the New task pop-up, except on the Tasks page, where it
- * opens the add box as a sheet (#521).
- */
+/** The + in a phone's bottom tabs. It opens the New task pop-up, on the Tasks page too (#667). */
 export function plusTab(page: Page) {
   return page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "New task", exact: true });
+}
+
+/**
+ * A phone's keyboard, which headless Chromium doesn't have. It shrinks the visual viewport, not the layout viewport
+ * that fixed boxes are placed in, so a box pinned to the bottom of the screen goes under it (#667). This makes the
+ * visual viewport `height` px shorter, as a keyboard that tall does, and returns where the keyboard starts.
+ */
+export async function showPhoneKeyboard(page: Page, height = 336) {
+  return page.evaluate((keyboard) => {
+    const viewport = window.visualViewport!;
+    const top = window.innerHeight - keyboard;
+    Object.defineProperty(viewport, "height", { configurable: true, get: () => top });
+    viewport.dispatchEvent(new Event("resize"));
+    return top;
+  }, height);
 }
 
 /**

@@ -17,6 +17,7 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { keepAboveKeyboard } from "@/lib/keyboard-inset";
 import { dropDraft, keepDraft, readDraft, useDraftClaim } from "@/lib/local-drafts";
 import { keptNewTask, NEW_TASK_BOX, type KeptNewTask } from "@/lib/local-drafts-core";
 import { PRIORITY_MENU_ORDER, priorityLabels, type Priority } from "@/lib/priority";
@@ -34,8 +35,9 @@ type ProjectOption = { id: string; name: string; color: string | null; status?: 
 const headerButtonClass =
   "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg border border-line bg-surface px-2 text-xs font-medium outline-none hover:border-accent focus-visible:ring-2 focus-visible:ring-accent";
 
+/** A property's button, a little taller on a phone, where a thumb taps it (#667). */
 const chipClass =
-  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[0.8125rem] text-ink outline-none transition-colors hover:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0";
+  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[0.8125rem] text-ink outline-none transition-colors hover:border-accent focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line max-sm:h-9 max-sm:px-3 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0";
 
 function Chip({ icon, empty, children, ...props }: { icon: ReactNode; empty: boolean; children: ReactNode } & React.ComponentProps<"button">) {
   return (
@@ -60,10 +62,14 @@ function StatusDot({ status }: { status: TaskStatus }) {
 
 /**
  * Creating a task (#362, design 3A, as the owner chose it on November 6): one
- * pop-up for the sidebar's New task, the N shortcut, the command palette and
- * the Tasks page. A title of any length, a description, then a button for
- * each property; every one can stay empty. A first click outside an open
- * menu closes only the menu; another click outside closes the pop-up.
+ * pop-up for the sidebar's New task, the N shortcut, the command palette, the
+ * Tasks page and a phone's +. A title of any length, a description, then a
+ * button for each property; every one can stay empty. A first click outside an
+ * open menu closes only the menu; another click outside closes the pop-up.
+ *
+ * On a phone it's a sheet from the bottom of the screen, over the dimmed page
+ * (#667). The keyboard pushes it up, so the title, the properties and Create
+ * task all stay in sight above it (`keepAboveKeyboard`).
  *
  * What's written stays in the browser until the task is created (#619): a
  * page that goes away with the pop-up open (the tab closed or reloaded, the
@@ -89,7 +95,7 @@ export function NewTaskDialog({
   const [status, setStatus] = useState<TaskStatus>("TODO");
   const [priority, setPriority] = useState<Priority>("NONE");
   const [projectId, setProjectId] = useState("");
-  // A section of the project (#652): picked here, or the one the phone's add sheet started in.
+  // A section of the project (#652): picked here, or the one its "New task in …" started in.
   const [sectionId, setSectionId] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [labelIds, setLabelIds] = useState<string[]>([]);
@@ -111,15 +117,15 @@ export function NewTaskDialog({
   const dropOnClose = useRef(false);
 
   function startFrom(start: NewTaskDraft | undefined) {
-    setTitle(start?.title ?? "");
+    setTitle("");
     setDescription("");
     setStatus("TODO");
-    setPriority(start?.priority ?? "NONE");
+    setPriority("NONE");
     setProjectId(start?.projectId ?? "");
     setSectionId(start?.projectId ? (start.sectionId ?? "") : "");
-    setAssigneeId(start?.projectId ? (start.assigneeId ?? "") : "");
-    setLabelIds(start?.labelIds ?? []);
-    setDueDate(start?.dueDate ?? "");
+    setAssigneeId("");
+    setLabelIds([]);
+    setDueDate("");
     setRecurrence("NONE");
     setError(null);
     setSessionEnded(false);
@@ -319,6 +325,7 @@ export function NewTaskDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        ref={keepAboveKeyboard}
         hideClose
         aria-describedby="new-task-hint"
         onKeyDown={(event) => {
@@ -328,10 +335,16 @@ export function NewTaskDialog({
           }
         }}
         // One minmax(0, 1fr) column: an auto one would grow to the header's width and push the pop-up off a phone's screen.
-        className="top-[10vh] max-h-[80vh] max-w-2xl translate-y-0 grid-cols-1 gap-0 p-0 max-sm:inset-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-full max-sm:translate-x-0 max-sm:rounded-none max-sm:border-0"
+        // On a phone, a sheet across the bottom that rides on the keyboard and fits above it (#667); a column, so only
+        // the middle scrolls when there's little room.
+        className={cn(
+          "top-[10vh] max-h-[80vh] max-w-2xl translate-y-0 grid-cols-1 gap-0 p-0",
+          "max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-[var(--keyboard-inset,0px)] max-sm:flex max-sm:max-h-[calc(var(--visible-height,100dvh)_-_1rem)] max-sm:w-full max-sm:max-w-full max-sm:translate-x-0 max-sm:flex-col max-sm:overflow-hidden max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 max-sm:transition-[bottom] max-sm:duration-200 max-sm:ease-out max-sm:data-[state=open]:animate-[ui-slide-in-bottom_220ms_ease-out]",
+        )}
       >
-        <form onSubmit={submit} className="flex min-h-0 flex-col max-sm:h-full">
-          <div className="flex items-center gap-1.5 px-4 pt-4 sm:px-5">
+        <form onSubmit={submit} className="flex min-h-0 flex-col">
+          <span aria-hidden="true" className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line sm:hidden" />
+          <div className="flex items-center gap-1.5 px-4 pt-4 max-sm:pt-3 sm:px-5">
             <PropertyPicker
               modal
               label="Add to project"
@@ -424,6 +437,8 @@ export function NewTaskDialog({
               rows={1}
               maxLength={TASK_TITLE_MAX}
               autoFocus
+              // A phone's Enter key says Next: it goes on to the description.
+              enterKeyHint="next"
               placeholder="Task title"
               className="mt-3 block w-full resize-none bg-transparent text-xl font-semibold leading-snug text-ink outline-none [field-sizing:content] placeholder:font-medium placeholder:text-muted"
             />
@@ -437,9 +452,10 @@ export function NewTaskDialog({
                 setDescription(event.target.value);
                 setRestored(false);
               }}
-              rows={3}
+              rows={2}
               placeholder="Add a description…"
-              className="mt-2 block min-h-20 w-full resize-none bg-transparent text-[0.9375rem] leading-6 text-ink outline-none [field-sizing:content] placeholder:text-muted"
+              // One line to start with on a phone, where the keyboard leaves little room; it grows as it's written.
+              className="mt-2 block min-h-20 w-full resize-none bg-transparent text-[0.9375rem] leading-6 text-ink outline-none [field-sizing:content] placeholder:text-muted max-sm:mt-1 max-sm:min-h-0 max-sm:text-base"
             />
             <DialogDescription id="new-task-hint" className="sr-only">
               Add a title, then set any of the properties below; every one can stay empty.
@@ -545,8 +561,10 @@ export function NewTaskDialog({
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 border-t border-line px-4 py-3 sm:px-5">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[0.8125rem] text-muted">
+          {/* On a phone, room for the home bar unless the keyboard covers it. On the narrowest phones the buttons take a
+              row of their own rather than squeeze their words onto two lines. */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 max-sm:pb-[max(0.75rem,calc(env(safe-area-inset-bottom)_-_var(--keyboard-inset,0px)))] sm:px-5">
+            <label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-[0.8125rem] text-muted">
               <input type="checkbox" checked={createMore} onChange={(event) => setCreateMore(event.target.checked)} className="peer sr-only" />
               <span
                 aria-hidden="true"
@@ -554,17 +572,18 @@ export function NewTaskDialog({
               />
               Create more
             </label>
-            <span className="flex-1" />
-            <button type="button" onClick={closeAndDrop} disabled={saving} className={cn(uiButtonClass, "px-3 py-1.5")}>
-              Cancel
-            </button>
-            <button type="submit" disabled={saving} className={cn(uiPrimaryButtonClass, "px-3 py-1.5")}>
-              {saving ? "Creating…" : "Create task"}
-              {/* Full-strength text: a faded hint on the accent fails contrast. */}
-              <kbd aria-hidden="true" className="hidden rounded border border-current/40 px-1 font-mono text-2xs sm:inline">
-                Ctrl ↵
-              </kbd>
-            </button>
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={closeAndDrop} disabled={saving} className={cn(uiButtonClass, "whitespace-nowrap px-3 py-1.5 max-sm:h-10 max-sm:px-4")}>
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className={cn(uiPrimaryButtonClass, "whitespace-nowrap px-3 py-1.5 max-sm:h-10 max-sm:px-4")}>
+                {saving ? "Creating…" : "Create task"}
+                {/* Full-strength text: a faded hint on the accent fails contrast. */}
+                <kbd aria-hidden="true" className="hidden rounded border border-current/40 px-1 font-mono text-2xs sm:inline">
+                  Ctrl ↵
+                </kbd>
+              </button>
+            </div>
           </div>
         </form>
       </DialogContent>

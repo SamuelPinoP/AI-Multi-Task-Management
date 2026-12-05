@@ -77,7 +77,8 @@ export function LabelPicker({
         }}
       >
         <PopoverTrigger asChild>{children}</PopoverTrigger>
-        <PopoverContent className="w-64 p-0">
+        {/* No taller than the room in sight, so over a phone's keyboard the list scrolls (#667). */}
+        <PopoverContent className="flex max-h-[var(--radix-popover-content-available-height)] w-64 flex-col p-0">
           <Command loop label={canEdit ? "Find or create a label" : "Find a label"}>
             <CommandInput
               value={query}

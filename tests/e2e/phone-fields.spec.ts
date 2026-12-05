@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest, plusTab } from "./helpers";
+import { continueAsGuest, plusTab, signUpAndLogIn } from "./helpers";
 
 /*
  * Form fields on phones (#337). iOS Safari zooms the page in when a field's
@@ -56,11 +56,11 @@ test("every visible field on the main pages uses at least 16px text on phones", 
   for (const path of ["/tasks", "/notes", "/projects", "/goals"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
-    // On phones the Tasks page's search and add box open from buttons (#521).
+    // On phones the Tasks page's search opens from its button (#521), and the + opens the New task pop-up (#667).
     if (path === "/tasks") {
       await page.getByRole("button", { name: "Search tasks" }).click();
       await plusTab(page).click();
-      await expect(page.getByRole("dialog", { name: "Add a task" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
     }
     const fields = await visibleFieldSizes(page);
     checked += fields.length;
@@ -69,4 +69,53 @@ test("every visible field on the main pages uses at least 16px text on phones", 
   expect(tooSmall).toEqual([]);
   // Guards against a page change that leaves nothing to check.
   expect(checked).toBeGreaterThan(5);
+});
+
+/*
+ * Sizes such as text-[0.9375rem] set the font size outright, so the floor in
+ * globals.css doesn't reach them: fields that use one need max-sm:text-base
+ * (#670). The pages below have such fields.
+ */
+
+/** The visible text fields under 16px, as "name (size)". */
+async function fieldsUnder16px(page: Page) {
+  return (await visibleFieldSizes(page)).filter((field) => field.size < 16).map((field) => `${field.name} (${field.size}px)`);
+}
+
+test("a task page's fields use at least 16px text on phones, and its description 15px on wider screens", async ({ page, isMobile }) => {
+  await continueAsGuest(page);
+  const response = await page.request.post("/api/tasks", { data: { title: "E2E Renew the passport", description: "Bring the old one." } });
+  expect(response.status()).toBe(201);
+  const { id } = (await response.json()) as { id: string };
+  await page.goto(`/tasks/${id}`);
+  const main = page.locator("#main-content");
+  const description = main.getByRole("textbox", { name: "Description" });
+  await expect(description).toHaveValue("Bring the old one.");
+  if (!isMobile) {
+    expect(await fontSize(description)).toBe(15);
+    return;
+  }
+  // A new section's title and text are fields too (#433).
+  await main.getByRole("button", { name: "Add a section" }).click();
+  await expect(main.getByRole("textbox", { name: "Section title" })).toBeFocused();
+  expect(await fieldsUnder16px(page)).toEqual([]);
+});
+
+test("the AI page's fields use at least 16px text on phones, and its message box 15px and chat search 13px on wider screens", async ({ page, isMobile }) => {
+  await signUpAndLogIn(page, "E2E AI fields");
+  await page.goto("/ai");
+  const message = page.getByRole("textbox", { name: "Message the AI" });
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await expect(message).toBeVisible();
+  if (!isMobile) {
+    await expect(search).toBeVisible();
+    expect([await fontSize(message), await fontSize(search)]).toEqual([15, 13]);
+    return;
+  }
+  const tooSmall = await fieldsUnder16px(page);
+  // On phones the chats show in the conversation's place.
+  await page.getByRole("button", { name: "Your chats" }).click();
+  await expect(search).toBeVisible();
+  tooSmall.push(...(await fieldsUnder16px(page)));
+  expect(tooSmall).toEqual([]);
 });

@@ -7,9 +7,10 @@ import { continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogI
  * Home is also taken in dark mode (DES-10), with a teammate who has left an
  * unread message in Team chat (DES-11), and Tasks with the Blue accent and the
  * account menu open (DES-15). On phones, Tasks also has its Filter and sort sheet
- * and its add box taken (#521), and with a project's sections (#650). The AI page is taken with a ticket's card and its
- * draft, a task's page with its description in sections (#433), and Integrations
- * with one app's steps open (#480).
+ * (#521) and the New task pop-up (#667) taken, and with a project's sections
+ * (#650). The AI page is taken with a ticket's card and its draft, a task's page
+ * with its description in sections (#433), and Integrations with one app's steps
+ * open (#480).
  *
  * Each test signs up a new account, always named "E2E visual", and adds the same data (guest
  * workspaces hold too little for it since #458; the last tests show the guest profile and the log-in
@@ -163,9 +164,9 @@ test("Tasks with the Blue accent", async ({ page }) => {
   await expect(page).toHaveScreenshot("tasks-blue.png", { mask: changing(page) });
 });
 
-// The phone's Filter and sort sheet, with a chip on, and its add box with text typed (#521).
-test("Tasks on a phone: Filter and sort, and the add box", async ({ page, isMobile }) => {
-  test.skip(!isMobile, "Phones only: computers filter from menus and add in the New task pop-up (#659).");
+// The phone's Filter and sort sheet, with a chip on (#521), and the New task pop-up the + opens, filled in (#667).
+test("Tasks on a phone: Filter and sort, and the New task pop-up", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Phones only: computers filter from menus, and their New task pop-up sits in the middle (#659).");
   await signUp(page);
   await addTasks(page);
 
@@ -181,11 +182,14 @@ test("Tasks on a phone: Filter and sort, and the add box", async ({ page, isMobi
   await page.keyboard.press("Escape");
   await expect(filters).toBeHidden();
 
-  // No date in the text: a date chip shows the day, which changes from run to run.
+  // A sheet at the bottom of the screen, with a title and High; no due date, which would change from run to run.
   await plusTab(page).click();
-  await page.getByRole("dialog", { name: "Add a task" }).getByRole("textbox", { name: "Add a task", exact: true }).fill("Draft the launch email !high");
-  await expect(page.getByRole("list", { name: "Details from your text" })).toContainText("High");
-  await expect(page).toHaveScreenshot("tasks-add-sheet.png", { mask: changing(page) });
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByLabel("Title").fill("Draft the launch email");
+  await dialog.getByRole("button", { name: "Priority: No priority" }).click();
+  await page.getByRole("option", { name: "High", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Priority: High" })).toBeVisible();
+  await expect(page).toHaveScreenshot("tasks-new-task.png", { mask: changing(page) });
 });
 
 test("Boards", async ({ page }) => {

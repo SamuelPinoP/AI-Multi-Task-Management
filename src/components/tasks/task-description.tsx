@@ -397,7 +397,8 @@ export function TaskDescription({
         rows={plain ? 3 : 1}
         className={cn(
           "block w-full resize-y rounded-lg bg-transparent text-ink outline-none [field-sizing:content] placeholder:text-muted focus:ring-2 focus:ring-accent/25",
-          variant === "page" ? "text-[0.9375rem] leading-7" : style.body,
+          // 16 px on phones, so iOS doesn't zoom in when it's tapped (#670).
+          variant === "page" ? "text-[0.9375rem] leading-7 max-sm:text-base" : style.body,
           plain && "min-h-24",
         )}
       />

@@ -58,7 +58,8 @@ export function DueDatePicker({
       <PopoverTrigger asChild disabled={disabled}>
         {children}
       </PopoverTrigger>
-      <PopoverContent className="w-60 p-1">
+      {/* No taller than the room in sight: over a phone's keyboard it scrolls (#667). */}
+      <PopoverContent className="max-h-[var(--radix-popover-content-available-height)] w-60 overflow-y-auto p-1">
         {[
           ["Today", dayFromToday(0)],
           ["Tomorrow", dayFromToday(1)],

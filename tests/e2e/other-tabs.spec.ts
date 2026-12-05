@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { accountMenuButton, openAccountMenu, plusTab, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuButton, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 /*
  * Every tab of a browser shares one session cookie, so logging out or in in one tab changes who the others
@@ -39,21 +39,13 @@ function taskPosted(page: Page) {
 test("after logging out in one tab, another still showing the account says so, keeps what was typed and saves nothing in the guest workspace", async ({
   context,
   page,
-  isMobile,
 }) => {
   const account = await signUpAndLogIn(page, "Two tabs");
   const accountId = await sessionUserId(context);
   const other = await context.newPage();
-  // Home's add box on a computer, as the Tasks page has none (#659). On a phone the Tasks page's add box is a sheet
-  // from the + tab (#521), tapped again until the page listens: the tab can answer before the Tasks page has started.
-  await other.goto(isMobile ? "/tasks" : "/");
+  // Home's add box, as the Tasks page has none (#659, #667).
+  await other.goto("/");
   const input = other.getByRole("textbox", { name: "Add a task", exact: true });
-  if (isMobile) {
-    await expect(async () => {
-      if (!(await input.isVisible())) await plusTab(other).click();
-      await expect(input).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 15_000 });
-  }
   const title = uniqueName("Other tab task");
   await input.fill(title);
 

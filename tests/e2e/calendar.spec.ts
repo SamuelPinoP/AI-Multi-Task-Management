@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, uniqueName } from "./helpers";
+import { continueAsGuest, middayTimeZone, uniqueName } from "./helpers";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -90,6 +90,60 @@ test("calendar: Show tasks hides due tasks and is remembered; New event opens on
   today = await openDay(page, isMobile);
   await expect(today.getByRole("button", { name: created, exact: true })).toHaveCount(0);
   await expect(today.getByRole("button", { name: event, exact: true })).toBeVisible();
+});
+
+// #672: a press on a day's number while the page is still starting opens the day once it ends.
+// The number was Radix's PopoverTrigger, which swapped its button for a new one as the page
+// started, and Chrome makes no click from a press that began on a button the page removed. The
+// browser runs where it's midday, so today stays today while the test runs (#615).
+test.describe("calendar: a day pressed while the page starts", () => {
+  const timezoneId = middayTimeZone();
+  test.use({ timezoneId });
+
+  test("opens when the press ends (#672)", async ({ page, isMobile }) => {
+    test.skip(isMobile, "Phones list the selected day under the grid, with no pop-over.");
+    const event = uniqueName("Calendar event");
+    await continueAsGuest(page);
+    // The server draws today in the browser's zone once the browser has sent it.
+    await expect
+      .poll(async () => (await page.context().cookies()).find((cookie) => cookie.name === "tz")?.value)
+      .toBe(encodeURIComponent(timezoneId));
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      const pad = (value: number) => String(value).padStart(2, "0");
+      return {
+        input: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+        label: new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(now),
+      };
+    });
+    expect(
+      (
+        await page.request.post("/api/events", {
+          data: { title: event, startDate: today.input, startTime: "10:00", endDate: "", endTime: "", recurrence: "NONE" },
+        })
+      ).ok(),
+    ).toBe(true);
+
+    // The page's scripts wait for the press, so it starts on the server's HTML, before React wakes the page up.
+    let pressed!: () => void;
+    const scriptsWait = new Promise<void>((resolve) => (pressed = resolve));
+    await page.route(/\/_next\/static\/chunks\/.*\.js(\?|$)/, async (route) => {
+      await scriptsWait;
+      await route.continue();
+    });
+    await page.goto("/events/calendar", { waitUntil: "commit" });
+    const number = page.getByRole("button", { name: new RegExp(`^${today.label}, today, `) });
+    await number.hover();
+    await page.mouse.down();
+    pressed();
+
+    // The page wakes up and loads the day's event while the button is down; letting go is the click.
+    await expect(number).toHaveAccessibleName(`${today.label}, today, 1 item`);
+    await page.mouse.up();
+    const day = page.getByRole("dialog", { name: today.label });
+    await expect(day).toBeVisible();
+    await expect(day.getByRole("button", { name: event, exact: true })).toBeVisible();
+  });
 });
 
 /** How the delete dialog names a day: "Friday, October 23". */
