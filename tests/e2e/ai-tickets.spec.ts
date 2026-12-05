@@ -348,7 +348,7 @@ test("a plain task: the AI's estimate follows its details and opens it as a draf
   await expect(page.getByRole("button", { name: title, exact: true })).toHaveAccessibleDescription("The kitchen sink leaks.");
 });
 
-test("on a computer the draft is a column beside the chat, which stays in use; one draft shows at a time, and Escape closes it (#551)", async ({
+test("on a computer the draft is a column beside the chat, which stays in use; one draft shows at a time, and Escape, Apply and Cancel close it (#551)", async ({
   page,
   isMobile,
 }, testInfo) => {
@@ -412,6 +412,19 @@ test("on a computer the draft is a column beside the chat, which stays in use; o
   await card.getByRole("button", { name: "Apply all 2" }).click();
   await expect(page.getByRole("region", { name: "Applied changes" })).toContainText("Applied 2 changes");
   await expect(draft).toHaveCount(0);
+  await expect(chats).toBeVisible();
+
+  // So does Cancel, which the draft no longer covers. The applied card is no longer "Changes to
+  // apply", so `card` is the new one.
+  const third = uniqueName("E2E Order the cake");
+  await ask(page, calls(["create_task", { title: third, estimate: { size: "15 min", reason: "One order online." } }]));
+  await card.getByRole("button", { name: `Open draft of ${third}` }).click();
+  const thirdDraft = page.getByRole("complementary", { name: third });
+  await expect(thirdDraft).toContainText("15 min");
+  await expect(chats).toBeHidden();
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Conversation" }).getByText("Cancelled. Nothing was changed.")).toBeVisible();
+  await expect(thirdDraft).toHaveCount(0);
   await expect(chats).toBeVisible();
 });
 
