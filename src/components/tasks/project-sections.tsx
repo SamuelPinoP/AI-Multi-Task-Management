@@ -294,7 +294,7 @@ function SectionMenu({
   className: string;
   iconClassName?: string;
 }) {
-  // New task and Rename put the keyboard somewhere else (the add box, the name field), so they run once the
+  // New task and Rename put the keyboard somewhere else (the New task pop-up, the name field), so they run once the
   // menu has closed and given up the keyboard, instead of the menu then taking it back to ⋯.
   const afterClose = useRef<(() => void) | null>(null);
   return (
@@ -753,7 +753,7 @@ export function SectionBlock({
   onToggleFold: () => void;
   phone: boolean;
   actions: SectionActions;
-  /** The add box with this project and section picked. */
+  /** The New task pop-up with this project and section picked (#667). */
   onNewTask: () => void;
   dropDisabled: boolean;
   emptyText: string;
