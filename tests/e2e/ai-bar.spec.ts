@@ -191,10 +191,11 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Escape");
     await expect(chat(page)).toHaveCount(0);
 
-    // From a text field too, like Ctrl K.
+    // From a text field too, like Ctrl K: the Tasks page's search, its only one since the add box went (#659).
     await page.goto("/tasks");
-    const add = page.getByRole("main").getByRole("textbox").first();
-    await add.focus();
+    const search = page.getByRole("main").getByRole("searchbox", { name: "Search tasks" });
+    await search.focus();
+    await expect(search).toBeFocused();
     await openWithShortcut(page);
     await expect(chatBox(page)).toBeFocused();
     await page.keyboard.type("Hello there, is anything due this week for the launch website?");
