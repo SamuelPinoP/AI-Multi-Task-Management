@@ -2,7 +2,7 @@
 
 import { CalendarDays, Flag, FolderInput, Info, Plus, Tag, UserRound, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DueDatePicker } from "@/components/tasks/due-date-picker";
 import { LabelPicker } from "@/components/tasks/label-picker";
 import { loadLabels, scopeKeyFor, useLabels } from "@/components/tasks/label-store";
@@ -10,15 +10,13 @@ import { loadProjectMembers } from "@/components/tasks/load-members";
 import { MemberAvatar } from "@/components/tasks/member-avatar";
 import { PropertyPicker } from "@/components/tasks/property-picker";
 import type { Member } from "@/components/tasks/types";
-import { uiPrimaryButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { isPressingPriority, PRIORITY_MENU_ORDER, priorityLabels, type Priority } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
 import { parseQuickAdd, type QuickAddKind, type QuickAddResult } from "@/lib/quick-add-parse";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
-import { sectionColorStyle, type Section } from "@/lib/sections";
-import { notifyWorkspaceChanged, openGuestSignupFor, openNewTask, type NewTaskDraft } from "@/lib/workspace-events";
+import { notifyWorkspaceChanged, openGuestSignupFor } from "@/lib/workspace-events";
 
 export const QUICK_ADD_INPUT_ID = "quick-add-input";
 
@@ -36,33 +34,18 @@ type QuickAddProps = {
   successMessage?: string;
   /** Where the toast's Edit action goes for the new item. */
   editHref?: (id: string) => string;
-  /**
-   * "box" (default) is a rounded box with icon buttons. "sheet" fills the Tasks page's add sheet on
-   * phones (#521, design 2A): a big field, the buttons as named chips, then More details and Add task.
-   */
-  variant?: "box" | "sheet";
-  /** A project picked from the start, as a project's + picks it: "" for no project. */
-  initialProjectId?: string;
-  /** A section of that project picked from the start, as a section's "New task in …" picks it (#650). */
-  initialSectionId?: string;
-  /** The sheet's More details handed what was typed to the full New task form, so the sheet can close. */
-  onMoreDetails?: () => void;
 };
 
-type ProjectOption = { id: string; name: string; color: string | null; sections?: Section[] };
+type ProjectOption = { id: string; name: string; color: string | null };
 type ProjectListItem = ProjectOption & { status?: string };
 
 const TASKS_ENDPOINT = "/api/tasks";
 
 /** Values picked with the quick add's buttons (#362); they win over typed codes. An empty string means "none". */
-type Picked = { dueDate?: string; projectId?: string; sectionId?: string; priority?: Priority; assigneeId?: string; labelIds?: string[] };
+type Picked = { dueDate?: string; projectId?: string; priority?: Priority; assigneeId?: string; labelIds?: string[] };
 
 const pickerClass =
   "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-4 [&_svg]:w-4";
-
-/** The sheet's buttons (#521): named chips a thumb can hit, 36px tall. */
-const sheetPickerClass =
-  "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-sm font-semibold text-muted outline-none transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent [&_svg]:h-3.75 [&_svg]:w-3.75 [&_svg]:shrink-0";
 
 /** A button that puts the cursor in the page's quick add, for empty states that say "Add a task". */
 export function QuickAddFocusButton({ className, children }: { className?: string; children: ReactNode }) {
@@ -81,7 +64,7 @@ async function fetchTaskProjects(): Promise<ProjectOption[]> {
     const projects = (await response.json()) as ProjectListItem[];
     return projects
       .filter((project) => project.status !== "ARCHIVED")
-      .map(({ id, name, color, sections }) => ({ id, name, color, sections }));
+      .map(({ id, name, color }) => ({ id, name, color }));
   } catch {
     return [];
   }
@@ -93,8 +76,7 @@ function formatDueChip(value: string) {
 }
 
 /**
- * One-line capture (Home, Projects, Notes, and the Tasks page's add sheet on phones): type and press
- * Enter. Creates a task by default.
+ * One-line capture (Home, Projects and Notes): type and press Enter. Creates a task by default.
  *
  * For tasks it reads natural language (SMART-01): "Draft slides fri #Capstone !high @Dana"
  * shows chips for the due date, project, priority and assignee before saving.
@@ -108,14 +90,9 @@ export function QuickAdd({
   successMessage = "Task added",
   editHref = (id) => `/tasks/${id}`,
   quiet = false,
-  variant = "box",
-  initialProjectId,
-  initialSectionId,
-  onMoreDetails,
 }: QuickAddProps = {}) {
   const router = useRouter();
   const smart = endpoint === TASKS_ENDPOINT && field === "title";
-  const sheet = variant === "sheet";
   const detailsId = QUICK_ADD_INPUT_ID + "-details";
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
@@ -123,9 +100,7 @@ export function QuickAdd({
   const [ignore, setIgnore] = useState<ReadonlySet<QuickAddKind>>(new Set());
   const [projects, setProjects] = useState<ProjectOption[] | undefined>(undefined);
   const [members, setMembers] = useState<{ projectId: string; list: Member[] } | null>(null);
-  const [picked, setPicked] = useState<Picked>(() =>
-    initialProjectId !== undefined ? { projectId: initialProjectId, ...(initialProjectId && initialSectionId ? { sectionId: initialSectionId } : {}) } : {},
-  );
+  const [picked, setPicked] = useState<Picked>({});
   const allLabels = useLabels();
   const projectsRequest = useRef<Promise<ProjectOption[]> | null>(null);
 
@@ -188,8 +163,6 @@ export function QuickAdd({
             ...(dueDate ? { dueDate } : {}),
             ...((picked.priority ?? result.priority) ? { priority: picked.priority ?? result.priority } : {}),
             ...(project ? { projectId: project } : {}),
-            // A section's + picked it (#650); it only counts in its own project.
-            ...(project && picked.sectionId && project === picked.projectId ? { sectionId: picked.sectionId } : {}),
             ...(project && assignee ? { assigneeId: assignee } : {}),
             ...(picked.labelIds?.length ? { labelIds: picked.labelIds } : {}),
           }
@@ -225,38 +198,10 @@ export function QuickAdd({
     }
   }
 
-  // Opened in a project, the sheet names it as soon as the projects load.
-  const loadOnOpen = useEffectEvent(() => {
-    if (initialProjectId) void loadProjects();
-  });
-  useEffect(() => loadOnOpen(), []);
-
-  /** The sheet's More details: the full New task form, starting from what's typed and picked here (#521), the section too (#652). */
-  function moreDetails() {
-    const result = smart ? parse(text.trim()) : null;
-    const project = picked.projectId !== undefined ? picked.projectId : result?.project?.id;
-    const draft: NewTaskDraft = {
-      title: result?.title ?? text.trim(),
-      dueDate: (picked.dueDate !== undefined ? picked.dueDate : result?.dueDate) || undefined,
-      priority: picked.priority ?? result?.priority ?? undefined,
-      projectId: project || undefined,
-      sectionId: project && picked.sectionId && project === picked.projectId ? picked.sectionId : undefined,
-      assigneeId: project ? (picked.assigneeId ?? (project === result?.project?.id ? result?.assignee?.id : undefined)) : undefined,
-      labelIds: picked.labelIds,
-    };
-    setText("");
-    setIgnore(new Set());
-    setPicked({});
-    onMoreDetails?.();
-    openNewTask(draft);
-  }
-
-  /** A picker button: an icon with a tooltip in the box, a named chip in the sheet. */
+  /** A picker button: an icon, named by its tooltip. */
   function pickerButton(name: string, active: unknown) {
-    if (sheet) return { className: cn(sheetPickerClass, Boolean(active) && "border-accent bg-accent-soft text-accent") };
     return { "aria-label": name, title: name, className: cn(pickerClass, Boolean(active) && "text-accent") };
   }
-  const pickerName = (name: string) => (sheet ? <span>{name}</span> : null);
 
   function keepAsText(kind: QuickAddKind) {
     setIgnore((current) => new Set(current).add(kind));
@@ -281,15 +226,6 @@ export function QuickAdd({
       // An id whose project hasn't loaded yet shows "…", not "No project".
       value: pickedProject?.name ?? (picked.projectId ? "…" : "No project"),
       icon: <span aria-hidden="true" className="h-2 w-2 rounded-[3px]" style={{ backgroundColor: pickedProject ? projectColor(pickedProject) : "transparent" }} />,
-    });
-  }
-  const pickedSection = picked.sectionId ? pickedProject?.sections?.find((section) => section.id === picked.sectionId) : undefined;
-  if (picked.sectionId && picked.projectId) {
-    pickedChips.push({
-      key: "sectionId",
-      name: "Section",
-      value: pickedSection?.name ?? "…",
-      icon: <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ backgroundColor: pickedSection ? sectionColorStyle(pickedSection.color).color : "transparent" }} />,
     });
   }
   if (picked.priority) {
@@ -355,16 +291,11 @@ export function QuickAdd({
     <form
       onSubmit={handleSubmit}
       // One minmax(0, 1fr) column: an auto column would grow to the row's one-line width and widen the page on phones (#288).
-      className={cn(
-        "grid grid-cols-[minmax(0,1fr)] transition-colors",
-        sheet
-          ? "gap-3"
-          : "gap-2 rounded-xl border border-line bg-surface px-3 py-2 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft",
-      )}
+      className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border border-line bg-surface px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft"
     >
-      {/* On phones the buttons take a row of their own, so the text keeps the full width. The sheet stacks them. */}
-      <div className={sheet ? "grid grid-cols-[minmax(0,1fr)] gap-3" : "flex flex-wrap items-center gap-x-2.5 gap-y-1"}>
-        {sheet ? null : <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />}
+      {/* On phones the buttons take a row of their own, so the text keeps the full width. */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
         <label htmlFor={QUICK_ADD_INPUT_ID} className="sr-only">
           {label}
         </label>
@@ -381,23 +312,19 @@ export function QuickAdd({
           maxLength={TASK_TITLE_MAX}
           autoComplete="off"
           aria-describedby={smart ? detailsId : undefined}
-          className={cn(
-            "min-w-0 bg-transparent text-ink outline-none placeholder:text-muted",
-            sheet ? "h-11 w-full px-0.5 text-[1.0625rem]" : "flex-1 py-1 text-sm",
-          )}
+          className="min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none placeholder:text-muted"
         />
         {smart ? (
           // Buttons that open the same pickers as the task page (#362, design 1B); typed codes keep working.
           <div
             role="group"
             aria-label="Task details"
-            className={sheet ? "-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]" : "flex shrink-0 items-center max-sm:w-full max-sm:pl-4.5"}
+            className="flex shrink-0 items-center max-sm:w-full max-sm:pl-4.5"
             onFocus={() => void loadProjects()}
           >
             <DueDatePicker value={picked.dueDate ?? parsed?.dueDate ?? ""} onChange={(key) => pick({ dueDate: key ?? "" })}>
               <button type="button" {...pickerButton("Due date", picked.dueDate)}>
                 <CalendarDays aria-hidden="true" />
-                {pickerName("Due date")}
               </button>
             </DueDatePicker>
             <PropertyPicker
@@ -413,11 +340,10 @@ export function QuickAdd({
                 })),
               ]}
               emptyText={projects ? "No project matches." : "Loading projects…"}
-              onSelect={(id) => pick({ projectId: id, sectionId: undefined, assigneeId: undefined, labelIds: undefined })}
+              onSelect={(id) => pick({ projectId: id, assigneeId: undefined, labelIds: undefined })}
             >
               <button type="button" onClick={() => void loadProjects()} {...pickerButton("Project", picked.projectId)}>
                 <FolderInput aria-hidden="true" />
-                {pickerName("Project")}
               </button>
             </PropertyPicker>
             <PropertyPicker
@@ -429,7 +355,6 @@ export function QuickAdd({
             >
               <button type="button" {...pickerButton("Priority", picked.priority)}>
                 <Flag aria-hidden="true" />
-                {pickerName("Priority")}
               </button>
             </PropertyPicker>
             <PropertyPicker
@@ -449,7 +374,6 @@ export function QuickAdd({
             >
               <button type="button" {...pickerButton("Assignee", picked.assigneeId)}>
                 <UserRound aria-hidden="true" />
-                {pickerName("Assignee")}
               </button>
             </PropertyPicker>
             <LabelPicker
@@ -460,15 +384,14 @@ export function QuickAdd({
             >
               <button type="button" onClick={() => void loadLabels()} {...pickerButton("Labels", picked.labelIds?.length)}>
                 <Tag aria-hidden="true" />
-                {pickerName("Labels")}
               </button>
             </LabelPicker>
           </div>
         ) : null}
-        {sheet ? null : <kbd className="hidden rounded border border-line px-1.5 font-mono text-2xs text-muted sm:inline">Enter</kbd>}
+        <kbd className="hidden rounded border border-line px-1.5 font-mono text-2xs text-muted sm:inline">Enter</kbd>
       </div>
       {smart ? (
-        <div id={detailsId} aria-live="polite" className={cn("flex flex-wrap items-center gap-1.5", !sheet && "pl-6", !showDetails && "hidden")}>
+        <div id={detailsId} aria-live="polite" className={cn("flex flex-wrap items-center gap-1.5 pl-6", !showDetails && "hidden")}>
           {showDetails ? (
             <>
               {pickedChips.length ? (
@@ -482,8 +405,7 @@ export function QuickAdd({
                       </span>
                       <button
                         type="button"
-                        // A section belongs to its project, so clearing the project clears it too (#650).
-                        onClick={() => setPicked((current) => ({ ...current, [chip.key]: undefined, ...(chip.key === "projectId" ? { sectionId: undefined } : {}) }))}
+                        onClick={() => setPicked((current) => ({ ...current, [chip.key]: undefined }))}
                         aria-label={`Clear ${chip.name.toLowerCase()}`}
                         title={`Clear ${chip.name.toLowerCase()}`}
                         className="rounded-full p-1 text-muted hover:bg-surface-hover hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
@@ -530,21 +452,6 @@ export function QuickAdd({
               ))}
             </>
           ) : null}
-        </div>
-      ) : null}
-      {sheet ? (
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={moreDetails}
-            className="-ml-1 rounded-lg px-1 py-2.5 text-[0.9375rem] font-semibold text-accent outline-none hover:underline focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            More details
-          </button>
-          <span aria-hidden="true" className="flex-1" />
-          <button type="submit" disabled={!text.trim() || saving} className={cn(uiPrimaryButtonClass, "h-11 px-4.5 text-[0.9375rem]")}>
-            Add task
-          </button>
         </div>
       ) : null}
     </form>

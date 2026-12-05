@@ -56,11 +56,11 @@ test("every visible field on the main pages uses at least 16px text on phones", 
   for (const path of ["/tasks", "/notes", "/projects", "/goals"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
-    // On phones the Tasks page's search and add box open from buttons (#521).
+    // On phones the Tasks page's search opens from its button (#521), and the + opens the New task pop-up (#667).
     if (path === "/tasks") {
       await page.getByRole("button", { name: "Search tasks" }).click();
       await plusTab(page).click();
-      await expect(page.getByRole("dialog", { name: "Add a task" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
     }
     const fields = await visibleFieldSizes(page);
     checked += fields.length;

@@ -216,15 +216,16 @@ test("on a phone: sections are set up in a sheet, a section's ⋯ adds a task in
   const security = band.getByRole("region", { name: "Security" });
   await expect(security).toContainText("No tasks yet. Use ⋯ to add one.");
 
-  // A section's ⋯ adds a task in it, from the add sheet.
+  // A section's ⋯ adds a task in it, in the New task pop-up (#667).
   await security.getByRole("button", { name: "More for Security" }).click();
   await page.getByRole("menuitem", { name: "New task in Security" }).click();
-  const input = page.getByRole("textbox", { name: "Add a task", exact: true });
-  await expect(input).toBeFocused();
-  await expect(page.getByRole("list", { name: "Details you picked" })).toContainText("Security");
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await expect(dialog.getByLabel("Title")).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Section: Security" })).toBeVisible();
   const added = uniqueName("Added in Security");
-  await input.fill(added);
-  await input.press("Enter");
+  await dialog.getByLabel("Title").fill(added);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toBeHidden();
   await expect(security.getByRole("button", { name: added, exact: true })).toBeVisible();
 
   // Holding a task selects it; the selection bar's Project menu starts with the project's sections.
@@ -238,7 +239,7 @@ test("on a phone: sections are set up in a sheet, a section's ⋯ adds a task in
   await expect(security.getByRole("button", { name: loose, exact: true })).toBeVisible();
 });
 
-test("on a phone: the add sheet's More details keeps the section it started in, and the task lands there", async ({ page, isMobile }) => {
+test("on a phone: a section's New task pop-up starts in the project and the section, and a long project name gives way", async ({ page, isMobile }) => {
   test.skip(!isMobile, "Phones only; new-task-popup.spec.ts picks a section on a computer.");
   await continueAsGuest(page);
   // A long name: the pop-up's header shortens it, so the section and "New task" stay on screen (#652).
@@ -247,17 +248,11 @@ test("on a phone: the add sheet's More details keeps the section it started in, 
   await page.goto("/tasks");
   const security = page.getByRole("region", { name: project.name }).getByRole("region", { name: "Security" });
 
-  // A section's ⋯ → New task in Security, a title, then More details.
+  // A section's ⋯ → New task in Security opens the New task pop-up in the project and in Security (#667).
   await security.getByRole("button", { name: "More for Security" }).click();
   await page.getByRole("menuitem", { name: "New task in Security" }).click();
-  const sheet = page.getByRole("dialog", { name: "Add a task" });
-  const title = uniqueName("Detailed in Security");
-  await sheet.getByRole("textbox", { name: "Add a task", exact: true }).fill(title);
-  await sheet.getByRole("button", { name: "More details" }).click();
-
-  // The New task pop-up starts in the project and in Security.
   const dialog = page.getByRole("dialog", { name: "New task" });
-  await expect(dialog.getByLabel("Title")).toHaveValue(title);
+  await expect(dialog.getByLabel("Title")).toBeFocused();
   await expect(dialog.getByRole("button", { name: `Project: ${project.name}` })).toBeVisible();
   const section = dialog.getByRole("button", { name: "Section: Security" });
   await expect(section).toBeVisible();
@@ -267,9 +262,4 @@ test("on a phone: the add sheet's More details keeps the section it started in, 
   expect(await section.locator(".truncate").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
   const heading = (await dialog.getByRole("heading", { name: "New task" }).boundingBox())!;
   expect(heading.x + heading.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-
-  // Create task puts it in Security.
-  await dialog.getByRole("button", { name: "Create task" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(security.getByRole("button", { name: title, exact: true })).toBeVisible();
 });

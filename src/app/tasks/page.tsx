@@ -24,7 +24,8 @@
  * Phones (#521, design 2A, below 640px): the title shares its line with a search button and Filter,
  * which opens "Filter and sort" as a sheet; the tabs sit under it. Each task is two lines
  * (`TaskRowPhone`), with a circle to mark it done; pressing and holding selects. The bottom bar's +
- * and a project's or section's "New task in …" open the add box as a sheet.
+ * and a project's or section's "New task in …" open the New task pop-up, a sheet over the keyboard
+ * on a phone (#667).
  */
 
 import {
@@ -44,7 +45,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { QuickAdd } from "@/components/home/quick-add";
 import { BulkBar, type BulkNames } from "@/components/tasks/bulk-bar";
 import { loadLabels, useLabels } from "@/components/tasks/label-store";
 import { PriorityBadge } from "@/components/tasks/priority-badge";
@@ -74,7 +74,6 @@ import type { Project, Task, TaskInput, TaskStatus } from "@/components/tasks/ty
 import { uiButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { daysFrom } from "@/lib/home-summary";
@@ -89,16 +88,7 @@ import { TASK_ORDER_KEY } from "@/lib/task-order";
 import { topLevelTasks } from "@/lib/task-relations";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
 import { usePhoneLayout } from "@/lib/use-phone-layout";
-import {
-  notifyWorkspaceChanged,
-  openNewProject,
-  openNewTask,
-  PHONE_LAYOUT_QUERY,
-  QUICK_ADD_IN_PROJECT_EVENT,
-  quickAddInProject,
-  TASK_CREATED_EVENT,
-  type QuickAddTarget,
-} from "@/lib/workspace-events";
+import { notifyWorkspaceChanged, openNewProject, openNewTask, TASK_CREATED_EVENT } from "@/lib/workspace-events";
 
 /** A project from /api/projects, with the caller's access. */
 type ProjectItem = Project & { status?: string; updatedAt?: string };
@@ -209,28 +199,19 @@ export default function TasksPage() {
   const [deleting, setDeleting] = useState(false);
   const linkedRowRef = useRef<HTMLLIElement | null>(null);
 
-  // Phones (#521): the search field opens from its button, and Filter and the add box are sheets.
+  // Phones (#521): the search field opens from its button, and Filter is a sheet.
   const phone = usePhoneLayout();
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [addSheet, setAddSheet] = useState<QuickAddTarget | null>(null);
 
-  // The bottom bar's +, a project's "New task in …" and a section's start a task in that project and section: in the
-  // add box as a sheet on a phone, in the New task pop-up on wider screens, where the page has no add box (#659).
-  const startTask = useEffectEvent((target: QuickAddTarget | undefined) => {
-    const projectId = target?.projectId;
-    const sectionId = target?.sectionId;
-    if (window.matchMedia(PHONE_LAYOUT_QUERY).matches) setAddSheet({ projectId, sectionId });
-    else openNewTask({ projectId: projectId || undefined, sectionId: (projectId && sectionId) || undefined });
-  });
-  useEffect(() => {
-    const listener = (event: Event) => startTask((event as CustomEvent<QuickAddTarget>).detail);
-    window.addEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
-    return () => window.removeEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
-  }, []);
+  // A project's "New task in …" and a section's open the New task pop-up in that project and section, on every screen
+  // (#659, #667). "" is no project.
+  function startTask(projectId: string, sectionId?: string) {
+    openNewTask({ projectId: projectId || undefined, sectionId: (projectId && sectionId) || undefined });
+  }
   // "New task in …" in a band's ⋯ starts the task once the menu has closed, so the menu doesn't take the keyboard back.
-  const pendingAdd = useRef<QuickAddTarget | null>(null);
+  const pendingAdd = useRef<string | null>(null);
 
   // Sections (#650): their changes, and dragging tasks into them on a computer.
   const sectionActions = useSectionActions(projects, setProjects, () => void fetchTasks(false));
@@ -919,17 +900,17 @@ export default function TasksPage() {
                         <DropdownMenuContent
                           align="end"
                           onCloseAutoFocus={(event) => {
-                            const target = pendingAdd.current;
-                            if (!target) return;
+                            const projectId = pendingAdd.current;
+                            if (projectId === null) return;
                             pendingAdd.current = null;
                             event.preventDefault();
-                            quickAddInProject(target.projectId, target.sectionId);
+                            startTask(projectId);
                           }}
                         >
-                          {/* A task in this band's project: the New task pop-up on a computer (#659), the add sheet on a phone (#521). */}
+                          {/* A task in this band's project, in the New task pop-up (#659, #667). */}
                           <DropdownMenuItem
                             onSelect={() => {
-                              pendingAdd.current = { projectId: group.projectId ?? "" };
+                              pendingAdd.current = group.projectId ?? "";
                             }}
                           >
                             <Plus />
@@ -991,7 +972,7 @@ export default function TasksPage() {
                               onToggleFold={() => setFoldedSections((current) => toggled(current, part.section.id))}
                               phone={phone}
                               actions={sectionActions}
-                              onNewTask={() => quickAddInProject(group.projectId ?? "", part.section.id)}
+                              onNewTask={() => startTask(group.projectId ?? "", part.section.id)}
                               dropDisabled={dropDisabled}
                               emptyText={`${allDone ? "Everything here is done." : "No tasks yet."} ${phone ? "Use ⋯ to add one." : "Drag tasks here, or add one with +."}`}
                             >
@@ -1068,7 +1049,7 @@ export default function TasksPage() {
         </div>
       ) : null}
 
-      {/* Phones (#521): Filter and sort as a sheet of chips, and the add box as a sheet. */}
+      {/* Phones (#521): Filter and sort as a sheet of chips. */}
       <TaskFilterSheet
         open={filterSheetOpen}
         onOpenChange={setFilterSheetOpen}
@@ -1082,24 +1063,6 @@ export default function TasksPage() {
         labels={labels ?? []}
         resultCount={visibleTasks.length}
       />
-      <Sheet open={addSheet !== null} onOpenChange={(open) => (open ? undefined : setAddSheet(null))}>
-        <SheetContent side="bottom" hideClose aria-describedby={undefined} className="gap-1 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2">
-          <span aria-hidden="true" className="mx-auto mb-1 h-1 w-9 shrink-0 rounded-full bg-line" />
-          <SheetTitle className="sr-only">Add a task</SheetTitle>
-          {addSheet ? (
-            <QuickAdd
-              variant="sheet"
-              initialProjectId={addSheet.projectId}
-              initialSectionId={addSheet.sectionId}
-              onAdded={() => {
-                setAddSheet(null);
-                void fetchTasks(false);
-              }}
-              onMoreDetails={() => setAddSheet(null)}
-            />
-          ) : null}
-        </SheetContent>
-      </Sheet>
 
       <ConfirmDialog
         open={confirmBulkDelete}
