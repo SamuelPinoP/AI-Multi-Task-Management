@@ -51,7 +51,7 @@ test("tasks: one band per project, no project first, then by priority", async ({
   await expect(cards.nth(0).getByRole("button", { name: loose, exact: true })).toBeVisible();
 });
 
-test("a band's ⋯ starts a task in its project from the add box, and a band folds (#520)", async ({ page }) => {
+test("a band's ⋯ starts a task in its project, and a band folds (#520)", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   const post = async <T>(url: string, data: Record<string, unknown>) => (await (await page.request.post(url, { data })).json()) as T;
   const project = await post<{ id: string; name: string }>("/api/projects", { name: uniqueName("Band project") });
@@ -59,21 +59,29 @@ test("a band's ⋯ starts a task in its project from the add box, and a band fol
   await post("/api/tasks", { title: first, projectId: project.id });
   await page.goto("/tasks");
 
-  // ⋯ → New task in … puts the cursor in the add box with the project picked; Enter adds the task to the band. It was
-  // a + in the band's bar until New section and New project took its place (#650); on a phone the add box opens as a
-  // sheet (#521).
+  // ⋯ → New task in … starts a task with the project picked, which lands in the band: in the New task pop-up on a
+  // computer, where the page has no add box (#659), and in the add box as a sheet on a phone (#521). It was a + in the
+  // band's bar until New section and New project took its place (#650).
   const band = page.getByRole("region", { name: project.name });
   await expect(band.getByRole("button", { name: `New task in ${project.name}` })).toHaveCount(0);
   await band.getByRole("button", { name: `More for ${project.name}` }).click();
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem").first()).toHaveText(`New task in ${project.name}`);
   await menu.getByRole("menuitem", { name: `New task in ${project.name}` }).click();
-  const input = page.getByRole("textbox", { name: "Add a task", exact: true });
-  await expect(input).toBeFocused();
-  await expect(page.getByRole("list", { name: "Details you picked" })).toContainText(project.name);
   const second = uniqueName("Added from the band");
-  await input.fill(second);
-  await input.press("Enter");
+  if (isMobile) {
+    const input = page.getByRole("dialog", { name: "Add a task" }).getByRole("textbox", { name: "Add a task", exact: true });
+    await expect(input).toBeFocused();
+    await expect(page.getByRole("list", { name: "Details you picked" })).toContainText(project.name);
+    await input.fill(second);
+    await input.press("Enter");
+  } else {
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await expect(dialog.getByRole("button", { name: `Project: ${project.name}` })).toBeVisible();
+    await dialog.getByLabel("Title").fill(second);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await expect(dialog).toBeHidden();
+  }
   await expect(band.getByRole("button", { name: second, exact: true })).toBeVisible();
 
   // Folding a band hides its tasks, not the band.
@@ -93,7 +101,10 @@ test("notes: a project link opens the Notes page filtered to it", async ({ page 
   await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("none");
 });
 
-test("a long project name truncates in its band, and the quick add's text keeps its width on phones", async ({ page, isMobile }) => {
+test("a long project name truncates in its band, the first band starts right under the header, and the add sheet's text keeps its width", async ({
+  page,
+  isMobile,
+}) => {
   await continueAsGuest(page);
   const post = async <T>(url: string, data: Record<string, unknown>) => (await (await page.request.post(url, { data })).json()) as T;
   const project = await post<{ id: string; name: string }>("/api/projects", { name: uniqueName("A project with a rather long name for a phone screen"), priority: "HIGH" });
@@ -111,19 +122,22 @@ test("a long project name truncates in its band, and the quick add's text keeps 
     expect(box!.x + box!.width, control).toBeLessThanOrEqual(width);
   }
 
+  // Nothing sits between the header and the first band: the add box that did on a computer is gone (#659).
+  const header = await page.locator("#main-content header", { has: page.getByRole("heading", { name: "Tasks", level: 1 }) }).boundingBox();
+  const firstBand = await page.locator("#main-content section[aria-labelledby^='group-']").first().boundingBox();
+  expect(header && firstBand).toBeTruthy();
+  expect(Math.abs(firstBand!.y - (header!.y + header!.height))).toBeLessThan(1);
+  await expect(page.getByRole("textbox", { name: "Add a task", exact: true })).toHaveCount(0);
+
   // On phones the add box is a sheet from the + tab, whose buttons sit under the text, which keeps most of the width.
   if (isMobile) {
     await plusTab(page).click();
     await expect(page.getByRole("dialog", { name: "Add a task" })).toBeVisible();
     await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
-  }
-  const input = await page.getByRole("textbox", { name: "Add a task", exact: true }).boundingBox();
-  const details = await page.getByRole("group", { name: "Task details" }).boundingBox();
-  expect(input && details).toBeTruthy();
-  if (isMobile) {
+    const input = await page.getByRole("textbox", { name: "Add a task", exact: true }).boundingBox();
+    const details = await page.getByRole("group", { name: "Task details" }).boundingBox();
+    expect(input && details).toBeTruthy();
     expect(details!.y).toBeGreaterThanOrEqual(input!.y + input!.height - 1);
     expect(input!.width).toBeGreaterThan(250);
-  } else {
-    expect(Math.abs(details!.y + details!.height / 2 - (input!.y + input!.height / 2))).toBeLessThan(6);
   }
 });

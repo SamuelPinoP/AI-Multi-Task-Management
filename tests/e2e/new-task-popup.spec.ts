@@ -178,7 +178,8 @@ test("New task: a click outside closes the open picker first, then the pop-up", 
 test("quick add: its buttons set the details, and win over typed codes", async ({ page }) => {
   await continueAsGuest(page);
   const title = uniqueName("Buttons task");
-  await page.goto("/tasks");
+  // Home's quick add: the Tasks page has none on a computer (#659).
+  await page.goto("/");
   const input = page.getByLabel("Add a task", { exact: true });
   await input.fill(`${title} !low`);
   const details = page.getByRole("group", { name: "Task details" });

@@ -44,9 +44,9 @@ test("after logging out in one tab, another still showing the account says so, k
   const account = await signUpAndLogIn(page, "Two tabs");
   const accountId = await sessionUserId(context);
   const other = await context.newPage();
-  await other.goto("/tasks");
-  // On a phone the add box is a sheet from the + tab (#521), tapped again until the page listens: the tab
-  // can answer before the Tasks page has started.
+  // Home's add box on a computer, as the Tasks page has none (#659). On a phone the Tasks page's add box is a sheet
+  // from the + tab (#521), tapped again until the page listens: the tab can answer before the Tasks page has started.
+  await other.goto(isMobile ? "/tasks" : "/");
   const input = other.getByRole("textbox", { name: "Add a task", exact: true });
   if (isMobile) {
     await expect(async () => {

@@ -18,7 +18,7 @@ import { projectColor } from "@/lib/project-color";
 import { parseQuickAdd, type QuickAddKind, type QuickAddResult } from "@/lib/quick-add-parse";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
 import { sectionColorStyle, type Section } from "@/lib/sections";
-import { notifyWorkspaceChanged, openGuestSignupFor, openNewTask, QUICK_ADD_IN_PROJECT_EVENT, type NewTaskDraft, type QuickAddTarget } from "@/lib/workspace-events";
+import { notifyWorkspaceChanged, openGuestSignupFor, openNewTask, type NewTaskDraft } from "@/lib/workspace-events";
 
 export const QUICK_ADD_INPUT_ID = "quick-add-input";
 
@@ -37,14 +37,10 @@ type QuickAddProps = {
   /** Where the toast's Edit action goes for the new item. */
   editHref?: (id: string) => string;
   /**
-   * "box" (default) is a rounded box with icon buttons. "row" is the Tasks page's full-width row
-   * (#520), whose buttons say what they are from 640px, so "Due date" isn't mistaken for a calendar.
-   * "sheet" fills the phone's add sheet (#521, design 2A): a big field, the buttons as named chips,
-   * then More details and Add task.
+   * "box" (default) is a rounded box with icon buttons. "sheet" fills the Tasks page's add sheet on
+   * phones (#521, design 2A): a big field, the buttons as named chips, then More details and Add task.
    */
-  variant?: "box" | "row" | "sheet";
-  /** The field's id; a page with two quick adds (the Tasks page's row and its phone sheet) gives each its own. */
-  inputId?: string;
+  variant?: "box" | "sheet";
   /** A project picked from the start, as a project's + picks it: "" for no project. */
   initialProjectId?: string;
   /** A section of that project picked from the start, as a section's "New task in …" picks it (#650). */
@@ -63,10 +59,6 @@ type Picked = { dueDate?: string; projectId?: string; sectionId?: string; priori
 
 const pickerClass =
   "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-4 [&_svg]:w-4";
-
-/** The row's buttons: an icon on phones, the icon and its name from 640px. */
-const namedPickerClass =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[0.8125rem] font-medium text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent max-sm:w-8 max-sm:px-0 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0";
 
 /** The sheet's buttons (#521): named chips a thumb can hit, 36px tall. */
 const sheetPickerClass =
@@ -101,7 +93,8 @@ function formatDueChip(value: string) {
 }
 
 /**
- * One-line capture (Home, Tasks, Projects, Notes): type and press Enter. Creates a task by default.
+ * One-line capture (Home, Projects, Notes, and the Tasks page's add sheet on phones): type and press
+ * Enter. Creates a task by default.
  *
  * For tasks it reads natural language (SMART-01): "Draft slides fri #Capstone !high @Dana"
  * shows chips for the due date, project, priority and assignee before saving.
@@ -116,16 +109,14 @@ export function QuickAdd({
   editHref = (id) => `/tasks/${id}`,
   quiet = false,
   variant = "box",
-  inputId = QUICK_ADD_INPUT_ID,
   initialProjectId,
   initialSectionId,
   onMoreDetails,
 }: QuickAddProps = {}) {
   const router = useRouter();
   const smart = endpoint === TASKS_ENDPOINT && field === "title";
-  const named = variant === "row";
   const sheet = variant === "sheet";
-  const detailsId = inputId + "-details";
+  const detailsId = QUICK_ADD_INPUT_ID + "-details";
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -234,31 +225,6 @@ export function QuickAdd({
     }
   }
 
-  // A project's "New task in …" on the Tasks page picks that project here, and a section's + its section too (#650),
-  // and puts the cursor in the box (#520). A box that's hidden, as the Tasks page's row is on phones, where the page
-  // opens its sheet instead (#521), leaves it alone.
-  const startInProject = useEffectEvent((target: QuickAddTarget | undefined) => {
-    const input = inputRef.current;
-    if (!input?.checkVisibility()) return;
-    // A section added since the projects loaded needs them again, for its name on the chip.
-    const sectionId = target?.sectionId;
-    if (sectionId && projects && !projects.some((project) => project.sections?.some((section) => section.id === sectionId))) {
-      projectsRequest.current = null;
-    }
-    void loadProjects();
-    const projectId = target?.projectId;
-    if (projectId !== undefined) {
-      setPicked((current) => ({ ...current, projectId, sectionId: (projectId && target?.sectionId) || undefined, assigneeId: undefined, labelIds: undefined }));
-    }
-    input.focus();
-  });
-  useEffect(() => {
-    if (!smart) return;
-    const listener = (event: Event) => startInProject((event as CustomEvent<QuickAddTarget>).detail);
-    window.addEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
-    return () => window.removeEventListener(QUICK_ADD_IN_PROJECT_EVENT, listener);
-  }, [smart]);
-
   // Opened in a project, the sheet names it as soon as the projects load.
   const loadOnOpen = useEffectEvent(() => {
     if (initialProjectId) void loadProjects();
@@ -285,14 +251,12 @@ export function QuickAdd({
     openNewTask(draft);
   }
 
-  /** A picker button: an icon with a tooltip in the box, the icon and its name in the row, a named chip in the sheet. */
+  /** A picker button: an icon with a tooltip in the box, a named chip in the sheet. */
   function pickerButton(name: string, active: unknown) {
     if (sheet) return { className: cn(sheetPickerClass, Boolean(active) && "border-accent bg-accent-soft text-accent") };
-    return named
-      ? { className: cn(namedPickerClass, Boolean(active) && "text-accent") }
-      : { "aria-label": name, title: name, className: cn(pickerClass, Boolean(active) && "text-accent") };
+    return { "aria-label": name, title: name, className: cn(pickerClass, Boolean(active) && "text-accent") };
   }
-  const pickerName = (name: string) => (sheet ? <span>{name}</span> : named ? <span className="max-sm:sr-only">{name}</span> : null);
+  const pickerName = (name: string) => (sheet ? <span>{name}</span> : null);
 
   function keepAsText(kind: QuickAddKind) {
     setIgnore((current) => new Set(current).add(kind));
@@ -395,20 +359,18 @@ export function QuickAdd({
         "grid grid-cols-[minmax(0,1fr)] transition-colors",
         sheet
           ? "gap-3"
-          : named
-            ? "gap-1.5 border-b border-line bg-surface px-4 py-2 focus-within:border-b-accent/60 sm:px-6"
-            : "gap-2 rounded-xl border border-line bg-surface px-3 py-2 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft",
+          : "gap-2 rounded-xl border border-line bg-surface px-3 py-2 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft",
       )}
     >
       {/* On phones the buttons take a row of their own, so the text keeps the full width. The sheet stacks them. */}
       <div className={sheet ? "grid grid-cols-[minmax(0,1fr)] gap-3" : "flex flex-wrap items-center gap-x-2.5 gap-y-1"}>
         {sheet ? null : <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />}
-        <label htmlFor={inputId} className="sr-only">
+        <label htmlFor={QUICK_ADD_INPUT_ID} className="sr-only">
           {label}
         </label>
         <input
           ref={inputRef}
-          id={inputId}
+          id={QUICK_ADD_INPUT_ID}
           value={text}
           onChange={(event) => {
             setText(event.target.value);
@@ -429,10 +391,7 @@ export function QuickAdd({
           <div
             role="group"
             aria-label="Task details"
-            className={cn(
-              sheet ? "-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]" : "flex shrink-0 items-center max-sm:w-full max-sm:pl-4.5",
-              named && "gap-0.5",
-            )}
+            className={sheet ? "-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]" : "flex shrink-0 items-center max-sm:w-full max-sm:pl-4.5"}
             onFocus={() => void loadProjects()}
           >
             <DueDatePicker value={picked.dueDate ?? parsed?.dueDate ?? ""} onChange={(key) => pick({ dueDate: key ?? "" })}>

@@ -177,7 +177,8 @@ test("search finds a task by AM-142 or 142, on the Tasks page and in Ctrl K", as
 
 test("quick add keeps a task number in the title, never reading it as a date", async ({ page, isMobile }) => {
   await continueAsGuest(page);
-  await page.goto("/tasks");
+  // Home's quick add on a computer, as the Tasks page has none (#659); the Tasks page's add sheet on a phone.
+  await page.goto(isMobile ? "/tasks" : "/");
   if (isMobile) await plusTab(page).click();
   const input = page.getByRole("textbox", { name: "Add a task", exact: true });
   const details = page.getByRole("list", { name: "Details from your text" });
@@ -192,6 +193,9 @@ test("quick add keeps a task number in the title, never reading it as a date", a
   await expect(details).toHaveCount(0);
   await input.press("Enter");
   if (isMobile) await expect(page.getByRole("dialog", { name: "Add a task" })).toBeHidden();
-  else await expect(input).toHaveValue("");
+  else {
+    await expect(input).toHaveValue("");
+    await page.goto("/tasks");
+  }
   await expect(page.getByRole("region", { name: /^No due date/ }).getByRole("button", { name: "Review AM-3 Dec", exact: true })).toBeVisible();
 });
