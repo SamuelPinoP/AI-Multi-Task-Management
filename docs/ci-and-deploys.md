@@ -7,7 +7,7 @@ How a change gets checked and shipped, and where things run. All of it fits free
 The "Protect main" ruleset requires a PR and three checks:
 
 - `Vercel`: the preview deployment's build.
-- `Lint, types, unit tests, build`: 15-minute limit. It also applies the migrations to an empty database, fails if `schema.prisma` and the migrations disagree, runs the unit tests in other time zones, fails if Radix UI is installed twice, and runs `npm audit --omit=dev --audit-level=high`.
+- `Lint, types, unit tests, build`: 15-minute limit. It also applies the migrations to an empty database, fails if `schema.prisma` and the migrations disagree, runs the unit tests in other time zones, fails if Radix UI is installed twice, runs `npm audit --omit=dev --audit-level=high`, and after the build fails if a function's file trace packs `docs/`, `tests/` or `.github/` (`scripts/check-function-traces.mjs`, #662).
 - `Playwright (server in UTC)`: two shard jobs split the suite (`--shard=1/2` and `2/2`, two workers on each runner, 45-minute limit, a failed test retried once), then this job merges their blob reports into one HTML report and fails unless both shards passed. It runs even when a shard fails or the run is cancelled, because a skipped job counts as passing, so a run that a newer push cancels shows it failed. From the shards' start, the check took 10.8 to 14.4 minutes in the runs measured for #596 (one runner took 15.6 to 25.8, #582).
 
 Head branches are deleted on merge. Loosening a check needs the owner's OK. Dependabot's minor and patch PRs auto-merge once green; majors are skipped and listed in the monthly maintenance issue. A Radix bump needs the `overrides` entry for `@radix-ui/react-toggle` in `package.json` to match.
@@ -20,6 +20,7 @@ Not required:
 ## Deploys
 
 - Production runs on Vercel Hobby (non-commercial use only; 1M function calls and 4 hours of active CPU a month) with Node 24. Every merge to `main` deploys with `npm run vercel-build`: env validation, `prisma validate` and `generate`, the deploy migrations, then `next build` (Turbopack). Every PR gets a preview deployment.
+- **Functions storage:** Hobby also allows 10 GB of it: the functions of every deployment Vercel keeps, about 17 MB each before #662, for as long as the project's Deployment Retention Policy keeps them. A file a function doesn't need costs that space in every deployment, which is why CI checks the traces.
 - **Deploy migrations:** `scripts/migrate-deployment-database.ts` runs `prisma migrate deploy` in production and preview builds. Production skips it when the record in R2 shows every migration already applied (`ALWAYS_RUN_MIGRATIONS=true` forces it). Prisma's CLI uses `DATABASE_URL_UNPOOLED` (`PREVIEW_DATABASE_URL_UNPOOLED` on previews), because its advisory lock outlives a pooled session; the app keeps the pooled URL. It waits up to 30 seconds to connect (`connect_timeout=30`, unless the address sets its own): Neon wakes a database that has had no connections for 5 minutes on the next one, which can take longer than Prisma's default of 5 seconds, and the build then failed with P1001 (#660).
 - **Env vars:** every variable a change needs must be set in Vercel before the merge, or the production build fails (`scripts/validate-deployment-env.mjs` lists them). The owner enters every secret.
 
