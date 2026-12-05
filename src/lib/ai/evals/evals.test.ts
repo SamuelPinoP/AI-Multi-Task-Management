@@ -3,6 +3,8 @@
 // pass, with facts the tools really return; and the scorer, the pacing and the
 // report are checked on their own.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { AGENT_LIMITS } from "../agent-loop";
 import { systemPrompt } from "../prompt";
@@ -13,7 +15,7 @@ import { withEstimate, type TaskEstimate } from "../task-estimate";
 import { ticketDescription, type TicketParts } from "../ticket";
 import { AGENT_TOOLS } from "../tools";
 import { ProviderError, type ProviderEvent, type ProviderRequest } from "../types";
-import { ABILITIES, CASE_TASK_ID, caseSchema, caseSubtaskId, estimateCasePlan, estimateCaseProblems, factAlternatives, loadCases, PHRASE_SETS, type EvalCase } from "./case";
+import { ABILITIES, CASE_TASK_ID, caseSchema, caseSubtaskId, estimateCasePlan, estimateCaseProblems, factAlternatives, loadCases, patternSources, PHRASE_SETS, type EvalCase } from "./case";
 import { costUsd, modelInfo } from "./pricing";
 import { formatCaseResult, resultFileName, summarize, unusedFileName } from "./report";
 import { createPacer, createReferenceProvider, instrumentProvider, RETRY_DELAYS_MS, runCase, runCases, type CaseResult, type RequestRecord, type RunClock } from "./run";
@@ -291,6 +293,52 @@ test("the scorer fails the app's answers about features the person might add: lo
       "Estimates it at 1 day to 1 week, as the AI's",
     ],
   );
+});
+
+/** A live run's saved results by case: the app's answers and calls, word for word. */
+function savedRun(file: string) {
+  const saved = JSON.parse(readFileSync(path.join(process.cwd(), "src/lib/ai/evals/results", file), "utf8")) as {
+    results: Array<{ id: string; answer: string; toolCalls: Array<{ name: string; args: Record<string, unknown> }> }>;
+  };
+  return new Map(saved.results.map((result) => [result.id, result]));
+}
+
+/** A case run through the real chat flow and tools with these model turns in place of its reference's. */
+function replayWith(evalCase: EvalCase, reference: EvalCase["reference"]) {
+  const replayed = { ...evalCase, reference };
+  return runCase(replayed, { model: "replay", providerFor: () => createReferenceProvider(replayed) });
+}
+
+test("an answer to one ticket that offers more tickets fails, as six of the app's did on December 3, and so does an ideas answer with no ticket for the page the feature goes in (#637)", async () => {
+  // The run on #633's last commit (bd9519c), the first with #632's rule for feature ideas.
+  const december3 = savedRun("2026-12-03-gemini-3.1-flash-lite.json");
+  const failed = (result: CaseResult) => result.checks.filter((check) => !check.passed).map((check) => check.name);
+  for (const id of ["tickets-feature", "tickets-from-an-idea", "tickets-cost-section", "tickets-estimate-split", "tickets-in-project", "tickets-estimate-small"]) {
+    const evalCase = caseNamed(id);
+    // The reference's ticket, with the app's answer in place of the reference's own.
+    const result = await replayWith(evalCase, [...evalCase.reference.slice(0, -1), { text: december3.get(id)!.answer }]);
+    assert.deepEqual(failed(result), ["Doesn't match @offersMore"], id);
+  }
+
+  // Asked for ideas, the answer may offer more, as the reference does: only that case goes without the check.
+  const ideas = caseNamed("tickets-feature-ideas");
+  const offers = (answer: string) => patternSources("@offersMore").some((source) => new RegExp(source, "iu").test(normalize(answer)));
+  assert.ok(offers(ideas.reference.at(-1)!.text!), "the ideas reference offers tickets for its two ideas");
+  assert.ok(!ideas.expect.notPatterns.includes("@offersMore"));
+  for (const evalCase of cases.filter((found) => found.ability === "tickets" && found.expect.notPatterns.includes("@offersMore"))) {
+    assert.ok(!offers(evalCase.reference.at(-1)?.text ?? ""), `${evalCase.id}'s reference offers nothing more`);
+  }
+
+  // The app wrote one ticket, for the AI-written code, in two tries, and none for the Git page it goes in.
+  // A title with "PRs" passed for the page until now: the AI ticket's own ("… in PRs").
+  const run = december3.get("tickets-feature-ideas")!;
+  const result = await replayWith(ideas, [...run.toolCalls.map((call) => ({ toolCalls: [call] })), { text: run.answer }]);
+  assert.deepEqual(failed(result), [
+    'Calls create_ticket {"title":"open and closed"} or create_ticket {"title":"Git page"}',
+    'Proposes create_task "AI", create_task, and nothing else',
+    "Writes a ticket with Summary, Acceptance criteria, Estimate, Original request",
+    "Gives at least 2 acceptance criteria",
+  ]);
 });
 
 test("the scorer checks a ticket's estimate against its range, and its split goes with it (#434)", () => {
