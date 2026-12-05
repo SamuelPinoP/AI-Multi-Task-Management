@@ -272,7 +272,9 @@ html[data-text-size="larger"] {
  * whose text is under 16px gets focus, and leaves it zoomed. Below 640px
  * (Tailwind's sm) the small sizes get a 16px floor inside fields, so their
  * classes keep working everywhere else and bigger sizes stay as they are.
- * Fields that inherit their size get the same floor. Each value repeats its
+ * Fields that inherit their size get the same floor. An arbitrary size such
+ * as text-[0.9375rem] sets the size outright, past the floor, so a field
+ * with one adds max-sm:text-base (#670). Each value repeats its
  * size from the type scale, since a property can't refer to itself. Pinch
  * zoom stays on: the viewport sets no maximum-scale.
  */

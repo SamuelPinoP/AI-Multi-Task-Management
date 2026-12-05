@@ -331,7 +331,7 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search chats"
-              className="w-full rounded-lg border border-line bg-surface py-1.5 pl-8 pr-3 text-[0.8125rem] leading-5 text-ink outline-none transition-colors placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/25"
+              className="w-full rounded-lg border border-line bg-surface py-1.5 pl-8 pr-3 text-[0.8125rem] leading-5 text-ink outline-none transition-colors placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/25 max-sm:text-base"
             />
           </label>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
