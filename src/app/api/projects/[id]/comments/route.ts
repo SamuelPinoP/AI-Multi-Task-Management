@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { createActivity } from "@/lib/activity";
+import { chatVersion } from "@/lib/chat-checks-core";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
 import { markChatsRead } from "@/lib/project-chat-unread";
 import { notifyMentions } from "@/lib/notifications";
@@ -158,7 +159,7 @@ export async function GET(req: Request, context: RouteContext) {
       prisma.projectComment.aggregate({ where: { projectId }, _count: { _all: true }, _max: { updatedAt: true } }),
       prisma.projectComment.count({ where: { projectId, pinned: true } }),
     ]);
-    const version = `${summary._count._all}:${summary._max.updatedAt?.getTime() ?? 0}:${pinned}`;
+    const version = chatVersion(summary._count._all, summary._max.updatedAt?.getTime() ?? 0, pinned);
     if (new URL(req.url).searchParams.get("version") === version) {
       return NextResponse.json({ version, changed: false });
     }

@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
+import { chatVersion } from "@/lib/chat-checks-core";
 import { formatChatTime, type DirectChatSummary } from "@/lib/chats";
 import { directChatPair, displayName, teammatesFrom, type Teammate } from "@/lib/direct-chats-core";
 import { prisma } from "@/lib/prisma";
@@ -104,12 +105,12 @@ export async function ensureDirectChat(userId: string, otherId: string) {
 
 /** Sums up a chat's messages: their count, latest edit and pins. The open chat polls it, like a project chat's. */
 export async function directChatVersion(chatId: string | null) {
-  if (!chatId) return "0:0:0";
+  if (!chatId) return chatVersion(0, 0, 0);
   const [summary, pinned] = await Promise.all([
     prisma.directMessage.aggregate({ where: { chatId }, _count: { _all: true }, _max: { updatedAt: true } }),
     prisma.directMessage.count({ where: { chatId, pinned: true } }),
   ]);
-  return `${summary._count._all}:${summary._max.updatedAt?.getTime() ?? 0}:${pinned}`;
+  return chatVersion(summary._count._all, summary._max.updatedAt?.getTime() ?? 0, pinned);
 }
 
 export async function getDirectMessages(chatId: string | null) {

@@ -12,6 +12,13 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { keepToastsAbove } from "@/components/ui/toaster";
 import { useUserTimeZone } from "@/components/user-time-zone";
+import {
+  chatVersionOf,
+  createChatChecks,
+  sameChatMessages,
+  type ChatCheckResult,
+  type ChatMessageStamp,
+} from "@/lib/chat-checks-core";
 import { searchChat } from "@/lib/chat-search";
 import { formatUnreadCount } from "@/lib/chats";
 import { cn } from "@/lib/cn";
@@ -66,8 +73,6 @@ type AttachmentUploadPlan =
     };
 
 const MAX_FILES_PER_MESSAGE = 5;
-// How often an open, visible chat checks for teammates' messages, until ten minutes without activity.
-const CHAT_REFRESH_MS = 7000;
 const STANDARD_FILE_SIZE_LIMIT = 10 * 1024 * 1024;
 const VIDEO_FILE_SIZE_LIMIT = 100 * 1024 * 1024;
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
@@ -281,7 +286,10 @@ export function ProjectChatWorkspace({
   const nearBottomRef = useRef(true);
   // The thread's position at its last scroll, to tell the reader scrolling up from the thread getting shorter.
   const lastScrollTopRef = useRef(0);
-  const chatVersionRef = useRef<string | null>(null);
+  // The server's version for the messages its last answer described, sent while they're still what's shown.
+  const syncedRef = useRef<{ version: string; messages: ChatMessageStamp[] } | null>(null);
+  // The checks for teammates' messages: typing and sending bring the next one closer (#287).
+  const checksRef = useRef<ReturnType<typeof createChatChecks> | null>(null);
   const busyRef = useRef(false);
   const commentsRef = useRef(comments);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -358,44 +366,52 @@ export function ProjectChatWorkspace({
     return () => observer.disconnect();
   }, []);
 
-  // Picks up teammates' messages, edits, deletes and pins while the chat is open.
+  // Picks up teammates' messages, edits, deletes and pins while the chat is open: every 7 seconds while
+  // something happens, then less often while it's quiet, down to every 30 (#287). Each check calls a Vercel
+  // function, whose CPU time Hobby caps, and wakes the database.
   useEffect(() => {
     let stopped = false;
 
-    async function refresh() {
+    async function check(): Promise<ChatCheckResult> {
       // Nobody reading for ten minutes: skip the checks, so the database can sleep. Coming back checks at once.
-      if (document.visibilityState !== "visible" || busyRef.current || isPageIdle()) return;
-      try {
-        const version = chatVersionRef.current;
-        const res = await fetch(
-          `${apiBase}/comments${version ? `?version=${encodeURIComponent(version)}` : ""}`,
-          { cache: "no-store" },
-        );
-        if (!res.ok || stopped) return;
-        const data = (await res.json()) as { version: string; changed: boolean; comments?: ProjectComment[] };
-        // Skip the update if a send or edit started meanwhile; the next check catches up.
-        if (busyRef.current) return;
-        chatVersionRef.current = data.version;
-        const fresh = data.comments;
-        if (!data.changed || !fresh) return;
-        if (!nearBottomRef.current) {
-          const known = new Set(commentsRef.current.map((comment) => comment.id));
-          const arrived = fresh.filter((comment) => !known.has(comment.id) && comment.author.email !== currentUserEmail).length;
-          if (arrived) setUnseen((count) => count + arrived);
-        }
-        setComments((prev) => [...fresh, ...prev.filter((comment) => comment.id.startsWith("pending-"))]);
-        // The reader is looking at the chat, so what just arrived counts as read (SIDE-03).
-        void fetch(`${apiBase}/chat-read`, { method: "POST" }).catch(() => undefined);
-      } catch {
-        // Offline or a hiccup: try again on the next tick.
+      if (document.visibilityState !== "visible" || busyRef.current || isPageIdle()) return "skipped";
+      const shown = commentsRef.current.filter((comment) => !comment.id.startsWith("pending-"));
+      // While the version matches the server's, the answer is a few bytes instead of every message. It's
+      // worked out here for what the page brought and what the reader just sent, so neither needs a download.
+      const synced = syncedRef.current;
+      const version = synced && sameChatMessages(synced.messages, shown) ? synced.version : chatVersionOf(shown);
+      const res = await fetch(`${apiBase}/comments?version=${encodeURIComponent(version)}`, { cache: "no-store" });
+      if (stopped) return "skipped";
+      if (!res.ok) return "quiet";
+      const data = (await res.json()) as { version: string; changed: boolean; comments?: ProjectComment[] };
+      // Skip the update if a send or edit started meanwhile; the next check catches up.
+      if (stopped || busyRef.current) return "skipped";
+      const fresh = data.changed ? data.comments : undefined;
+      syncedRef.current = { version: data.version, messages: fresh ?? shown };
+      if (!fresh || sameChatMessages(shown, fresh)) return "quiet";
+      if (!nearBottomRef.current) {
+        const known = new Set(commentsRef.current.map((comment) => comment.id));
+        const arrived = fresh.filter((comment) => !known.has(comment.id) && comment.author.email !== currentUserEmail).length;
+        if (arrived) setUnseen((count) => count + arrived);
       }
+      setComments((prev) => [...fresh, ...prev.filter((comment) => comment.id.startsWith("pending-"))]);
+      // The reader is looking at the chat, so what just arrived counts as read (SIDE-03).
+      void fetch(`${apiBase}/chat-read`, { method: "POST" }).catch(() => undefined);
+      return "new";
     }
 
-    const timer = window.setInterval(() => void refresh(), CHAT_REFRESH_MS);
-    const stopListening = onPageReturn(() => void refresh());
+    const checks = createChatChecks(check, {
+      now: () => Date.now(),
+      setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+      clearTimeout: (handle) => window.clearTimeout(handle as number),
+    });
+    checksRef.current = checks;
+    checks.start();
+    const stopListening = onPageReturn(() => checks.checkNow());
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      checks.stop();
+      if (checksRef.current === checks) checksRef.current = null;
       stopListening();
     };
   }, [apiBase, currentUserEmail]);
@@ -521,6 +537,7 @@ export function ProjectChatWorkspace({
 
     const attachmentsToSend = [...selectedAttachments];
 
+    checksRef.current?.activity();
     setIsSubmitting(true);
     setError("");
     setMessage("");
@@ -1047,9 +1064,10 @@ export function ProjectChatWorkspace({
                         <textarea
                           id={`edit-${comment.id}`}
                           value={editMessage}
-                          onChange={(event) =>
-                            setEditMessage(event.target.value)
-                          }
+                          onChange={(event) => {
+                            setEditMessage(event.target.value);
+                            checksRef.current?.activity();
+                          }}
                           onKeyDown={(event) => {
                             if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                               cancelEditing();
@@ -1220,6 +1238,8 @@ export function ProjectChatWorkspace({
                   onChange={(e) => {
                     setMessage(e.target.value);
                     if (error) setError("");
+                    // Someone typing is in a conversation: check for the answer every 7 seconds again.
+                    checksRef.current?.activity();
                   }}
                   onKeyDown={(event) => {
                     if (!sendsOnKeyDown(event)) return;
