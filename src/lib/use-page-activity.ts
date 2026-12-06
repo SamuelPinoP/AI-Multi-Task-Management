@@ -3,26 +3,35 @@ import { createActivityTracker } from "@/lib/page-activity-core";
 
 const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
 
+/** Decides, once per return, whether what the pages show needs refreshing: it calls `refreshPages` only then. */
+export type ReturnGate = (refreshPages: () => void) => void;
+
 let tracker: ReturnType<typeof createActivityTracker> | null = null;
-const returnListeners = new Set<() => void>();
+const refreshListeners = new Set<() => void>();
+let returnGate: ReturnGate | null = null;
+
+function refreshPages() {
+  for (const listener of refreshListeners) listener();
+}
 
 function startTracking() {
   if (tracker) return;
   const created = createActivityTracker();
   tracker = created;
-  const refreshAll = () => {
-    for (const listener of returnListeners) listener();
+  const cameBack = () => {
+    if (returnGate) returnGate(refreshPages);
+    else refreshPages();
   };
   // Offline, as just after waking a laptop, a refresh would only fail: "online" runs it instead.
-  const notify = (cameBack: boolean) => {
-    if (cameBack && navigator.onLine) refreshAll();
+  const notify = (returned: boolean) => {
+    if (returned && navigator.onLine) cameBack();
   };
   for (const type of ACTIVITY_EVENTS) window.addEventListener(type, () => notify(created.activity()), { passive: true });
   window.addEventListener("focus", () => notify(created.returned()));
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") notify(created.returned());
   });
-  window.addEventListener("online", refreshAll);
+  window.addEventListener("online", cameBack);
 }
 
 /** True after ten minutes without a click, key press, scroll or touch: automatic checks wait for the reader. */
@@ -31,26 +40,40 @@ export function isPageIdle() {
 }
 
 /**
- * Calls `listener` when the reader comes back to the page: the tab shows again,
- * the window gets focus, or they click, type or scroll after half a minute away
- * (say, after accepting an invitation on their phone). Returns the unsubscribe.
+ * Calls `refresh` when the reader comes back to the page (the tab shows again, the window gets focus, or they
+ * click, type or scroll after half a minute away, say after accepting an invitation on their phone) and
+ * something may have changed meanwhile. In the workspace the app shell first asks the server once whether
+ * anything did (`gateReturnRefreshes()`), so coming back to an open tab costs one small request rather than
+ * every page's refetch; elsewhere it runs on each return. Returns the unsubscribe.
  */
-export function onPageReturn(listener: () => void) {
+export function onReturnRefresh(refresh: () => void) {
   startTracking();
-  returnListeners.add(listener);
+  refreshListeners.add(refresh);
   return () => {
-    returnListeners.delete(listener);
+    refreshListeners.delete(refresh);
   };
 }
 
 /**
- * Refreshes once each time the reader comes back, rather than on a timer, so
- * other devices' changes show up without keeping the free database awake.
+ * `onReturnRefresh()` for a component: refreshes when the reader comes back, rather than on a timer, so other
+ * devices' changes show up without keeping the free database awake.
  */
 export function useRefreshOnReturn(refresh: () => void) {
   const latest = useRef(refresh);
   useEffect(() => {
     latest.current = refresh;
   });
-  useEffect(() => onPageReturn(() => latest.current()), []);
+  useEffect(() => onReturnRefresh(() => latest.current()), []);
+}
+
+/**
+ * Puts the app shell between coming back and the pages' refreshes: `gate` runs on each return instead and calls
+ * `refreshPages` only when something changed. Returns the removal.
+ */
+export function gateReturnRefreshes(gate: ReturnGate) {
+  startTracking();
+  returnGate = gate;
+  return () => {
+    if (returnGate === gate) returnGate = null;
+  };
 }

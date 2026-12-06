@@ -24,7 +24,7 @@ import { formatUnreadCount } from "@/lib/chats";
 import { cn } from "@/lib/cn";
 import { formatFileSize } from "@/lib/project-chat-attachment-display";
 import { sendsChatMessage } from "@/lib/shortcuts";
-import { isPageIdle, onPageReturn } from "@/lib/use-page-activity";
+import { isPageIdle, onReturnRefresh } from "@/lib/use-page-activity";
 import { formatInstant } from "@/lib/user-time";
 
 type ProjectCommentAttachment = {
@@ -373,7 +373,8 @@ export function ProjectChatWorkspace({
     let stopped = false;
 
     async function check(): Promise<ChatCheckResult> {
-      // Nobody reading for ten minutes: skip the checks, so the database can sleep. Coming back checks at once.
+      // Nobody reading for ten minutes: skip the checks, so the database can sleep. Coming back checks at once
+      // when the app shell's one question finds anything changed meanwhile, and at the usual pace otherwise.
       if (document.visibilityState !== "visible" || busyRef.current || isPageIdle()) return "skipped";
       const shown = commentsRef.current.filter((comment) => !comment.id.startsWith("pending-"));
       // While the version matches the server's, the answer is a few bytes instead of every message. It's
@@ -407,7 +408,7 @@ export function ProjectChatWorkspace({
     });
     checksRef.current = checks;
     checks.start();
-    const stopListening = onPageReturn(() => checks.checkNow());
+    const stopListening = onReturnRefresh(() => checks.checkNow());
     return () => {
       stopped = true;
       checks.stop();

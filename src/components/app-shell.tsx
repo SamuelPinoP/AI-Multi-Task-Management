@@ -89,7 +89,8 @@ import {
 } from "@/lib/sidebar-state";
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { useCalendarView } from "@/lib/use-calendar-view";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { gateReturnRefreshes } from "@/lib/use-page-activity";
+import { refreshesOnEveryReturn, WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
 import { guestHasRoom, type GuestLimitKind, type GuestSignupReason } from "@/lib/guest-limits-core";
 import {
   notifyWorkspaceChanged,
@@ -103,7 +104,7 @@ import {
   WORKSPACE_CHANGED_EVENT,
   type NewTaskDraft,
 } from "@/lib/workspace-events";
-import type { WorkspaceNav, WorkspaceNavProject } from "@/lib/workspace-nav";
+import type { WorkspaceNav, WorkspaceNavAnswer, WorkspaceNavProject } from "@/lib/workspace-nav";
 
 type ShellUser = {
   id: string;
@@ -1234,6 +1235,30 @@ export function AppShell({
   // brought them from the server, so the first fetch waits for the next page: fetching them on load too
   // was one more server request for every page anyone opened (#601). The same goes for the start page drawn
   // again for its new guest (#628): the shell appears on the same page, with counts the server just brought.
+  // Each fetch sends the stamp of the counts shown, so while nothing changed the server answers only that,
+  // after one query instead of a dozen, and nothing here draws again.
+  const navStamp = useRef(nav?.stamp ?? null);
+  useEffect(() => {
+    navStamp.current = nav?.stamp ?? null;
+  }, [nav]);
+  /** Fetches the counts. True when something changed, or the session ended, so the page needs refreshing too. */
+  const loadNav = useCallback(async (signal?: AbortSignal) => {
+    const stamp = navStamp.current;
+    const response = await fetch("/api/workspace-nav", {
+      signal,
+      cache: "no-store",
+      headers: stamp ? { [WORKSPACE_STAMP_HEADER]: stamp } : undefined,
+    });
+    // Logged out meanwhile, say on another device: refreshing the page sends them to log in.
+    if (response.status === 401) return true;
+    if (!response.ok) return false;
+    const answer = (await response.json()) as WorkspaceNavAnswer;
+    if ("unchanged" in answer) return false;
+    navStamp.current = answer.stamp;
+    setNav(answer);
+    return true;
+  }, []);
+
   const countsPathname = useRef(pathname);
   useEffect(() => {
     const moved = countsPathname.current !== pathname;
@@ -1242,8 +1267,7 @@ export function AppShell({
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        const response = await fetch("/api/workspace-nav", { signal: controller.signal, cache: "no-store" });
-        if (response.ok) setNav((await response.json()) as WorkspaceNav);
+        await loadNav(controller.signal);
       } catch {
         // Aborted or offline: keep the last counts.
       }
@@ -1254,15 +1278,29 @@ export function AppShell({
       controller.abort();
       window.removeEventListener(WORKSPACE_CHANGED_EVENT, refresh);
     };
-  }, [pathname, showWorkspaceShell]);
+  }, [loadNav, pathname, showWorkspaceShell]);
 
-  // Coming back to the page, say after answering something on a phone, picks up changes made
-  // elsewhere: the counts here and the page itself when the server renders it.
-  useRefreshOnReturn(() => {
+  // Coming back to the page, say after answering something on a phone, picks up changes made elsewhere: the
+  // counts here, the page itself when the server renders it, and what pages fetched (`useRefreshOnReturn`).
+  // One question first, the counts with their stamp: while nothing changed, that small answer is all a return
+  // costs, rather than drawing the page again and every refetch, many times a day for a tab left open (#685).
+  // The pages that show every account's data always refresh, which the reader's stamp can't tell.
+  useEffect(() => {
     if (!showWorkspaceShell) return;
-    notifyWorkspaceChanged();
-    router.refresh();
-  });
+    return gateReturnRefreshes((refreshPages) => {
+      void (async () => {
+        let changed = refreshesOnEveryReturn(window.location.pathname);
+        try {
+          if (await loadNav()) changed = true;
+        } catch {
+          // Offline again, or the server failed: the next return asks again.
+        }
+        if (!changed) return;
+        router.refresh();
+        refreshPages();
+      })();
+    });
+  }, [loadNav, router, showWorkspaceShell]);
 
   // Keyboard shortcuts (DES-06): Ctrl/Cmd+K, /, N, ? and "g then a letter"; see @/lib/shortcuts.
   useEffect(() => {
