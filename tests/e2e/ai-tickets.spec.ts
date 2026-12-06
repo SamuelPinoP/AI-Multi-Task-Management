@@ -12,7 +12,8 @@ import { leaveAiBox, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers
 // A message cut short after the model wrote a ticket keeps it on the card, not the planner (#632).
 // A ticket written in reply to an offer quotes the message that described it, then the reply (#643).
 // On a computer the draft is a column beside the chat, which stays in use (#551); on a phone it fills
-// the screen.
+// the screen. On a slow device, typing over a task's title or description as its page starts
+// replaces the old text (#669).
 // The server's fake model (src/lib/ai/providers/fake.ts) calls every tool a message names, with the
 // JSON after each name; with "[cut short]" in the message, the request after the tools fails.
 
@@ -530,4 +531,34 @@ test("a plain description stays the text field it was, and can get sections too"
   await expect(fold(main, "Cost")).toBeVisible();
   const { rows } = await queryDatabase<{ description: string }>(`SELECT description FROM "Task" WHERE id = $1`, [id]);
   expect(rows[0].description).toBe("Bring the old one and two photos.\n\n## Cost\n\nFee: to be decided");
+});
+
+test("on a slow phone or computer, typing over a task's title or description as its page starts replaces the old text (#669)", async ({ page }) => {
+  await signUpAndLogIn(page, "E2E slow device");
+  const title = uniqueName("E2E Renew the passport");
+  const response = await page.request.post("/api/tasks", { data: { title, description: "Bring the old one." } });
+  expect(response.status()).toBe(201);
+  const { id } = (await response.json()) as { id: string };
+  const taskPath = new RegExp(`^/api/tasks/${id}$`);
+
+  // Six times slower, as DevTools' "6x slowdown": the server's HTML shows the page well before React has taken it over.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+
+  // fill() selects the field's text, then types over it. React took the field over in between, which rewrote its text and
+  // put the caret at the start, so the new words went in front of the old ones.
+  const main = page.locator("#main-content");
+  for (const [name, typed] of [
+    ["Description", "Bring the old one and two photos."],
+    ["Title", `${title} and two photos`],
+  ]) {
+    await page.goto(`/tasks/${id}`);
+    const field = main.getByRole("textbox", { name, exact: true });
+    await field.fill(typed);
+    await expect(field).toHaveValue(typed);
+    await saving(page, taskPath, () => field.blur());
+  }
+  await page.reload();
+  await expect(main.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(`${title} and two photos`);
+  await expect(main.getByRole("textbox", { name: "Description", exact: true })).toHaveValue("Bring the old one and two photos.");
 });

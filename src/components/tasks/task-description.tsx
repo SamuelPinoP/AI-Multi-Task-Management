@@ -9,6 +9,7 @@ import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
 import { keptText } from "@/lib/local-drafts-core";
+import { useHydrated } from "@/lib/use-hydrated";
 import {
   checklistProgress,
   cleanSectionTitle,
@@ -128,6 +129,8 @@ export function TaskDescription({
   useRestoreDraft(keepIntroAs && canEdit ? keepIntroAs : null, keptText, (kept) => {
     if (kept.trim() !== serverIntro.trim()) setIntro(kept);
   });
+  // In the page the server sent, the field takes typing once React has taken the page over (#669).
+  const hydrated = useHydrated();
 
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const [editing, setEditingState] = useState<Editing | null>(null);
@@ -389,6 +392,7 @@ export function TaskDescription({
         onChange={(event) => setIntro(event.target.value)}
         onBlur={saveIntro}
         readOnly={!canEdit || estimating}
+        disabled={canEdit && !hydrated}
         placeholder={plain ? (canEdit ? "Add a description…" : "No description.") : undefined}
         rows={plain ? 3 : 1}
         className={cn(

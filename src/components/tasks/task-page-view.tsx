@@ -46,6 +46,7 @@ import { TASK_TITLE_MAX } from "@/lib/task-history";
 import { formatTaskNumber } from "@/lib/task-number";
 import { TASK_ORDER_KEY } from "@/lib/task-order";
 import { openBlockers, subtaskProgress } from "@/lib/task-relations";
+import { useHydrated } from "@/lib/use-hydrated";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 import { dueDayName, DueDatePicker } from "./due-date-picker";
 import { LabelChip } from "./label-chip";
@@ -168,6 +169,8 @@ export function TaskPageView({
   useRestoreDraft(canEdit ? taskTitleBox(task.id) : null, keptText, (kept) => {
     if (titleLine(kept) && titleLine(kept) !== task.title) setTitle(titleLine(kept));
   });
+  // In the page the server sent, the title takes typing once React has taken the page over (#669).
+  const hydrated = useHydrated();
 
   // What came back is saved then, the title and the description in one change, so neither save undoes the
   // other; Discard puts back what was saved before.
@@ -552,6 +555,7 @@ export function TaskPageView({
                 }
               }}
               readOnly={!canEdit}
+              disabled={canEdit && !hydrated}
               rows={1}
               maxLength={TASK_TITLE_MAX}
               className={cn(
