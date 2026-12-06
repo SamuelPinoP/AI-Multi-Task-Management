@@ -352,10 +352,14 @@ export function CalendarDayCell({
           if (numberRef.current?.contains(event.target as Node)) event.preventDefault();
           else leftForElsewhere.current = true;
         }}
-        // Closed with Esc, Close or the number, the keyboard goes back to the day's number.
+        // Closed with Esc, Close or the number, the keyboard goes back to the day's number. Radix
+        // asks a moment after the pop-over goes, so only while the page itself has the keyboard:
+        // a click on another day opens that day as it closes this one, before Radix sees the press
+        // outside, and that day's pop-over would close on losing the keyboard (#675).
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (!leftForElsewhere.current) numberRef.current?.focus();
+          const active = document.activeElement;
+          if (!leftForElsewhere.current && (!active || active === document.body)) numberRef.current?.focus();
           leftForElsewhere.current = false;
         }}
         className="max-h-[min(34rem,var(--radix-popover-content-available-height))] w-80 overflow-y-auto p-3"

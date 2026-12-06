@@ -146,6 +146,81 @@ test.describe("calendar: a day pressed while the page starts", () => {
   });
 });
 
+// #675: with a day open, a click on another day opens that day, and it stays open. That click
+// opens the other day and closes the first one, which gave the keyboard back to its own number a
+// moment later, and the other day closed on losing it. The browser runs where it's midday, so
+// today stays today while the test runs (#615).
+test.describe("calendar: another day clicked while a day is open", () => {
+  const timezoneId = middayTimeZone();
+  test.use({ timezoneId });
+
+  test("opens that day, and it stays open (#675)", async ({ page, isMobile }) => {
+    test.skip(isMobile, "Phones list the selected day under the grid, with no pop-over.");
+    await continueAsGuest(page);
+    await expect
+      .poll(async () => (await page.context().cookies()).find((cookie) => cookie.name === "tz")?.value)
+      .toBe(encodeURIComponent(timezoneId));
+    // Today, and the same weekday a week away in this month: a day's pop-over opens beside it, never over the other.
+    const days = await page.evaluate(() => {
+      const now = new Date();
+      const label = (date: Date) => new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(date);
+      const week = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7).getMonth() === now.getMonth() ? 7 : -7;
+      return { today: label(now), other: label(new Date(now.getFullYear(), now.getMonth(), now.getDate() + week)) };
+    });
+    const today = page.getByRole("dialog", { name: days.today });
+    const other = page.getByRole("dialog", { name: days.other });
+    const todayNumber = page.getByRole("button", { name: new RegExp(`^${days.today}, today, `) });
+    const otherNumber = page.getByRole("button", { name: new RegExp(`^${days.other}, `) });
+    const otherClose = other.getByRole("button", { name: "Close" });
+    // A closed day gives the keyboard back a moment after it goes: this waits for that.
+    const afterClose = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+    await page.goto("/events/calendar");
+
+    // With today open, the other day's number opens that day, which keeps the keyboard.
+    await todayNumber.click();
+    await expect(today).toBeVisible();
+    await otherNumber.click();
+    await afterClose();
+    await expect(today).toBeHidden();
+    await expect(other).toBeVisible();
+    await expect(otherClose).toBeFocused();
+
+    // Esc closes it, and its number gets the keyboard back.
+    await page.keyboard.press("Escape");
+    await expect(other).toBeHidden();
+    await expect(otherNumber).toBeFocused();
+
+    // The free space of the other day's cell does the same as its number.
+    await todayNumber.click();
+    await expect(today).toBeVisible();
+    const cell = otherNumber.locator("..");
+    const box = (await cell.boundingBox())!;
+    await cell.click({ position: { x: 6, y: box.height - 6 } });
+    await afterClose();
+    await expect(today).toBeHidden();
+    await expect(other).toBeVisible();
+    await expect(otherClose).toBeFocused();
+
+    // Its own number and Close close it too, giving the keyboard back to the number.
+    await otherNumber.click();
+    await expect(other).toBeHidden();
+    await expect(otherNumber).toBeFocused();
+    await otherNumber.click();
+    await otherClose.click();
+    await expect(other).toBeHidden();
+    await expect(otherNumber).toBeFocused();
+
+    // A click elsewhere closes it and leaves the keyboard where the click put it.
+    await otherNumber.click();
+    await expect(other).toBeVisible();
+    const showTasks = page.getByRole("switch", { name: "Show tasks" });
+    await showTasks.click();
+    await expect(other).toBeHidden();
+    await afterClose();
+    await expect(showTasks).toBeFocused();
+  });
+});
+
 /** How the delete dialog names a day: "Friday, October 23". */
 function longDay(daysFromToday: number) {
   const date = new Date();
