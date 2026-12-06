@@ -8,16 +8,12 @@ function dateInputValue(daysFromToday: number) {
 }
 
 /**
- * The New task pop-up. The Tasks page has no button of its own since #520, so the sidebar's on a computer. On a phone
- * the + tab opens the add box as a sheet there (#521), and the sheet's More details opens the pop-up.
+ * The New task pop-up. The Tasks page has no button of its own since #520: the sidebar's opens it on a computer, and
+ * the + tab on a phone (#667).
  */
 async function openNewTask(page: Page, isMobile: boolean) {
-  if (isMobile) {
-    await plusTab(page).click();
-    await page.getByRole("dialog", { name: "Add a task" }).getByRole("button", { name: "More details" }).click();
-  } else {
-    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "New task", exact: true }).click();
-  }
+  if (isMobile) await plusTab(page).click();
+  else await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "New task", exact: true }).click();
 }
 
 test("tasks: create in the pop-up, edit, complete into Done, filter and delete", async ({ page, isMobile }) => {
@@ -88,7 +84,7 @@ test("tasks: create in the pop-up, edit, complete into Done, filter and delete",
 });
 
 test("tasks: on a tablet the bottom bar's + opens the New task pop-up, as the page has no add box (#659)", async ({ page, isMobile }) => {
-  test.skip(isMobile, "Phones open the add box as a sheet; tasks-phone.spec.ts covers it.");
+  test.skip(isMobile, "On a phone the + opens the pop-up too; tasks-phone.spec.ts covers it (#667).");
   await continueAsGuest(page);
   // Wide enough for the computer's layout, narrow enough for the bottom bar.
   await page.setViewportSize({ width: 800, height: 1000 });

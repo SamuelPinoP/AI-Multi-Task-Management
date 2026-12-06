@@ -1,9 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, longPress, plusTab, signUpAndLogIn, uniqueName } from "./helpers";
+import { continueAsGuest, longPress, plusTab, showPhoneKeyboard, signUpAndLogIn, uniqueName } from "./helpers";
 
-// The Tasks page on phones (#521, design 2A): Search and Filter and sort as buttons beside the title, the add box and
-// the filters as sheets from the bottom, a circle to mark each task done, and a long press to select.
+// The Tasks page on phones (#521, design 2A): Search and Filter and sort as buttons beside the title, the filters as a
+// sheet from the bottom, the + opening the New task pop-up above the keyboard (#667), a circle to mark each task done,
+// and a long press to select.
 test.skip(({ isMobile }) => !isMobile, "Phones only; computers have their own layout (#520), in tasks.spec.ts.");
 
 function dateInputValue(daysFromToday: number) {
@@ -60,7 +61,7 @@ test("the header: Search and Filter and sort beside the title, the tabs across t
     expect(Math.abs(box!.width - width)).toBeLessThan(1);
   }
 
-  // The computer's search field, Filter and Display menus and add box aren't on a phone's page.
+  // The computer's search field and its Filter and Display menus aren't on a phone's page, and neither is an add box.
   await expect(page.getByRole("searchbox", { name: "Search tasks" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Filter", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Display", exact: true })).toHaveCount(0);
@@ -84,38 +85,47 @@ test("the header: Search and Filter and sort beside the title, the tabs across t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("+ opens the add box as a sheet: it reads the text, and Add task adds the task and closes it", async ({ page }) => {
+test("+ opens the New task pop-up as a sheet that the keyboard pushes up, never covers, and Create task adds the task", async ({ page }) => {
   const title = uniqueName("Sheet task");
   await continueAsGuest(page);
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { name: "No tasks yet." })).toBeVisible();
   await expect(page.getByText("Tap + at the bottom of the screen to add one.")).toBeVisible();
 
-  // A sheet across the bottom of the screen, with the cursor in the box.
+  // The New task pop-up, as on every page (#667): a sheet across the bottom of the screen, over the page, with the
+  // cursor in the title.
   await plusTab(page).click();
-  const sheet = page.getByRole("dialog", { name: "Add a task" });
-  const input = sheet.getByRole("textbox", { name: "Add a task", exact: true });
-  await expect(input).toBeFocused();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const titleBox = dialog.getByLabel("Title");
+  await expect(titleBox).toBeFocused();
   await settle(page);
-  const box = (await sheet.boundingBox())!;
-  const viewport = page.viewportSize()!;
-  expect(Math.abs(box.y + box.height - viewport.height)).toBeLessThan(1);
-  expect(Math.abs(box.width - viewport.width)).toBeLessThan(1);
-  // The computer box's details, as chips under the text.
-  const details = sheet.getByRole("group", { name: "Task details" });
-  for (const name of ["Due date", "Project", "Priority", "Assignee", "Labels"]) {
-    await expect(details.getByRole("button", { name, exact: true })).toBeVisible();
+  const screen = page.viewportSize()!;
+  const box = (await dialog.boundingBox())!;
+  expect(Math.abs(box.y + box.height - screen.height)).toBeLessThan(1);
+  expect(Math.abs(box.width - screen.width)).toBeLessThan(1);
+  expect(box.y).toBeGreaterThan(screen.height / 3);
+
+  // The keyboard pushes it up: all of it stays in sight right above the keyboard, the details and Create task too.
+  const keyboardTop = await showPhoneKeyboard(page);
+  await settle(page);
+  const above = (await dialog.boundingBox())!;
+  expect(Math.abs(above.y + above.height - keyboardTop)).toBeLessThan(1);
+  expect(above.y).toBeGreaterThanOrEqual(0);
+  const create = dialog.getByRole("button", { name: "Create task" });
+  for (const control of [titleBox, dialog.getByRole("button", { name: /^Priority:/ }), dialog.getByRole("button", { name: /^Due date:/ }), create]) {
+    const controlBox = (await control.boundingBox())!;
+    expect(controlBox.y).toBeGreaterThanOrEqual(above.y);
+    expect(controlBox.y + controlBox.height).toBeLessThanOrEqual(keyboardTop);
   }
-  const add = sheet.getByRole("button", { name: "Add task", exact: true });
-  await expect(add).toBeDisabled();
   expect(await violations(page, '[role="dialog"]')).toEqual([]);
 
-  // It reads the text as the box on a computer does.
-  await input.fill(`${title} !high`);
-  await expect(sheet.getByRole("list", { name: "Details from your text" })).toContainText("High");
-  await add.click();
-  await expect(sheet).toBeHidden();
-  await expect(page.getByText("Task added")).toBeVisible();
+  // Create task adds it, with the priority picked.
+  await titleBox.fill(title);
+  await dialog.getByRole("button", { name: /^Priority:/ }).click();
+  await page.getByRole("option", { name: "High", exact: true }).click();
+  await create.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Task created")).toBeVisible();
   await expect(row(page, title).getByText("High priority")).toBeVisible();
 
   // The task's circle, a 44px target, marks it done; Undo puts it back.
@@ -129,43 +139,9 @@ test("+ opens the add box as a sheet: it reads the text, and Add task adds the t
 
   // Each time it opens, it starts empty; Escape closes it.
   await plusTab(page).click();
-  await expect(input).toHaveValue("");
+  await expect(titleBox).toHaveValue("");
   await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
-});
-
-test("a band's ⋯ starts a task in its project, and More details takes the text into the New task pop-up", async ({ page }) => {
-  await continueAsGuest(page);
-  const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("Phone project") } })).json()) as {
-    id: string;
-    name: string;
-  };
-  expect((await page.request.post("/api/tasks", { data: { title: uniqueName("Already here"), projectId: project.id } })).ok()).toBe(true);
-  await page.goto("/tasks");
-
-  // The band's New task is in its ⋯ (#521), as on a computer since New section took the + (#650).
-  const band = page.getByRole("region", { name: project.name });
-  await expect(band.getByRole("button", { name: `New task in ${project.name}` })).toHaveCount(0);
-  await band.getByRole("button", { name: `More for ${project.name}` }).click();
-  await page.getByRole("menuitem", { name: `New task in ${project.name}` }).click();
-  const sheet = page.getByRole("dialog", { name: "Add a task" });
-  const input = sheet.getByRole("textbox", { name: "Add a task", exact: true });
-  await expect(input).toBeFocused();
-  await expect(sheet.getByRole("list", { name: "Details you picked" })).toContainText(project.name);
-
-  // More details hands the title, the project and the typed priority to the full form.
-  const title = uniqueName("More details task");
-  await input.fill(`${title} !urgent`);
-  await sheet.getByRole("button", { name: "More details" }).click();
-  await expect(sheet).toBeHidden();
-  const dialog = page.getByRole("dialog", { name: "New task" });
-  await expect(dialog.getByLabel("Title")).toHaveValue(title);
-  await expect(dialog.getByLabel("Title")).toBeFocused();
-  await expect(dialog.getByRole("button", { name: `Project: ${project.name}` })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Priority: Urgent" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
-  await expect(band.getByRole("button", { name: title, exact: true })).toBeVisible();
 });
 
 test("Filter and sort: chips filter the list as they're tapped, the button counts them, and Clear resets the sort too", async ({ page }) => {

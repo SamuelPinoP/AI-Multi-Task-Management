@@ -100,7 +100,6 @@ import {
   OPEN_SEARCH_EVENT,
   openGuestSignup,
   openSearch,
-  quickAddInProject,
   WORKSPACE_CHANGED_EVENT,
   type NewTaskDraft,
 } from "@/lib/workspace-events";
@@ -1046,13 +1045,11 @@ function TopBar({
 function MobileTabs({
   pathname,
   onNewTask,
-  onQuickAdd,
   inFlow,
 }: {
   pathname: string;
+  /** The + in the middle: the New task pop-up on every page, the Tasks page too (#667). */
   onNewTask: () => void;
-  /** The + on the Tasks page, which opens the page's add box as a sheet (#521, design 2A). */
-  onQuickAdd: () => void;
   inFlow: boolean;
 }) {
   const tabs: NavItem[] = [
@@ -1091,7 +1088,7 @@ function MobileTabs({
       {tabs.slice(0, 2).map(tab)}
       <button
         type="button"
-        onClick={pathname === "/tasks" ? onQuickAdd : onNewTask}
+        onClick={onNewTask}
         aria-label="New task"
         className="grid h-11 w-11 place-items-center justify-self-center rounded-xl bg-accent text-accent-ink shadow-sm transition-colors hover:bg-accent-hover"
       >
@@ -1358,13 +1355,6 @@ export function AppShell({
     setNewTaskOpen(true);
   };
 
-  // On the Tasks page the phone's + opens the page's own add box, as a sheet (#521); a guest with no room left signs up first.
-  const openQuickAdd = () => {
-    setMenuOpen(false);
-    if (guestFull("tasks")) return openGuestSignup("tasks");
-    quickAddInProject();
-  };
-
   const openNewProject = () => {
     setMenuOpen(false);
     if (guestFull("projects")) return openGuestSignup("projects");
@@ -1502,7 +1492,7 @@ export function AppShell({
           {aiDock ? <AiDock ownComposer={fullHeight} /> : null}
           {/* The AI's message box keeps the keyboard on a computer, here and on the AI page (#609). */}
           {currentUser.isGuest ? null : <AiFocus />}
-          <MobileTabs pathname={pathname} onNewTask={openNewTask} onQuickAdd={openQuickAdd} inFlow={fullHeight} />
+          <MobileTabs pathname={pathname} onNewTask={openNewTask} inFlow={fullHeight} />
         </div>
       </MobileMenuContext.Provider>
 

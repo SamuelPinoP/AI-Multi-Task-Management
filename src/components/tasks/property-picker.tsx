@@ -77,7 +77,8 @@ export function PropertyPicker<T extends string>({
   return (
     <Popover modal={modal} open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align={align} className="w-64 p-0">
+      {/* No taller than the room in sight, so over a phone's keyboard the list scrolls instead of running off the screen (#667). */}
+      <PopoverContent align={align} className="flex max-h-[var(--radix-popover-content-available-height)] w-64 flex-col p-0">
         <Command
           loop
           label={label}
