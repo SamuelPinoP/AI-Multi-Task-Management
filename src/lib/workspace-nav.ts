@@ -8,6 +8,7 @@ import { chatProjectsWhere, getChatUnreadCounts } from "@/lib/project-chat-unrea
 import { countTrash } from "@/lib/trash";
 import { getGuestUsage } from "@/lib/guest-limits";
 import type { GuestUsage } from "@/lib/guest-limits-core";
+import { getWorkspaceStamp } from "@/lib/workspace-stamp";
 
 /** How many projects the sidebar lists; the rest are one click away on /projects. */
 export const SIDEBAR_PROJECT_LIMIT = 8;
@@ -36,10 +37,31 @@ export type WorkspaceNav = {
   trashItems: number;
   /** What a guest has made, for the guest profile's meters (#458); null for accounts. */
   guest: GuestUsage | null;
+  /** The workspace stamp these counts go with (`getWorkspaceStamp()`): sent back, it lets the route say only that nothing changed. */
+  stamp: string;
 };
 
-/** Counts and project links for the app shell's sidebar, top bar and bottom tabs. */
-export async function getWorkspaceNav(user: { id: string; email: string; emailVerifiedAt: Date | null; isGuest: boolean }): Promise<WorkspaceNav> {
+/** `/api/workspace-nav`'s answer to a page that sent the stamp it has: new counts, or only that nothing changed since. */
+export type WorkspaceNavAnswer = WorkspaceNav | { unchanged: true; stamp: string };
+
+type NavUser = { id: string; email: string; emailVerifiedAt: Date | null; isGuest: boolean };
+
+/** Counts and project links for the app shell's sidebar, top bar and bottom tabs, with their stamp. */
+export async function getWorkspaceNav(user: NavUser): Promise<WorkspaceNav> {
+  return (await getWorkspaceNavSince(user, null)) as WorkspaceNav;
+}
+
+/**
+ * The counts, or only that nothing changed while the stamp is still `since`: one query instead of a dozen. The
+ * stamp is read before the counts, so a change made while they're counted moves it again and shows next time.
+ */
+export async function getWorkspaceNavSince(user: NavUser, since: string | null): Promise<WorkspaceNavAnswer> {
+  const stamp = await getWorkspaceStamp(user);
+  if (since && since === stamp) return { unchanged: true, stamp };
+  return { ...(await countWorkspaceNav(user)), stamp };
+}
+
+async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "stamp">> {
   const activeProjectsWhere = { AND: [projectAccessWhere(user.id), { status: "ACTIVE" as const }] };
   const openTaskWhere = { deletedAt: null, status: { not: TaskStatus.DONE } };
 

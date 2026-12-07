@@ -1,0 +1,67 @@
+// Whether a page someone comes back to needs refreshing (#685). Kept free of server imports: the app
+// shell reads the header's name, and a unit test checks the tables below against the schema.
+
+/** Carries the workspace stamp a page last saw to `/api/workspace-nav`, which then answers with the counts only when it changed. */
+export const WORKSPACE_STAMP_HEADER = "x-workspace-stamp";
+
+/**
+ * The tables whose rows workspace pages show. The stamp (`getWorkspaceStamp()`) counts the reader's rows in each,
+ * and their projects', and takes the latest time any of them changed, so a row added, edited or removed changes it.
+ */
+export const STAMP_TABLES = [
+  "Task",
+  "TaskLabel",
+  "TaskComment",
+  "TaskLink",
+  "TaskDependency",
+  "Note",
+  "Event",
+  "Project",
+  "ProjectMember",
+  "ProjectSection",
+  "ProjectPhoto",
+  "ProjectComment",
+  "ProjectInvitation",
+  "ProjectChatRead",
+  "DirectChat",
+  "DirectMessage",
+  "DirectChatRead",
+  "Label",
+  "WeeklyGoal",
+  "TreePage",
+  "TreeNode",
+  "Notification",
+  "AgentChat",
+  "AgentProposal",
+  "McpGrant",
+  "OAuthAccount",
+  "User",
+] as const;
+
+/** Every other table, and why a change to it needn't refresh a page someone comes back to. */
+export const STAMP_SKIPPED: Record<string, string> = {
+  AgentRun: "Usage accounting for the AI's allowance; every run also adds a message, which moves its chat.",
+  AgentChatMessage: "Its chat's updatedAt moves with every message.",
+  McpClient: "An app's registration, shown only through a grant.",
+  McpAuthorizationCode: "Short-lived sign-in codes for apps.",
+  McpRefreshToken: "Apps' tokens, never shown.",
+  McpToolCall: "A log for the owner's usage page, which always refreshes.",
+  Session: "Sign-in sessions, never listed.",
+  SignInEvent: "A log for the owner's users page, which always refreshes.",
+  PasswordResetToken: "Never shown.",
+  EmailVerificationToken: "Never shown.",
+  PushSubscription: "Belongs to one device, which changes it itself.",
+  TaskEvent: "A task's history: each entry comes with a change to the task, which moves its updatedAt.",
+  Activity:
+    "A log written with each change it records, to a task, note, event, project or message, which moves the stamp itself. It only grows and has no index for a reader, so reading it would mean reading all of it.",
+  ProjectCommentAttachment: "Added with its message, which counts.",
+  ProjectChatAttachmentUpload: "Uploads still in progress.",
+  RateLimit: "Never shown.",
+  EmailHourlyCount: "Never shown.",
+  RecentShortcut: "Fetched each time the search opens.",
+};
+
+/** Pages that show every account's data, which the reader's own stamp can't tell about: they refresh each time someone comes back. */
+export function refreshesOnEveryReturn(pathname: string) {
+  return pathname === "/usage" || pathname === "/users" || pathname.startsWith("/users/");
+}
