@@ -4,8 +4,13 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { allowanceFor, untilReset } from "../../src/lib/ai/allowance";
 
+// Hex without "d" and "e", with "k" and "x" in their place. Tests type these names into quick add, and it reads some
+// hex endings as dates: "669d132d" is days to chrono-node, and "4feb7866" is February 4 (#692).
+const NAME_CHARACTERS = "0123456789abcfkx";
+
+/** A name no other test uses: the prefix and 8 random characters that quick add can't read as a date. */
 export function uniqueName(prefix: string) {
-  return `${prefix} ${randomUUID().slice(0, 8)}`;
+  return `${prefix} ${Array.from(randomBytes(8), (byte) => NAME_CHARACTERS[byte % NAME_CHARACTERS.length]).join("")}`;
 }
 
 /**
