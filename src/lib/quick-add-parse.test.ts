@@ -62,6 +62,69 @@ test("a time without a day is not a due date", () => {
   }
 });
 
+test("a duration is a due date only after in or within, and only in days or longer (#691)", () => {
+  // Each of these lost its words to a due date: today for minutes and hours, or that far away.
+  // "669d132d" and "2801099d" are commit hashes, read as 132 and 2,801,099 days.
+  const durations = [
+    "Practice piano 30 min",
+    "Study 2 hours",
+    "Workout 1h",
+    "Run 5k in 25 min",
+    "Call in 2 hours",
+    "Rent a car for 3 days",
+    "Water plants every 3 days",
+    "Ship 3d",
+    "Plan 2 weeks",
+    "Cherry-pick 669d132d",
+    "Revert 2801099d",
+  ];
+  // One comparison for all of them, so a failure lists every row that gets a date.
+  assert.deepEqual(
+    durations.map((text) => {
+      const { title, dueDate } = parseQuickAdd(text, { now });
+      return { text, title, dueDate };
+    }),
+    durations.map((text) => ({ text, title: text, dueDate: null })),
+  );
+
+  const cases: [string, string, string][] = [
+    ["Pay rent in 3 days", "Pay rent", "2026-10-23"],
+    ["Finish within 2 weeks", "Finish", "2026-11-03"],
+    ["Ship in 3d", "Ship", "2026-10-23"],
+    ["Call back in a week", "Call back", "2026-10-27"],
+  ];
+  for (const [text, title, dueDate] of cases) {
+    const result = parseQuickAdd(text, { now });
+    assert.equal(result.title, title, text);
+    assert.equal(result.dueDate, dueDate, text);
+  }
+});
+
+test("phrases that say when stay due dates (#691)", () => {
+  const cases: [string, string, string][] = [
+    ["Pay rent 3 days from now", "Pay rent", "2026-10-23"],
+    ["Pay rent 3 days later", "Pay rent", "2026-10-23"],
+    ["Pay rent after 3 days", "Pay rent", "2026-10-23"],
+    ["Pay rent +3d", "Pay rent", "2026-10-23"],
+    ["Plan next week", "Plan", "2026-10-27"],
+    ["Do it for Friday", "Do it", "2026-10-23"],
+  ];
+  for (const [text, title, dueDate] of cases) {
+    const result = parseQuickAdd(text, { now });
+    assert.equal(result.title, title, text);
+    assert.equal(result.dueDate, dueDate, text);
+  }
+});
+
+test("a date beside a duration still counts, and the duration stays in the title (#691)", () => {
+  const piano = parseQuickAdd("Practice piano 30 min tomorrow", { now });
+  assert.equal(piano.title, "Practice piano 30 min");
+  assert.equal(piano.dueDate, "2026-10-21");
+  const study = parseQuickAdd("Study 2 hours on Monday", { now });
+  assert.equal(study.title, "Study 2 hours");
+  assert.equal(study.dueDate, "2026-10-26");
+});
+
 test("priority words and shortcuts", () => {
   assert.equal(parseQuickAdd("Fix login !urgent", { now }).priority, "URGENT");
   assert.equal(parseQuickAdd("Fix login !u", { now }).priority, "URGENT");

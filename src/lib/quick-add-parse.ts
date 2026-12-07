@@ -4,6 +4,12 @@
  *
  * - Dates come from chrono-node. Tasks have no time, so a time alone ("3pm") is
  *   ignored and "fri 3pm" keeps only the day.
+ * - A duration is a due date only after "in" or "within", and only in days, weeks,
+ *   months or years (#691): "in 3 days" and "within 2 weeks" are, but "Plan 2 weeks",
+ *   "Rent a car for 3 days", "Practice piano 30 min" and "Call in 2 hours" say how
+ *   long and stay in the title, as does a hash such as "669d132d". Phrases that say
+ *   when ("3 days from now", "after 3 days", "+3d", "next week") are dates too.
+ *   "in 1 month" isn't, since chrono-node leaves its day unknown.
  * - `#project` matches a project name, ignoring case, spaces and punctuation;
  *   a unique prefix is enough ("#cap" for "Capstone Project").
  * - `!urgent`, `!high`, `!medium` and `!low` (or `!u`, `!h`, `!m`, `!l`, `!1` to `!3`)
@@ -71,6 +77,8 @@ const PRIORITY_TOKEN = /(^|\s)!([a-z0-9]+)(?=\s|$)/giu;
 const PERSON_TOKEN = /(^|\s)@([\p{L}\p{N}][\p{L}\p{N}_.\-']*)/gu;
 // "due fri", "by Friday", "on oct 30": drop the connecting word with the date.
 const DATE_LEAD_IN = /(?:^|\s)(?:due|by|on|before|until|for)\s*$/i;
+// The word chrono-node reads before a duration: "in 3 days", "within 2 weeks", "for 3 days".
+const DURATION_LEAD_IN = /^(in|within|for)(?![a-z])/i;
 
 /** Lowercase letters and digits only, so "Capstone-Project" equals "capstone project". */
 export function normalizeQuickAddName(value: string) {
@@ -125,6 +133,22 @@ function matchMember(token: string, members: QuickAddMember[]): QuickAddMember |
   });
   if (prefix.length === 1) return prefix[0];
   return prefix.length > 1 ? "ambiguous" : null;
+}
+
+/** Whether a date chrono-node read is a due date: a known day, and a duration only after "in" or "within" (#691). */
+function isDueDate(item: chrono.ParsedResult, now: Date) {
+  if (!item.start.isCertain("day") && !item.start.isCertain("weekday")) return false;
+  // chrono-node tags what it counts from now: a duration, "3 days from now", "+3d" or "next week".
+  // The rest, such as "fri" or "oct 30", are due dates.
+  if (!item.tags().has("result/relativeDate")) return true;
+  // forwardDate lets chrono-node read a duration without "in" ("2 weeks", "3d", "669d132d"),
+  // so a duration on its own is a date it doesn't find again without forwardDate.
+  if (!chrono.parse(item.text, now).some((other) => other.text === item.text)) return false;
+  const leadIn = item.text.match(DURATION_LEAD_IN)?.[1].toLowerCase();
+  // No lead-in: a phrase that says when, such as "3 days from now", "after 3 days" or "next week".
+  if (!leadIn) return true;
+  // "for 3 days" says how long, and minutes and hours set a time, which tasks don't have.
+  return leadIn !== "for" && !item.tags().has("result/relativeDateAndTime");
 }
 
 /** Removes the spans from the text and tidies the spaces left behind. */
@@ -216,9 +240,7 @@ export function parseQuickAdd(text: string, options: QuickAddOptions = {}): Quic
       (current, span) => hide(current, span, "_"),
       spans.reduce((current, span) => hide(current, span, " "), text),
     );
-    const parsed = chrono
-      .parse(masked, now, { forwardDate: true })
-      .find((item) => item.start.isCertain("day") || item.start.isCertain("weekday"));
+    const parsed = chrono.parse(masked, now, { forwardDate: true }).find((item) => isDueDate(item, now));
     if (parsed) {
       const start = parsed.index;
       const leadIn = masked.slice(0, start).match(DATE_LEAD_IN);
