@@ -3,19 +3,42 @@ name: Dependabot auto-merge
 # Turns on auto-merge for Dependabot's pull requests. GitHub merges one only
 # after every check the "Protect main" ruleset requires has passed, so a red
 # check leaves it open for a person to look at.
+#
+# It acts as a GitHub App, not with the built-in GITHUB_TOKEN: GitHub starts no
+# workflow for what that token does, so the merges it made ran no CI, Visual
+# regression or Security audit on main (#696). A run that Dependabot starts
+# gets only Dependabot secrets, so the App's client ID and private key are
+# Dependabot secrets (docs/ci-and-deploys.md, "Dependabot's merges").
 on: pull_request
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   enable-auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    # Only Dependabot's own pushes: a run a person starts has no Dependabot
+    # secrets, and auto-merge stays on through their pushes anyway.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
+      - name: Fail unless the App's secrets are set
+        env:
+          CLIENT_ID: ${{ secrets.MERGE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::The Dependabot secrets MERGE_APP_CLIENT_ID and MERGE_APP_PRIVATE_KEY aren't set (docs/ci-and-deploys.md, \"Dependabot's merges\"). Merge this pull request by hand."
+            exit 1
+          fi
+      - name: Get the App's token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Enable auto-merge
         run: gh pr merge --auto --merge "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}

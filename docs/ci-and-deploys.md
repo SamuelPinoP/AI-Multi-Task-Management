@@ -10,13 +10,29 @@ The "Protect main" ruleset requires a PR and three checks:
 - `Lint, types, unit tests, build`: 15-minute limit. It also applies the migrations to an empty database, fails if `schema.prisma` and the migrations disagree, runs the unit tests in other time zones, fails if Radix UI is installed twice, runs `npm audit --omit=dev --audit-level=high`, and after the build fails if a function's file trace packs `docs/`, `tests/` or `.github/` (`scripts/check-function-traces.mjs`, #662).
 - `Playwright (server in UTC)`: two shard jobs split the suite (`--shard=1/2` and `2/2`, two workers on each runner, 45-minute limit, a failed test retried once), then this job merges their blob reports into one HTML report and fails unless both shards passed. It runs even when a shard fails or the run is cancelled, because a skipped job counts as passing, so a run that a newer push cancels shows it failed. From the shards' start, the check took 10.8 to 14.4 minutes in the runs measured for #596 (one runner took 15.6 to 25.8, #582).
 
-Head branches are deleted on merge. Loosening a check needs the owner's OK. Dependabot's minor and patch PRs auto-merge once green; majors are skipped and listed in the monthly maintenance issue. A Radix bump needs the `overrides` entry for `@radix-ui/react-toggle` in `package.json` to match.
+Head branches are deleted on merge. Loosening a check needs the owner's OK. Dependabot's minor and patch PRs auto-merge once green, merged by a GitHub App so that `main`'s checks run after them ([below](#dependabots-merges)); majors are skipped and listed in the monthly maintenance issue. A Radix bump needs the `overrides` entry for `@radix-ui/react-toggle` in `package.json` to match.
 
 Not required:
 
 - `visual.yml`, "Visual regression (not required)": screenshots on every PR and push to `main` ([testing.md](testing.md#visual-references)).
 - `preview-smoke.yml`: the `@smoke` tests on every preview, the only check of a real deployment (its variables, its database and Vercel's runtime) before the merge.
 - `lighthouse.yml`: Lighthouse on `/`, `/login` and `/signup` of a deployment you name (accessibility below 95 fails), on demand: Actions → Lighthouse → Run workflow. Until #663 it ran on every preview, but its one failing check repeated CI's accessibility spec (axe on those pages and every other), and each run spent about 3 seconds of Active CPU.
+
+## Dependabot's merges
+
+`dependabot-auto-merge.yml` turns on auto-merge for Dependabot's PRs as a GitHub App, so GitHub merges them as that App and then runs CI, Visual regression and the Security audit on `main`, as it does after a person's merge. Until #696 it used the built-in `GITHUB_TOKEN`, and GitHub starts no workflow for what that token does: after Dependabot's merges, `main` ran only CodeQL, which GitHub starts itself. A run that Dependabot starts gets only Dependabot secrets, so the App's client ID and private key are the Dependabot secrets `MERGE_APP_CLIENT_ID` and `MERGE_APP_PRIVATE_KEY`. Without them the workflow fails, and the PR waits for a person to merge it.
+
+To set up the App, or replace its key, the owner:
+
+1. Registers it with [this link](https://github.com/settings/apps/new?name=AI%20Multi%20Dependabot%20merge&description=Merges%20Dependabot%27s%20pull%20requests%20so%20that%20main%27s%20checks%20run%20after%20them&url=https%3A%2F%2Fgithub.com%2FSamuelPinoP%2FAI-Multi-Task-Management&public=false&webhook_active=false&contents=write&pull_requests=write), which fills in a private App with no webhook and read and write access to contents and pull requests.
+2. Installs it: on the App's page, **Install App**, then **Install**, **Only select repositories** and this repository.
+3. On the App's **General** page, copies the **Client ID** and clicks **Generate a private key**, which downloads a `.pem` file.
+4. Sets the two secrets, then deletes the `.pem` file:
+   ```
+   gh secret set MERGE_APP_CLIENT_ID --app dependabot
+   gh secret set MERGE_APP_PRIVATE_KEY --app dependabot < <the .pem file>
+   ```
+   PowerShell has no `<`: `Get-Content -Raw <the .pem file> | gh secret set MERGE_APP_PRIVATE_KEY --app dependabot`.
 
 ## Deploys
 
@@ -37,6 +53,7 @@ Not required:
 - **A red "Vercel" check:** read the build log first (Vercel's deployment events, or the deployment's page); don't push empty commits to retry blind. A failing preview shows fewer checks, because the smoke tests skip without a live preview: an effect, not the cause.
 - `npx playwright install --with-deps` sometimes spends over 10 minutes on apt and hits the job's limit: `gh run rerun --failed`.
 - CI and deploys can start late: GitHub incidents delayed pushes by about 30 minutes, and Vercel can lag 10 to 12 minutes or skip a push (merging `main` in again retriggers it).
+- **A "Startup failure" with no jobs**, whose annotation says "An unexpected error has occurred" and gives a request ID, is GitHub failing, not the repository: look for an Actions incident on [githubstatus.com](https://www.githubstatus.com). GitHub won't re-run such a run ("This workflow run cannot be retried"); the next push starts it again. CodeQL on `main` hit one in GitHub's December 7 incident (#696).
 - **Don't poll CI.** `gh pr checks --watch` exits on a network timeout as if done. Check once, or let the app report it.
 - `npm audit --omit=dev --audit-level=high` fails every PR while `main` has a high or critical advisory, even in an untouched package. The daily `security-audit.yml` files the issue; fix it with an `overrides` pin in `package.json`.
 - Lighthouse records request headers, including the preview bypass secret, so `scripts/scrub-lighthouse-reports.mjs` removes it before upload. `actions/upload-artifact` skips hidden folders such as `.lighthouseci/` without `include-hidden-files: true`.
