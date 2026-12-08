@@ -491,7 +491,9 @@ Dependabot (`.github/dependabot.yml`) opens weekly update PRs for npm packages,
 with minor and patch updates grouped, and for GitHub Actions. Major versions
 are skipped; security updates still arrive. `dependabot-auto-merge.yml` turns
 on auto-merge for each Dependabot PR, so GitHub merges it once every required
-check passes and leaves it open if one fails.
+check passes and leaves it open if one fails. It acts as a GitHub App rather
+than with the built-in token, so `main`'s checks run after the merge
+([docs/ci-and-deploys.md](docs/ci-and-deploys.md#dependabots-merges)).
 
 CI also fails if any `@radix-ui` package is installed in more than one version
 (`scripts/check-single-radix.mjs`). Duplicate Radix copies can break a menu
