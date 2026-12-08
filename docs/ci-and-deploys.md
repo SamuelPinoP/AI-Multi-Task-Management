@@ -26,7 +26,7 @@ To set up the App, or replace its key, the owner:
 
 1. Registers it with [this link](https://github.com/settings/apps/new?name=AI%20Multi%20Dependabot%20merge&description=Merges%20Dependabot%27s%20pull%20requests%20so%20that%20main%27s%20checks%20run%20after%20them&url=https%3A%2F%2Fgithub.com%2FSamuelPinoP%2FAI-Multi-Task-Management&public=false&webhook_active=false&contents=write&pull_requests=write), which fills in a private App with no webhook and read and write access to contents and pull requests.
 2. Installs it: on the App's page, **Install App**, then **Install**, **Only select repositories** and this repository.
-3. On the App's **General** page, copies the **Client ID** and clicks **Generate a private key**, which downloads a `.pem` file.
+3. Copies the App's **Client ID** from its **General** page (it starts with `Iv`), then on **Credentials** → **Key pairs** clicks **New key**, which downloads the private key as a `.pem` file. The App needs no client secret.
 4. Sets the two secrets, then deletes the `.pem` file:
    ```
    gh secret set MERGE_APP_CLIENT_ID --app dependabot
