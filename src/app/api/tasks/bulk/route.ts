@@ -10,6 +10,7 @@ import { nextCompletedAtFor, parseBulkChange, parseBulkIds, parseSnapshots, type
 import { formatTaskDueDateInput, parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { loadHistoryStates, recordTaskChanges } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
+import { notifyLive } from "@/lib/realtime-server";
 
 /**
  * Changes or trashes several tasks in one request (#281). All or nothing:
@@ -128,6 +129,7 @@ function afterChange(
 ) {
   const ids = before.map((task) => task.id);
   refreshCalendarFeeds({ userIds: before.map((task) => task.userId), projectIds: [...before.map((task) => task.projectId), ...movedTo] });
+  notifyLive({ userIds: before.map((task) => task.userId), projectIds: [...before.map((task) => task.projectId), ...movedTo] });
   after(async () => {
     const tasks = await prisma.task.findMany({
       where: { id: { in: ids } },
@@ -349,6 +351,7 @@ export async function DELETE(req: Request) {
       }),
     ]);
     refreshCalendarFeeds({ userIds: tasks.map((task) => task.userId), projectIds: tasks.map((task) => task.projectId) });
+    notifyLive({ userIds: tasks.map((task) => task.userId), projectIds: tasks.map((task) => task.projectId) });
     return NextResponse.json({ deleted: tasks.length });
   } catch (error) {
     console.error("DELETE /api/tasks/bulk error:", error);

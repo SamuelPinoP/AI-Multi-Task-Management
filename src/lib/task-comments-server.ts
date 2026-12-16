@@ -67,5 +67,5 @@ export async function addTaskComment(actor: WriteActor, taskId: string, body: st
   if (!limit.allowed) return refuse(429, TOO_MANY_COMMENTS);
 
   const comment = await db.taskComment.create({ data: { taskId, authorId: actor.id, body }, select: COMMENT_SELECT });
-  return { ok: true, value: comment, followUp: { commented: { task, author: actor, body } } };
+  return { ok: true, value: comment, followUp: { commented: { task, author: actor, body }, live: { projectIds: [task.projectId] } } };
 }

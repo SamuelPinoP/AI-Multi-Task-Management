@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { deleteProjectChatAttachments } from "@/lib/project-chat-storage";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string; commentId: string }> };
 
@@ -104,6 +105,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       },
     });
 
+    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
     return NextResponse.json(serializeComment(updatedComment));
   } catch (error) {
     console.error("PATCH /api/projects/[id]/comments/[commentId] error:", error);
@@ -120,6 +122,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     await deleteProjectChatAttachments(result.comment.attachments);
 
     await prisma.projectComment.delete({ where: { id: result.comment.id } });
+    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
 
     return NextResponse.json({ ok: true });
   } catch (error) {

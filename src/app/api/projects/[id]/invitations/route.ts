@@ -14,6 +14,7 @@ import {
 import { findByUsername } from "@/lib/project-people";
 import { canManageProjectMembers, getProjectAccess } from "@/lib/project-access";
 import { parseAssignableRole } from "@/lib/project-roles";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -83,6 +84,8 @@ export async function POST(req: Request, context: RouteContext) {
         role,
       });
       await sendInvitationEmail({ req, inviter: user, invitedEmail: email, hasAccount: true, projectName: project.name });
+      // The project's managers see who is invited; the person, their invitation.
+      notifyLive({ userIds: [person.id], projectIds: [projectId] });
       return NextResponse.json(
         { invitation: ownerInvitationJson(invitation), message: `Invitation sent to @${person.username}.` },
         { status: 201 },
@@ -107,6 +110,7 @@ export async function POST(req: Request, context: RouteContext) {
       hasAccount: check.invitedUserId !== null,
       projectName: project.name,
     });
+    notifyLive({ userIds: [check.invitedUserId], projectIds: [projectId] });
 
     return NextResponse.json({ invitation: ownerInvitationJson(invitation), email, message: email.message }, { status: 201 });
   } catch (error) {

@@ -34,6 +34,7 @@ import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import { loadHistoryStates, recordTaskChanges } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 import type { TaskWithDetails } from "@/lib/task-writes";
+import { notifyLive } from "@/lib/realtime-server";
 
 /** What estimates are made through, in the task's history: the in-app AI, for the person. */
 const VIA = "AI Multi";
@@ -196,7 +197,10 @@ export async function estimateTask(userId: string, taskId: string, { country, no
 
   const written = await writeEstimates(userId, run);
   // The calendar feeds show descriptions.
-  if (written.length) refreshCalendarFeeds({ userIds: [task.userId], projectIds: [task.projectId] });
+  if (written.length) {
+    refreshCalendarFeeds({ userIds: [task.userId], projectIds: [task.projectId] });
+    notifyLive({ userIds: [task.userId], projectIds: [task.projectId] });
+  }
   const estimate = run.estimates.get(task.id);
   // Someone gave it an estimate, or trashed it, while the model answered.
   if (!estimate || !written.includes(task.id)) return refusal(409, "This task changed while the AI estimated it. Reload to see it.");
@@ -225,7 +229,10 @@ export async function estimateSubtasks(userId: string, { parentId, subtaskIds }:
     const run = await ask(userId, ready, plan);
     if (run.failure) return;
     const written = await writeEstimates(userId, run);
-    if (written.length) refreshCalendarFeeds({ userIds: [parent.userId], projectIds: [parent.projectId] });
+    if (written.length) {
+      refreshCalendarFeeds({ userIds: [parent.userId], projectIds: [parent.projectId] });
+      notifyLive({ userIds: [parent.userId], projectIds: [parent.projectId] });
+    }
   } catch (error) {
     console.error("estimate_subtasks_failed", { error: error instanceof Error ? error.name : "UnknownError" });
   }

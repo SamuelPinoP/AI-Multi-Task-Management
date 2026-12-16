@@ -5,6 +5,8 @@ const e2ePort = process.env.E2E_PORT || "3100";
 // and tests/e2e/google-stub.ts for Google's sign-in on the next one (#356).
 const githubStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1000}`;
 const googleStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1001}`;
+// tests/e2e/realtime-stub.ts stands in for the live-updates Worker (#496) on the one after.
+const realtimeStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1002}`;
 const baseURL =
   process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${e2ePort}`;
 const isCI = Boolean(process.env.CI);
@@ -26,7 +28,7 @@ const chromiumPath = process.env.E2E_CHROMIUM_PATH || undefined;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  globalSetup: ["./tests/e2e/github-stub.ts", "./tests/e2e/google-stub.ts"],
+  globalSetup: ["./tests/e2e/github-stub.ts", "./tests/e2e/google-stub.ts", "./tests/e2e/realtime-stub.ts"],
   timeout: 60_000,
   // Two tests at once against the production build, as in CI (#582): it compiles
   // nothing on demand. A cold dev server compiling routes for two workers at once
@@ -96,6 +98,9 @@ export default defineConfig({
           // AI apps over MCP (#478), with the signing secret tests/e2e/mcp.spec.ts mints tokens with.
           MCP_ENABLED: "true",
           MCP_TOKEN_SECRET: "e2e-mcp-token-secret-not-a-real-secret",
+          // Live updates (#496) through the Worker's stand-in, with the secret it checks (REALTIME_E2E_SECRET).
+          REALTIME_URL: realtimeStubUrl,
+          REALTIME_SECRET: "e2e-realtime-secret-not-a-real-secret-0123",
         },
         reuseExistingServer: process.env.PLAYWRIGHT_REUSE_SERVER === "true",
         // The production build runs inside this timeout too.

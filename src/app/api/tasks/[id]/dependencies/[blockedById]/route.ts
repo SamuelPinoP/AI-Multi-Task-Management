@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { findEditableTask } from "@/lib/task-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string; blockedById: string }> };
 
@@ -16,6 +17,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if (found.response) return found.response;
 
     await prisma.taskDependency.deleteMany({ where: { taskId: id, blockedById } });
+    notifyLive({ projectIds: [found.task.projectId] });
     return NextResponse.json({ message: "Dependency removed" }, { status: 200 });
   } catch (error) {
     console.error("DELETE /api/tasks/[id]/dependencies/[blockedById] error:", error);

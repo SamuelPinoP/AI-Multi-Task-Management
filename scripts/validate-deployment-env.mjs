@@ -216,6 +216,34 @@ if (cleanEnvValue("MCP_ENABLED") === "true" && !mcpTokenSecret) {
   errors.push("MCP_TOKEN_SECRET is too short. Use at least 32 random characters.");
 }
 
+// Live updates (#496): off unless both are set, the Worker's address (read at run time by
+// src/lib/realtime-core.ts, which ignores a value it can't use) and the secret it shares with the app.
+const realtimeUrl = cleanEnvValue("REALTIME_URL");
+const realtimeSecret = cleanEnvValue("REALTIME_SECRET");
+if (realtimeUrl && !realtimeSecret) {
+  errors.push(
+    `REALTIME_URL is set without REALTIME_SECRET. Generate one with node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))", set it in the Worker (npx wrangler secret put REALTIME_SECRET) and here, or remove REALTIME_URL.`,
+  );
+} else if (realtimeSecret && !realtimeUrl) {
+  errors.push("REALTIME_SECRET is set without REALTIME_URL. Add the Worker's address, such as https://ai-multi-realtime.<account>.workers.dev, or remove REALTIME_SECRET.");
+}
+if (realtimeSecret && realtimeSecret.length < 32) {
+  errors.push("REALTIME_SECRET is too short. Use at least 32 random characters.");
+}
+if (realtimeUrl) {
+  let address = null;
+  try {
+    address = new URL(realtimeUrl);
+  } catch {
+    // Reported below.
+  }
+  if (!address || !["http:", "https:"].includes(address.protocol) || address.username || address.password || address.search || address.hash) {
+    errors.push("Invalid REALTIME_URL. Use the Worker's address alone, such as https://ai-multi-realtime.<account>.workers.dev.");
+  } else if (isVercelProduction && address.protocol !== "https:") {
+    errors.push("REALTIME_URL must start with https:// in production, or browsers refuse its socket on an https page.");
+  }
+}
+
 // Password reset and invitation emails build their links from APP_BASE_URL.
 const appBaseUrl = cleanEnvValue("APP_BASE_URL");
 if (isVercelProduction && !appBaseUrl) {

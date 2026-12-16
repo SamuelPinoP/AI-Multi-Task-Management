@@ -4,6 +4,7 @@ import { requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { canManageProjectMembers, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { canChangeRole, canRemoveMember, parseAssignableRole } from "@/lib/project-roles";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string; memberId: string }> };
 
@@ -30,6 +31,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       return NextResponse.json({ error: "Only the project owner can dismiss an admin." }, { status: 403 });
     }
     const updated = await prisma.projectMember.update({ where: { id: member.id }, data: { role } });
+    notifyLive({ projectIds: [projectId] });
     return NextResponse.json(updated);
   } catch (error) {
     console.error("PATCH /api/projects/[id]/members/[memberId] error:", error);
@@ -53,6 +55,8 @@ export async function DELETE(_req: Request, context: RouteContext) {
     await prisma.projectMember.delete({ where: { id: member.id } });
     // The project's items leave their calendar feed, except the ones they created.
     refreshCalendarFeeds({ userIds: [member.userId] });
+    // They're told too, so a page of theirs that shows the project lets it go.
+    notifyLive({ userIds: [member.userId], projectIds: [projectId] });
     return NextResponse.json({ message: "Member removed" });
   } catch (error) {
     console.error("DELETE /api/projects/[id]/members/[memberId] error:", error);

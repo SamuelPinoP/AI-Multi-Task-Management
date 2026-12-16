@@ -1,6 +1,7 @@
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { parseNoteBody, trashNote, updateNote } from "@/lib/note-writes";
+import { runFollowUps } from "@/lib/writes";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -30,6 +31,7 @@ export async function PATCH(req: Request, context: RouteContext) {
 
     const result = await updateNote(user, id, parsed.data);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value, { status: 200 });
   } catch (error) {
     console.error("PATCH /api/notes/[id] error:", error);
@@ -58,6 +60,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
 
     const result = await trashNote(user, id);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(
       { message: "Note moved to trash" },
       { status: 200 },

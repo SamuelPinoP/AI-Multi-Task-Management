@@ -66,6 +66,11 @@ export function useRefreshOnReturn(refresh: () => void) {
   useEffect(() => onReturnRefresh(() => latest.current()), []);
 }
 
+/** Runs the pages' `useRefreshOnReturn` refreshes now: the app shell's, after a live hint (#496) when something changed. */
+export function runPageRefreshes() {
+  refreshPages();
+}
+
 /**
  * Puts the app shell between coming back and the pages' refreshes: `gate` runs on each return instead and calls
  * `refreshPages` only when something changed. Returns the removal.

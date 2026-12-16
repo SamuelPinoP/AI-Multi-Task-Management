@@ -5,6 +5,7 @@ import { getProjectAccess, isProjectOwner, projectAccessWhere, unauthorizedProje
 import { PROJECT_PHOTO_MAX_BYTES, PROJECT_PHOTO_TOO_LARGE, projectPhotoProblem, sniffProjectPhotoType } from "@/lib/project-photo";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -75,6 +76,7 @@ export async function PUT(req: Request, context: RouteContext) {
     update: { contentType, bytes },
     select: { updatedAt: true },
   });
+  notifyLive({ projectIds: [id] });
   return NextResponse.json({ photoUpdatedAt: photo.updatedAt.toISOString() });
 }
 
@@ -89,5 +91,6 @@ export async function DELETE(_req: Request, context: RouteContext) {
   if (!isProjectOwner(access)) return NextResponse.json(unauthorizedProjectResponse("remove the photo"), { status: 403 });
 
   await prisma.projectPhoto.deleteMany({ where: { projectId: id } });
+  notifyLive({ projectIds: [id] });
   return NextResponse.json({ photoUpdatedAt: null });
 }

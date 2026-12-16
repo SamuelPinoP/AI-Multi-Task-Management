@@ -27,6 +27,7 @@ import {
   MAX_FILES_PER_MESSAGE,
   validateProjectChatAttachment,
 } from "@/lib/project-chat-attachment-validation";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -284,6 +285,7 @@ export async function POST(req: Request, context: RouteContext) {
     });
     // "@Name" mentions reach the inbox (SMART-08) after the response.
     if (comment.message) after(() => notifyMentions({ project, author: user, message: comment.message }));
+    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
 
     return NextResponse.json(
       {

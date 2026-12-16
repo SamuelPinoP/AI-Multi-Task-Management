@@ -73,6 +73,8 @@ import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
+import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
+import { pageShowsChats } from "@/lib/live-updates-core";
 import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
@@ -89,7 +91,7 @@ import {
 } from "@/lib/sidebar-state";
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { useCalendarView } from "@/lib/use-calendar-view";
-import { gateReturnRefreshes } from "@/lib/use-page-activity";
+import { gateReturnRefreshes, runPageRefreshes } from "@/lib/use-page-activity";
 import { refreshesOnEveryReturn, WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
 import { guestHasRoom, type GuestLimitKind, type GuestSignupReason } from "@/lib/guest-limits-core";
 import {
@@ -1110,6 +1112,7 @@ export function AppShell({
   initialProjectsOpen,
   googleSignIn,
   integrations,
+  liveUpdates,
 }: {
   children: React.ReactNode;
   currentUser: ShellUser;
@@ -1124,6 +1127,8 @@ export function AppShell({
   googleSignIn: boolean;
   /** Whether the MCP server is on (MCP_ENABLED), so the Integrations page exists and is linked (#480). */
   integrations: boolean;
+  /** Whether live updates are set up (REALTIME_URL and REALTIME_SECRET, #496). */
+  liveUpdates: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -1285,22 +1290,57 @@ export function AppShell({
   // One question first, the counts with their stamp: while nothing changed, that small answer is all a return
   // costs, rather than drawing the page again and every refetch, many times a day for a tab left open (#685).
   // The pages that show every account's data always refresh, which the reader's stamp can't tell.
+  // A live hint (#496) asks the same question, as soon as a teammate changes something.
+  const pageStale = useRef(false);
+  const askedAt = useRef(0);
+  const refreshIfChanged = useCallback(
+    async (refreshPages: () => void) => {
+      askedAt.current = Date.now();
+      let changed = refreshesOnEveryReturn(window.location.pathname) || pageStale.current;
+      try {
+        if (await loadNav()) changed = true;
+      } catch {
+        // Offline again, or the server failed: the next return asks again.
+      }
+      if (!changed) return;
+      pageStale.current = false;
+      router.refresh();
+      refreshPages();
+    },
+    [loadNav, router],
+  );
   useEffect(() => {
     if (!showWorkspaceShell) return;
-    return gateReturnRefreshes((refreshPages) => {
-      void (async () => {
-        let changed = refreshesOnEveryReturn(window.location.pathname);
-        try {
-          if (await loadNav()) changed = true;
-        } catch {
-          // Offline again, or the server failed: the next return asks again.
-        }
-        if (!changed) return;
-        router.refresh();
-        refreshPages();
-      })();
+    return gateReturnRefreshes((refreshPages) => void refreshIfChanged(refreshPages));
+  }, [refreshIfChanged, showWorkspaceShell]);
+
+  // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
+  // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
+  // (what kind of thing changed, never its text), and the tabs it reaches ask the question above. A message in a
+  // chat updates only the counts on pages that show no chat; the page itself refreshes when it's come back to.
+  const userId = currentUser?.id ?? null;
+  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hasTeammates);
+  useEffect(() => {
+    if (!liveOn || !userId) return;
+    return startLiveUpdates(userId);
+  }, [liveOn, userId]);
+  useEffect(() => {
+    if (!liveOn) return;
+    return onLiveHints(({ hints, newestAt }) => {
+      // A question asked after the newest hint arrived has seen its change already, say on coming back.
+      if (askedAt.current >= newestAt) return;
+      const chatsOnly = hints.every((hint) => hint.kind === "chat" || hint.kind === "direct");
+      if (chatsOnly && !pageShowsChats(window.location.pathname)) {
+        void loadNav()
+          .then((changed) => {
+            if (changed) pageStale.current = true;
+          })
+          .catch(() => undefined);
+        return;
+      }
+      void refreshIfChanged(runPageRefreshes);
     });
-  }, [loadNav, router, showWorkspaceShell]);
+  }, [liveOn, loadNav, refreshIfChanged]);
 
   // Keyboard shortcuts (DES-06): Ctrl/Cmd+K, /, N, ? and "g then a letter"; see @/lib/shortcuts.
   useEffect(() => {

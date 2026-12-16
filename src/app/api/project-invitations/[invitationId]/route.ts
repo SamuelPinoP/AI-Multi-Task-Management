@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeAuthEmail, requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { EMAIL_NOT_CONFIRMED_ERROR } from "@/lib/email-verification";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ invitationId: string }> };
 
@@ -40,6 +41,8 @@ export async function PATCH(req: Request, context: RouteContext) {
         data: { status: "DECLINED", invitedUserId: user.id },
         select: { id: true, status: true },
       });
+      // The project's managers see who is still invited.
+      notifyLive({ projectIds: [invitation.projectId] });
       return NextResponse.json(declined);
     }
 
@@ -88,6 +91,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     });
     // The project's dated items join their calendar feed.
     refreshCalendarFeeds({ userIds: [user.id] });
+    notifyLive({ userIds: [user.id], projectIds: [invitation.projectId] });
 
     return NextResponse.json(accepted);
   } catch (error) {

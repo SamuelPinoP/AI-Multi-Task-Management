@@ -5,6 +5,7 @@ import { cleanLabelName, isLabelColor, LABEL_NAME_MAX } from "@/lib/labels";
 import { canManageLabel, LABEL_SELECT, visibleLabelWhere } from "@/lib/labels-server";
 import { prisma } from "@/lib/prisma";
 import { unauthorizedProjectResponse } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -59,6 +60,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     }
 
     const updated = await prisma.label.update({ where: { id: label.id }, data, select: LABEL_SELECT });
+    notifyLive({ projectIds: [label.projectId] });
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -80,6 +82,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if (found.response) return found.response;
 
     await prisma.label.delete({ where: { id: found.label.id } });
+    notifyLive({ projectIds: [found.label.projectId] });
     return NextResponse.json({ message: "Label deleted" });
   } catch (error) {
     console.error("DELETE /api/labels/[id] error:", error);

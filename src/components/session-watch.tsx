@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import { uiButtonClass } from "@/components/ui";
 import { PAGE_USER_HEADER } from "@/lib/auth-constants";
 import { cn } from "@/lib/cn";
+import { LIVE_TAB_HEADER } from "@/lib/live-updates-core";
+import { liveTabId } from "@/lib/live-updates";
 import { pageAfterGuestLogin } from "@/lib/login-core";
 import { getPageUserId, setPageUserId } from "@/lib/page-user";
 import {
@@ -35,20 +37,23 @@ function subscribeNotice(listener: () => void) {
   };
 }
 
-/** The header saying who the page was made for, for a request to `url` that doesn't go through fetch. */
+/**
+ * The headers saying who the page was made for, and which tab sends it (so the live hint its change causes
+ * isn't refreshed here again, #496), for a request to `url` that doesn't go through fetch.
+ */
 export function pageUserHeadersFor(url: string): Record<string, string> {
   const pageUserId = getPageUserId();
-  return pageUserId && isOwnApiRequest(url, window.location.href) ? { [PAGE_USER_HEADER]: pageUserId } : {};
+  return pageUserId && isOwnApiRequest(url, window.location.href) ? { [PAGE_USER_HEADER]: pageUserId, [LIVE_TAB_HEADER]: liveTabId() } : {};
 }
 
-/** Adds the page's user to every fetch of this site's API. Returns the undo. */
+/** Adds the page's user and tab to every fetch of this site's API. Returns the undo. */
 function sendPageUserWithFetch() {
   const original = window.fetch;
   const withPageUser: typeof window.fetch = (input, init) => {
     const extra = pageUserHeadersFor(input instanceof Request ? input.url : String(input));
     if (!extra[PAGE_USER_HEADER]) return original.call(window, input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set(PAGE_USER_HEADER, extra[PAGE_USER_HEADER]);
+    for (const [name, value] of Object.entries(extra)) headers.set(name, value);
     return original.call(window, input, { ...init, headers });
   };
   window.fetch = withPageUser;

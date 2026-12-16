@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
 import { getDirectUnreadCounts } from "@/lib/direct-chats";
 import { chatProjectsWhere, getChatUnreadCounts } from "@/lib/project-chat-unread";
+import { hasTeammates } from "@/lib/realtime-core";
 import { countTrash } from "@/lib/trash";
 import { getGuestUsage } from "@/lib/guest-limits";
 import type { GuestUsage } from "@/lib/guest-limits-core";
@@ -37,6 +38,8 @@ export type WorkspaceNav = {
   trashItems: number;
   /** What a guest has made, for the guest profile's meters (#458); null for accounts. */
   guest: GuestUsage | null;
+  /** Whether the reader shares a project with anyone, so a teammate's change can reach them live (#496). */
+  hasTeammates: boolean;
   /** The workspace stamp these counts go with (`getWorkspaceStamp()`): sent back, it lets the route say only that nothing changed. */
   stamp: string;
 };
@@ -90,7 +93,11 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
           },
         })
       : 0,
-    prisma.project.findMany({ where: chatProjectsWhere(user.id), select: { id: true } }),
+    prisma.project.findMany({
+      where: chatProjectsWhere(user.id),
+      // Two members tell whether anyone but the reader is in it.
+      select: { id: true, userId: true, members: { where: { userId: { not: null } }, select: { userId: true }, take: 2 } },
+    }),
     prisma.notification.count({ where: { userId: user.id, readAt: null } }),
     countTrash(user.id),
     getGuestUsage(user),
@@ -114,5 +121,6 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     unreadNotifications,
     trashItems,
     guest,
+    hasTeammates: hasTeammates(user.id, chatProjects),
   };
 }

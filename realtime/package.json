@@ -1,0 +1,17 @@
+{
+  "name": "ai-multi-realtime",
+  "private": true,
+  "description": "The live-updates Worker (#496): passes the app's change hints to the open tabs of the people they concern.",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "check": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}

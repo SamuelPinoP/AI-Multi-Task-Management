@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { findEditableTask } from "@/lib/task-access";
 import { visibleTaskWhere } from "@/lib/task-include";
 import { createsDependencyCycle } from "@/lib/task-relations";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -37,6 +38,7 @@ export async function POST(req: Request, context: RouteContext) {
       create: { taskId: id, blockedById },
       update: {},
     });
+    notifyLive({ projectIds: [found.task.projectId] });
     return NextResponse.json({ blockedBy: blocker }, { status: 201 });
   } catch (error) {
     console.error("POST /api/tasks/[id]/dependencies error:", error);

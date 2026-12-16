@@ -5,6 +5,7 @@ import { cleanLabelName, isLabelColor, LABEL_NAME_MAX, nextLabelColor } from "@/
 import { LABEL_SELECT, labelScopeWhere, visibleLabelWhere, type LabelScope } from "@/lib/labels-server";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 /** How many labels one person, or one project, can have. */
 const LABELS_PER_OWNER_MAX = 100;
@@ -74,6 +75,8 @@ export async function POST(req: Request) {
       },
       select: LABEL_SELECT,
     });
+    // A project's labels are its people's; someone's own labels are theirs alone.
+    if ("projectId" in scope) notifyLive({ projectIds: [scope.projectId] });
     return NextResponse.json(label, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

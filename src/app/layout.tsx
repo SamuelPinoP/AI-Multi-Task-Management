@@ -19,6 +19,7 @@ import { isMcpEnabled } from "@/lib/mcp/connect";
 import { parseWidth, SIDEBAR_LIMITS } from "@/lib/panel-resize";
 import { parseSidebarProjects, SIDEBAR_COLLAPSED_COOKIE, SIDEBAR_PROJECTS_COOKIE, SIDEBAR_WIDTH_COOKIE } from "@/lib/sidebar-state";
 import { getUserTimeZone } from "@/lib/user-time-server";
+import { realtimeSettings } from "@/lib/realtime-core";
 import { getWorkspaceNav } from "@/lib/workspace-nav";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
 
@@ -88,6 +89,7 @@ export default async function RootLayout({
                 initialProjectsOpen={sidebarProjectsOpen}
                 googleSignIn={Boolean(currentUser?.isGuest) && isGoogleSignInEnabled()}
                 integrations={isMcpEnabled(process.env)}
+                liveUpdates={realtimeSettings(process.env) !== null}
               >
                 {children}
               </AppShell>

@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { COMMENT_SELECT, commentJson, findVisibleTask } from "@/lib/task-comments-server";
 import { cleanComment, COMMENT_MAX } from "@/lib/task-history";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string; commentId: string }> };
 
@@ -15,7 +16,7 @@ async function findOwnComment(taskId: string, commentId: string, userId: string)
   if (comment.authorId !== userId) {
     return { response: NextResponse.json({ error: "Only the person who wrote a comment can change it." }, { status: 403 }) };
   }
-  return { comment };
+  return { comment, task };
 }
 
 /** Edits your own comment (#279). */
@@ -37,6 +38,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       data: { body: text, editedAt: new Date() },
       select: COMMENT_SELECT,
     });
+    notifyLive({ projectIds: [found.task.projectId] });
     return NextResponse.json(commentJson(comment, user.id));
   } catch (error) {
     console.error("PATCH /api/tasks/[id]/comments/[commentId] error:", error);
@@ -55,6 +57,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if (found.response) return found.response;
 
     await prisma.taskComment.delete({ where: { id: commentId } });
+    notifyLive({ projectIds: [found.task.projectId] });
     return NextResponse.json({ message: "Comment deleted" });
   } catch (error) {
     console.error("DELETE /api/tasks/[id]/comments/[commentId] error:", error);

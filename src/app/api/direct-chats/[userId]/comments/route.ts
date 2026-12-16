@@ -15,6 +15,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
+import { notifyLive } from "@/lib/realtime-server";
 
 /**
  * The direct chat with one person (#387), keyed by their user id, in the
@@ -75,6 +76,7 @@ export async function POST(req: Request, context: RouteContext) {
     });
     // Writing counts as reading: your own message is never unread for you.
     await markDirectChatsRead(user.id, [chatId]);
+    notifyLive({ userIds: [user.id, personId] }, "direct", { users: [user.id, personId] });
     return NextResponse.json(serializeDirectMessage(created), { status: 201 });
   } catch (error) {
     console.error("POST /api/direct-chats/[userId]/comments error:", error);

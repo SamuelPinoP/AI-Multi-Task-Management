@@ -76,7 +76,7 @@ export async function createSection(
     },
     select: SECTION_SELECT,
   });
-  return { ok: true, value: asSection(section), followUp: {} };
+  return { ok: true, value: asSection(section), followUp: { live: { projectIds: [projectId] } } };
 }
 
 /** Renames a section or changes its color; fields left out stay as they are. */
@@ -107,7 +107,7 @@ export async function updateSection(
   if (!Object.keys(data).length) return refuse(400, "Say what to change.");
 
   const section = await db.projectSection.update({ where: { id: sectionId }, data, select: SECTION_SELECT });
-  return { ok: true, value: asSection(section), followUp: {} };
+  return { ok: true, value: asSection(section), followUp: { live: { projectIds: [projectId] } } };
 }
 
 /** Puts the project's sections in the order of `ids`, which must name each of them once. */
@@ -123,7 +123,7 @@ export async function orderSections(actor: WriteActor, projectId: string, ids: u
     await db.projectSection.update({ where: { id }, data: { position }, select: { id: true } });
   }
   const ordered = await db.projectSection.findMany({ where: { projectId }, ...SECTIONS_INCLUDE });
-  return { ok: true, value: ordered.map(asSection), followUp: {} };
+  return { ok: true, value: ordered.map(asSection), followUp: { live: { projectIds: [projectId] } } };
 }
 
 /**
@@ -138,7 +138,7 @@ export async function deleteSection(actor: WriteActor, projectId: string, sectio
   // Trashed tasks too: restoring one later finds it back in the section.
   const tasks = await db.task.findMany({ where: { sectionId }, select: { id: true } });
   await db.projectSection.delete({ where: { id: sectionId } });
-  return { ok: true, value: { section: asSection(section), taskIds: tasks.map((task) => task.id) }, followUp: {} };
+  return { ok: true, value: { section: asSection(section), taskIds: tasks.map((task) => task.id) }, followUp: { live: { projectIds: [projectId] } } };
 }
 
 /**
@@ -161,7 +161,7 @@ export async function restoreSection(actor: WriteActor, projectId: string, delet
   if (deleted.taskIds.length) {
     await db.task.updateMany({ where: { id: { in: deleted.taskIds }, projectId, sectionId: null }, data: { sectionId: section.id } });
   }
-  return { ok: true, value: asSection(section), followUp: {} };
+  return { ok: true, value: asSection(section), followUp: { live: { projectIds: [projectId] } } };
 }
 
 /**
