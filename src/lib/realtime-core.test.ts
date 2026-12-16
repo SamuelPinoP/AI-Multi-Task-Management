@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { hasTeammates, liveAudienceWhere, liveNotifyUrl, liveSocketUrl, mergeLiveScopes, notifyGroups, realtimeSettings } from "./realtime-core";
+import { NOTIFY_MAX_PEOPLE } from "./realtime-protocol";
+
+const SECRET = "e2e-realtime-secret-not-a-real-secret-0123";
+
+test("live updates are off until both settings are there and usable", () => {
+  assert.equal(realtimeSettings({}), null);
+  assert.equal(realtimeSettings({ REALTIME_URL: "https://realtime.example.workers.dev" }), null, "no secret");
+  assert.equal(realtimeSettings({ REALTIME_SECRET: SECRET }), null, "no address");
+  assert.equal(realtimeSettings({ REALTIME_URL: "https://realtime.example.workers.dev", REALTIME_SECRET: "too-short" }), null);
+  for (const bad of ["realtime.example", "ftp://realtime.example", "wss://realtime.example", "https://user:pass@realtime.example", "https://realtime.example/?x=1", "  "]) {
+    assert.equal(realtimeSettings({ REALTIME_URL: bad, REALTIME_SECRET: SECRET }), null, bad);
+  }
+  assert.deepEqual(realtimeSettings({ REALTIME_URL: " https://realtime.example.workers.dev/ ", REALTIME_SECRET: ` ${SECRET} ` }), {
+    url: "https://realtime.example.workers.dev",
+    secret: SECRET,
+  });
+  assert.deepEqual(realtimeSettings({ REALTIME_URL: "http://127.0.0.1:4102", REALTIME_SECRET: SECRET })?.url, "http://127.0.0.1:4102");
+});
+
+test("tabs connect over wss, or ws to a local stand-in, and the server notifies over https", () => {
+  assert.equal(liveSocketUrl("https://realtime.example.workers.dev"), "wss://realtime.example.workers.dev/connect");
+  assert.equal(liveSocketUrl("http://127.0.0.1:4102"), "ws://127.0.0.1:4102/connect");
+  assert.equal(liveSocketUrl("https://example.com/live"), "wss://example.com/live/connect");
+  assert.equal(liveNotifyUrl("https://realtime.example.workers.dev"), "https://realtime.example.workers.dev/notify");
+});
+
+test("a change reaches the people named and everyone in the projects named", () => {
+  assert.equal(liveAudienceWhere({}), null);
+  assert.equal(liveAudienceWhere({ userIds: [null, undefined, ""], projectIds: [] }), null);
+  assert.deepEqual(liveAudienceWhere({ userIds: ["u1", "u1", null] }), { OR: [{ id: { in: ["u1"] } }] });
+  assert.deepEqual(liveAudienceWhere({ userIds: ["u1"], projectIds: ["p1", null] }), {
+    OR: [{ id: { in: ["u1"] } }, { projects: { some: { id: { in: ["p1"] } } } }, { projectMemberships: { some: { projectId: { in: ["p1"] } } } }],
+  });
+});
+
+test("changes made together are told once", () => {
+  assert.deepEqual(mergeLiveScopes([{ userIds: ["u1"], projectIds: ["p1"] }, { userIds: ["u1", "u2"] }, { projectIds: [null, "p2", "p1"] }]), {
+    userIds: ["u1", "u2"],
+    projectIds: ["p1", "p2"],
+  });
+  assert.deepEqual(mergeLiveScopes([]), { userIds: [], projectIds: [] });
+});
+
+test("a change that concerns only one person isn't sent; bigger audiences are split", () => {
+  assert.deepEqual(notifyGroups([]), []);
+  assert.deepEqual(notifyGroups(["u1"]), []);
+  assert.deepEqual(notifyGroups(["u1", "u1"]), []);
+  assert.deepEqual(notifyGroups(["u1", "u2"]), [["u1", "u2"]]);
+  const many = Array.from({ length: NOTIFY_MAX_PEOPLE * 2 + 1 }, (_, index) => `u${index}`);
+  assert.deepEqual(
+    notifyGroups(many).map((group) => group.length),
+    [NOTIFY_MAX_PEOPLE, NOTIFY_MAX_PEOPLE, 1],
+  );
+});
+
+test("someone has teammates when they share a project with anyone", () => {
+  assert.equal(hasTeammates("me", []), false);
+  assert.equal(hasTeammates("me", [{ userId: "me", members: [] }]), false, "a project of their own");
+  assert.equal(hasTeammates("me", [{ userId: "me", members: [{ userId: "me" }, { userId: null }] }]), false, "a member row of their own, and an invitation");
+  assert.equal(hasTeammates("me", [{ userId: "me", members: [{ userId: "me" }, { userId: "you" }] }]), true);
+  assert.equal(hasTeammates("me", [{ userId: "owner", members: [{ userId: "me" }] }]), true, "someone else's project");
+});
+
+// Every API route that changes what a teammate can see sends a live hint (notifyLive, or the follow-ups of the
+// shared write functions, which send one), unless it's listed here with the reason nobody else sees its change.
+const NO_LIVE_HINTS: Record<string, string> = {
+  "account/route.ts": "changes only the person's own account",
+  "goals/[id]/tasks/route.ts": "creates personal tasks and links tasks to someone's own goal",
+  "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from someone's own goal",
+  "projects/route.ts": "a new project has only the person who made it",
+  "projects/[id]/attachments/uploads/route.ts": "only reserves an upload; the message that uses it sends the hint",
+};
+const SHARED_WRITES =
+  /\b(?:prisma|tx)\.(?:task|taskComment|taskLabel|taskLink|taskDependency|event|project|projectMember|projectSection|projectPhoto|projectComment|projectInvitation|directChat|directMessage|note|label)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
+/** An import of the shared write functions (not of their types only), whose follow-ups send the hint. */
+const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project)-writes|task-comments-server)";/m;
+
+test("every API route that changes what teammates see sends a live hint", () => {
+  const root = path.join(process.cwd(), "src/app/api");
+  const missing: string[] = [];
+  for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    const route = file.replaceAll("\\", "/");
+    if (!route.endsWith("route.ts") || route in NO_LIVE_HINTS) continue;
+    const source = readFileSync(path.join(root, file), "utf8");
+    const writes = SHARED_WRITES.test(source) || (SHARED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
+    if (writes && !source.includes("notifyLive(") && !source.includes("runFollowUps(")) missing.push(route);
+  }
+  assert.deepEqual(missing, [], "Call notifyLive after the change (or runFollowUps with the write's follow-up), or list the route in NO_LIVE_HINTS with the reason.");
+  for (const route of Object.keys(NO_LIVE_HINTS)) assert.ok(existsSync(path.join(root, route)), `${route} no longer exists`);
+});

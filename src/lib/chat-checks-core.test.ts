@@ -192,6 +192,53 @@ test("only one check runs at a time, and none after stopping", async () => {
   assert.equal(started, 2);
 });
 
+test("while the live-updates socket is connected, the chat checks once, then only when told", async () => {
+  const clock = fakeTimers();
+  const { checks, ranAt } = chatWith(clock);
+  checks.start();
+  await clock.advance(3_000);
+  checks.setLive(true);
+  await clock.settle();
+  assert.deepEqual(ranAt, [3_000], "one check as the socket connects");
+  await clock.advance(60 * 60_000);
+  checks.activity();
+  await clock.advance(60_000);
+  assert.deepEqual(ranAt, [3_000], "no timed checks, and typing brings none");
+  // A hint, or coming back to the page.
+  checks.checkNow();
+  await clock.settle();
+  assert.equal(ranAt.length, 2);
+  checks.setLive(true);
+  await clock.settle();
+  assert.equal(ranAt.length, 2, "already live: nothing new");
+});
+
+test("when the socket drops, the chat goes back to checking every 7 seconds", async () => {
+  const clock = fakeTimers();
+  const { checks, ranAt } = chatWith(clock);
+  checks.start();
+  checks.setLive(true);
+  await clock.advance(10 * 60_000);
+  const before = ranAt.length;
+  checks.setLive(false);
+  await clock.advance(CHAT_CHECK_WAITS_MS[0]);
+  assert.equal(ranAt.length, before + 1);
+  assert.equal(ranAt.at(-1), 10 * 60_000 + CHAT_CHECK_WAITS_MS[0]);
+});
+
+test("a chat stopped while live stays stopped", async () => {
+  const clock = fakeTimers();
+  const { checks, ranAt } = chatWith(clock);
+  checks.start();
+  checks.setLive(true);
+  await clock.settle();
+  checks.stop();
+  checks.setLive(false);
+  checks.setLive(true);
+  await clock.advance(60_000);
+  assert.equal(ranAt.length, 1);
+});
+
 test("a chat's version counts its messages, its latest change and its pins, as the API does", () => {
   assert.equal(chatVersion(3, 1_700_000_000_123, 1), "3:1700000000123:1");
   assert.equal(

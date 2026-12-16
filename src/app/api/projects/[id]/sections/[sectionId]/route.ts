@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { deleteSection, updateSection } from "@/lib/section-writes";
+import { runFollowUps } from "@/lib/writes";
 
 /**
  * One section of a project (#650). PATCH `{ name?, color? }` renames or recolors it. DELETE removes
@@ -22,6 +23,7 @@ export async function PATCH(req: Request, context: RouteContext) {
 
     const result = await updateSection(user, id, sectionId, { name: body.name, color: body.color });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value);
   } catch (error) {
     console.error("PATCH /api/projects/[id]/sections/[sectionId] error:", error);
@@ -37,6 +39,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
 
     const result = await prisma.$transaction((tx) => deleteSection(user, id, sectionId, tx));
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value);
   } catch (error) {
     console.error("DELETE /api/projects/[id]/sections/[sectionId] error:", error);

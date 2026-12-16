@@ -4,6 +4,7 @@ import { fetchGithubSummary, lookUpGithubRepo } from "@/lib/github";
 import { describeGithubProblem, parseGithubRepo } from "@/lib/github-core";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, isProjectOwner } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -53,6 +54,7 @@ export async function PUT(req: Request, context: RouteContext) {
     // GitHub busy or unreachable: link it anyway; the panel retries on its own.
     const repo = "repo" in lookup ? lookup.repo : parsed;
     await prisma.project.update({ where: { id: check.projectId }, data: { githubRepo: repo } });
+    notifyLive({ projectIds: [check.projectId] });
     return NextResponse.json({ repo, checked: "repo" in lookup });
   } catch (error) {
     console.error("PUT /api/projects/[id]/github error:", error);
@@ -65,6 +67,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     const check = await access(context, true);
     if ("response" in check) return check.response;
     await prisma.project.update({ where: { id: check.projectId }, data: { githubRepo: null } });
+    notifyLive({ projectIds: [check.projectId] });
     return NextResponse.json({ repo: null });
   } catch (error) {
     console.error("DELETE /api/projects/[id]/github error:", error);

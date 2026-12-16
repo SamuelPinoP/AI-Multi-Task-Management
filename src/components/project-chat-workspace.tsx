@@ -22,6 +22,7 @@ import {
 import { searchChat } from "@/lib/chat-search";
 import { formatUnreadCount } from "@/lib/chats";
 import { cn } from "@/lib/cn";
+import { useLiveConnected } from "@/lib/live-updates";
 import { formatFileSize } from "@/lib/project-chat-attachment-display";
 import { sendsChatMessage } from "@/lib/shortcuts";
 import { isPageIdle, onReturnRefresh } from "@/lib/use-page-activity";
@@ -290,6 +291,10 @@ export function ProjectChatWorkspace({
   const syncedRef = useRef<{ version: string; messages: ChatMessageStamp[] } | null>(null);
   // The checks for teammates' messages: typing and sending bring the next one closer (#287).
   const checksRef = useRef<ReturnType<typeof createChatChecks> | null>(null);
+  // While the browser's live-updates socket is connected (#496), teammates' changes come as hints, which refresh
+  // the page and check this chat through `onReturnRefresh` below, so the timed checks stop.
+  const live = useLiveConnected();
+  const liveRef = useRef(live);
   const busyRef = useRef(false);
   const commentsRef = useRef(comments);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -366,9 +371,15 @@ export function ProjectChatWorkspace({
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    liveRef.current = live;
+    checksRef.current?.setLive(live);
+  }, [live]);
+
   // Picks up teammates' messages, edits, deletes and pins while the chat is open: every 7 seconds while
   // something happens, then less often while it's quiet, down to every 30 (#287). Each check calls a Vercel
-  // function, whose CPU time Hobby caps, and wakes the database.
+  // function, whose CPU time Hobby caps, and wakes the database. While the live-updates socket is connected,
+  // a hint brings the check instead (#496).
   useEffect(() => {
     let stopped = false;
 
@@ -408,6 +419,7 @@ export function ProjectChatWorkspace({
     });
     checksRef.current = checks;
     checks.start();
+    checks.setLive(liveRef.current);
     const stopListening = onReturnRefresh(() => checks.checkNow());
     return () => {
       stopped = true;

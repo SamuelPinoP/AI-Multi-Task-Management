@@ -1,0 +1,17 @@
+// The live-updates Worker (#496); the README's "Live updates" says how it fits in.
+// `npm run dev` runs it locally at http://127.0.0.1:8787, with REALTIME_SECRET in `.dev.vars`;
+// `npm run deploy` publishes it to the Cloudflare account that holds R2, as ai-multi-realtime.<account>.workers.dev.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-multi-realtime",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "PEOPLE", "class_name": "PersonChannel" }]
+  },
+  // The free plan runs only SQLite-backed Durable Objects. These store nothing: they only hold open sockets.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PersonChannel"] }],
+  // No request logs: a socket's address carries its token.
+  "observability": { "enabled": false }
+}

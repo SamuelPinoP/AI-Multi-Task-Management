@@ -71,8 +71,8 @@ export async function createNote(actor: WriteActor, input: NoteData, db: Db = pr
     },
     db,
   );
-  // Notes aren't in the calendar feeds.
-  return { ok: true, value: note, followUp: {} };
+  // Notes aren't in the calendar feeds; a project's note is shown to its people.
+  return { ok: true, value: note, followUp: { live: { projectIds: [note.projectId] } } };
 }
 
 /** Replaces a note's title, content and project with `input`, as the note editor saves it. */
@@ -102,7 +102,8 @@ export async function updateNote(actor: WriteActor, id: string, input: NoteData,
 
   const note = await db.note.findUnique({ where: { id }, include: NOTE_INCLUDE });
   if (!note) return refuse(404, "Note not found");
-  return { ok: true, value: note, followUp: {} };
+  // Moved between projects, it leaves one project's people and reaches the other's.
+  return { ok: true, value: note, followUp: { live: { projectIds: [existingNote.projectId, note.projectId] } } };
 }
 
 /** Moves a note to the Trash, where whoever trashed it, or its owner, can restore it. */
@@ -135,5 +136,5 @@ export async function trashNote(actor: WriteActor, id: string, db: Db = prisma):
     },
     db,
   );
-  return { ok: true, value: existingNote, followUp: {} };
+  return { ok: true, value: existingNote, followUp: { live: { projectIds: [existingNote.projectId] } } };
 }

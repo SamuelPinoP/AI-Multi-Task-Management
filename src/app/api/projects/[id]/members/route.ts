@@ -9,6 +9,7 @@ import { sharedProjects } from "@/lib/direct-chats";
 import { checkProjectInvitation, createPendingInvitation, sendInvitationEmail } from "@/lib/project-invitations";
 import { isInProject } from "@/lib/project-people";
 import { parseAssignableRole, type AssignableRole } from "@/lib/project-roles";
+import { notifyLive } from "@/lib/realtime-server";
 
 
 type RouteContext = {
@@ -44,6 +45,7 @@ async function addTeammate(projectId: string, actorId: string, personId: string,
   });
   // The project's dated items join their calendar feed.
   refreshCalendarFeeds({ userIds: [person.id] });
+  notifyLive({ userIds: [person.id], projectIds: [projectId] });
   return NextResponse.json({ member }, { status: 201 });
 }
 

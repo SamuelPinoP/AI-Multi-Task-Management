@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { DIRECT_MESSAGE_MAX, DIRECT_MESSAGE_SELECT, directChatAccess, serializeDirectMessage } from "@/lib/direct-chats";
 import { prisma } from "@/lib/prisma";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ userId: string; commentId: string }> };
 
@@ -47,6 +48,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       },
       select: DIRECT_MESSAGE_SELECT,
     });
+    notifyLive({ userIds: [result.message.userId, personId] }, "direct", { users: [result.message.userId, personId] });
     return NextResponse.json(serializeDirectMessage(updated));
   } catch (error) {
     console.error("PATCH /api/direct-chats/[userId]/comments/[commentId] error:", error);
@@ -60,6 +62,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     const result = await getOwnMessage(personId, commentId);
     if ("error" in result) return result.error;
     await prisma.directMessage.delete({ where: { id: result.message.id } });
+    notifyLive({ userIds: [result.message.userId, personId] }, "direct", { users: [result.message.userId, personId] });
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("DELETE /api/direct-chats/[userId]/comments/[commentId] error:", error);

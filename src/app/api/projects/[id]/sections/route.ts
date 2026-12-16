@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { createSection, orderSections, restoreSection } from "@/lib/section-writes";
 import { parseDeletedSection } from "@/lib/sections";
+import { runFollowUps } from "@/lib/writes";
 
 /**
  * A project's sections (#650). POST `{ name, color? }` adds one at the end, and POST
@@ -33,11 +34,13 @@ export async function POST(req: Request, context: RouteContext) {
       if (!deleted) return NextResponse.json({ error: "Nothing to restore." }, { status: 400 });
       const restored = await prisma.$transaction((tx) => restoreSection(user, id, deleted, tx));
       if (!restored.ok) return NextResponse.json({ error: restored.error }, { status: restored.status });
+      runFollowUps(user, [restored.followUp]);
       return NextResponse.json(restored.value, { status: 201 });
     }
 
     const result = await createSection(user, id, { name: body.name, color: body.color });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value, { status: 201 });
   } catch (error) {
     console.error("POST /api/projects/[id]/sections error:", error);
@@ -55,6 +58,7 @@ export async function PATCH(req: Request, context: RouteContext) {
 
     const result = await prisma.$transaction((tx) => orderSections(user, id, body.order, tx));
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value);
   } catch (error) {
     console.error("PATCH /api/projects/[id]/sections error:", error);

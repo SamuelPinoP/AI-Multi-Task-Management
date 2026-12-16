@@ -32,7 +32,10 @@ npx next build
 
 - Every test timing out at the first heading ("Good morning") means the database is down. Check `pg_isready`.
 - "Cannot find module …\.next\server\app\page.js" means a missing or stale build. A local `next start` can die mid-run (`ERR_CONNECTION_REFUSED` on every remaining test), and the first test or two on a cold server can flake: re-run before suspecting the change.
-- Two runs at once need `E2E_PORT`s at least 2 apart, and clear of each other's +1000 and +1001 (the stub servers).
+- On Windows, a full run sometimes loses a Playwright worker: one test fails with `worker process exited unexpectedly (code=3221226505, signal=null)`, a different test each time, on every branch since at least December 5. The worker's Node process aborted; re-run that spec before suspecting the change.
+- The AI's allowance for everyone (`AI_APP_DAILY_REQUESTS`) counts the day's requests of every account in the database, so after two or three full runs on one database in a day, the AI's tests fail with "The AI assistant has reached today's limit for everyone". Give each full run a new database ([database.md](database.md)).
+- Playwright announces a page's WebSocket (`page.on("websocket")`) only once its handshake request goes out, so right after `page.clock.runFor()` a socket the page just opened isn't in its events yet. A test that moves the clock until sockets settle counts them inside the page (`countSockets` in `live-updates.spec.ts`).
+- Two runs at once need `E2E_PORT`s at least 3 apart, and clear of each other's +1000 to +1002 (the stub servers for GitHub, Google sign-in and the live-updates Worker).
 - Two tests run at once against a production build, as in CI, and one at a time against a dev server (#582). Tests share no account: `signUpAsAppAdmin` signs up the worker's own admin. The cron routes (`/api/cron/cleanup`, `/api/cron/reminders`) act on every account while other tests run, so don't count rows they may delete or add.
 - A row a test inserts with SQL `now()` is dated by the database's clock, and the app's rows by the server's, which on Windows reads a few milliseconds behind. Find the row a request wrote by id, never as the newest (#612).
 - Measure boxes only after transitions end: the sidebar narrows over 200 ms, so wait for the end state, for example `expect.poll` on `#app-sidebar`'s width.

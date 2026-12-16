@@ -9,6 +9,8 @@ import { estimateSubtasks } from "@/lib/ai/estimate-server";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import type { FeedScope } from "@/lib/calendar-feed-store-core";
 import { notifyTaskAssigned, notifyTaskComment } from "@/lib/notifications";
+import { mergeLiveScopes, type LiveScope } from "@/lib/realtime-core";
+import { notifyLive } from "@/lib/realtime-server";
 
 /**
  * Who makes a change: the signed-in person, from their session. `via` names what they made it
@@ -25,8 +27,10 @@ export function activityText(message: string, actor: WriteActor) {
 
 /** Work for after a change is committed. */
 export type FollowUp = {
-  /** The calendar feeds that show what changed. */
+  /** The calendar feeds that show what changed. Their people's open tabs hear about it too (#496), unless `live` says otherwise. */
   feeds?: FeedScope;
+  /** Whose open tabs hear about the change (#496), for changes calendar feeds don't show: a comment, a section, a project's note. */
+  live?: LiveScope;
   /** A task with a new assignee, who hears about it in their inbox (SMART-08). */
   assigned?: Parameters<typeof notifyTaskAssigned>[0]["task"];
   /** A new comment, which the people it mentions and the task's assignee hear about (#279). */
@@ -61,11 +65,15 @@ export function changeOrigin(request: Request): ChangeOrigin {
  * from where the person is, so their subtasks get none.
  */
 export function runFollowUps(actor: WriteActor, followUps: FollowUp[], origin?: ChangeOrigin) {
-  for (const { feeds, assigned, commented } of followUps) {
+  const shared: LiveScope[] = [];
+  for (const { feeds, live, assigned, commented } of followUps) {
     if (feeds) refreshCalendarFeeds(feeds);
+    if (live ?? feeds) shared.push((live ?? feeds)!);
     if (assigned) after(() => notifyTaskAssigned({ task: assigned, actor }));
     if (commented) after(() => notifyTaskComment(commented));
   }
+  // Changes made together, such as an AI proposal's steps, are one hint.
+  if (shared.length) notifyLive(mergeLiveScopes(shared));
   if (!origin) return;
   for (const estimate of mergeFollowUps(followUps.flatMap((followUp) => (followUp.estimate ? [followUp.estimate] : [])))) {
     after(() => estimateSubtasks(actor.id, estimate, origin.country));

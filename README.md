@@ -684,6 +684,71 @@ A Vercel preview with its own database (`PREVIEW_DATABASE_URL`) and
 writes into production's bucket. `next start` without R2, as in the e2e
 tests, stores the copies in the system's temporary folder.
 
+## Live updates
+
+When someone changes a task, a message or anything else in a shared project,
+the other members with the app open see it within a few seconds, without
+reloading, and a quiet open tab makes no requests (#496). The server pushes a
+small hint through a Cloudflare Worker (`realtime/`), and the pages it reaches
+ask the app what changed.
+
+- **After a change**, the route calls `notifyLive` (`src/lib/realtime-server.ts`),
+  most through the write's follow-up (`runFollowUps`). After the response
+  (`after()`), it names the people concerned (a project's owner and members, or
+  a direct chat's two people) and sends the Worker one `POST /notify`, signed
+  with `REALTIME_SECRET` (an HMAC of the body and the time). It's skipped when
+  fewer than two people are concerned. The hint says only what kind of thing
+  changed (`change`, `chat` or `direct`) and the project's or people's IDs,
+  never a title or text. A unit test checks that every route that changes
+  shared data sends one.
+- **The Worker** (`realtime/src/index.ts`) checks the signature and passes the
+  hint to one Durable Object per person, which holds that person's open
+  sockets through the Hibernation API, so a quiet socket costs nothing, and
+  answers each tab's `ping` with `pong` without waking. A socket opens with a
+  token from `/api/realtime/token`: the person's ID and an expiry an hour
+  away, signed with the same secret, so it opens that person's channel and no
+  other. Tokens, signatures and hints are in `src/lib/realtime-protocol.ts`,
+  shared by the app, the Worker and the e2e stand-in.
+- **In the browser** (`src/lib/live-updates.ts`), one visible tab holds the
+  socket for every tab of its browser (Web Locks) and passes hints on through
+  a `BroadcastChannel`. A tab gathers hints for a second, then asks the
+  question that coming back to it asks: the sidebar counts with their stamp,
+  and only if something changed does it draw the page again (#685). A hint
+  for a chat updates the counts on pages that show no chat. While connected,
+  the open chat stops checking on a timer and checks on a hint. A hidden tab
+  only notes that it missed something and refreshes when it's shown, and a
+  request a tab makes carries its ID (`x-live-tab`), so its own change doesn't
+  refresh it again.
+- **Guarding the free plan's 100,000 requests a day**, which everyone shares
+  (`src/lib/live-updates-core.ts`): only someone who shares a project with
+  another member connects. A tab waits 1, 2, 4, 8 seconds and so on, up to 5
+  minutes and with up to a quarter more at random, before each new attempt,
+  and after 10 failed attempts in an hour it stops until the tab is shown
+  again or reloaded. A hidden tab lets the socket go after a minute. When the
+  token route answers that live updates are off, every tab stops until a
+  reload. Whatever can't connect works as before: pages refresh when people
+  come back to them, and the open chat checks every 7 seconds.
+
+Without `REALTIME_URL` and `REALTIME_SECRET`, nothing connects. To turn it on
+(the owner, once; it runs on the free plan of the Cloudflare account that
+holds R2):
+
+1. In `realtime/`, run `npm install`, `npx wrangler login` and `npm run deploy`,
+   which prints the Worker's address.
+2. Generate a secret with
+   `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`
+   and enter it in the Worker with `npx wrangler secret put REALTIME_SECRET`.
+3. Add the same secret and the address in Vercel with
+   `npx -y vercel@latest env add REALTIME_SECRET production` and
+   `npx -y vercel@latest env add REALTIME_URL production`, then redeploy.
+
+To run it locally, put `REALTIME_SECRET="<32 or more characters>"` in
+`realtime/.dev.vars` (ignored by git), run `npm run dev` in `realtime/`, and
+set `REALTIME_URL="http://127.0.0.1:8787"` and the same secret in `.env`.
+`npm run check` in `realtime/` builds the Worker without deploying it. The
+e2e tests use a stand-in that speaks the same protocol
+(`tests/e2e/realtime-stub.ts`), so no test calls Cloudflare.
+
 ## Free-tier usage
 
 The app runs on free plans, so `/usage` shows how close it is to each limit:
@@ -758,6 +823,7 @@ Web Analytics page. Web Analytics must be turned on once in the Vercel project
 - Database: PostgreSQL, Prisma ORM, pgAdmin 4
 - Storage: local filesystem, Vercel Blob, or private AWS S3 with hybrid routing
 - Deployment: Vercel
+- Live updates: optional Cloudflare Worker with Durable Objects (`realtime/`)
 - Email: optional Gmail SMTP, Brevo or Resend; in-app invitations work without email
 
 ## Screenshots

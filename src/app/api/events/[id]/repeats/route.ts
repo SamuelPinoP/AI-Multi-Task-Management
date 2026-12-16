@@ -5,6 +5,7 @@ import { parseRepeatUntil } from "@/lib/event-time";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, projectAccessWhere, unauthorizedProjectResponse } from "@/lib/project-access";
 import { normalizeRecurrence, repeatsOnDay, storedDayKey } from "@/lib/recurrence";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -89,6 +90,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       include: { project: { select: { id: true, name: true, color: true } } },
     });
     refreshCalendarFeeds({ userIds: [event.userId], projectIds: [event.projectId] });
+    notifyLive({ userIds: [event.userId], projectIds: [event.projectId] });
     return NextResponse.json({ ...event, recurrence: normalizeRecurrence(event.recurrence) });
   } catch (error) {
     console.error("PATCH /api/events/[id]/repeats error:", error);

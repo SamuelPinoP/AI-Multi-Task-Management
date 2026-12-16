@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { visibleEventWhere, visibleNoteWhere } from "@/lib/note-access";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -33,6 +34,7 @@ export async function PUT(req: Request, context: RouteContext) {
     }
 
     await prisma.note.update({ where: { id }, data: { eventId } });
+    notifyLive({ projectIds: [note.projectId] });
     return NextResponse.json({ eventId });
   } catch (error) {
     console.error("PUT /api/notes/[id]/event error:", error);

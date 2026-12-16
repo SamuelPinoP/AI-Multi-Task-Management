@@ -34,10 +34,16 @@ export type ChatCheckTimers = {
  * check within the shortest wait again, without putting off one that's already
  * due sooner, so typing never delays it. `checkNow()` (coming back to the page)
  * checks at once. Only one check runs at a time.
+ *
+ * `setLive(true)`, while the browser's live-updates socket is connected (#496),
+ * checks once and then stops the timed checks: the socket's hints call
+ * `checkNow()` instead, so a quiet open chat makes no requests. `setLive(false)`
+ * goes back to checking, starting with the shortest wait.
  */
 export function createChatChecks(check: () => Promise<ChatCheckResult>, timers: ChatCheckTimers) {
   let running = false;
   let checking = false;
+  let live = false;
   let quietChecks = 0;
   let timer: unknown = null;
   let dueAt = Number.POSITIVE_INFINITY;
@@ -50,6 +56,7 @@ export function createChatChecks(check: () => Promise<ChatCheckResult>, timers: 
 
   function schedule(wait: number) {
     cancel();
+    if (live) return;
     dueAt = timers.now() + wait;
     timer = timers.setTimeout(() => {
       timer = null;
@@ -87,7 +94,7 @@ export function createChatChecks(check: () => Promise<ChatCheckResult>, timers: 
     activity() {
       quietChecks = 0;
       // A check under way schedules the next one when it ends, counting from here.
-      if (!running || checking) return;
+      if (!running || checking || live) return;
       const soonest = chatCheckWait(0);
       if (dueAt - timers.now() > soonest) schedule(soonest);
     },
@@ -95,6 +102,19 @@ export function createChatChecks(check: () => Promise<ChatCheckResult>, timers: 
       if (!running || checking) return;
       cancel();
       void run();
+    },
+    setLive(on: boolean) {
+      if (live === on) return;
+      live = on;
+      if (!running) return;
+      if (on) {
+        // Messages sent while the socket connected came with no hint: one check catches up.
+        cancel();
+        if (!checking) void run();
+        return;
+      }
+      quietChecks = 0;
+      if (!checking) schedule(chatCheckWait(0));
     },
   };
 }

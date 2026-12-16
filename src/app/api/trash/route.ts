@@ -5,6 +5,7 @@ import { createActivity } from "@/lib/activity";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { parseBulkIds } from "@/lib/task-bulk";
 import { trashWhere } from "@/lib/trash";
+import { notifyLive } from "@/lib/realtime-server";
 
 const TRASH_TYPES = ["note", "task", "event"] as const;
 type TrashType = (typeof TRASH_TYPES)[number];
@@ -78,6 +79,7 @@ export async function PATCH(req: Request) {
       }),
     ]);
     refreshCalendarFeeds({ userIds: tasks.map((task) => task.userId), projectIds: tasks.map((task) => task.projectId) });
+    notifyLive({ userIds: tasks.map((task) => task.userId), projectIds: tasks.map((task) => task.projectId) });
     return NextResponse.json({ restored: tasks.length }, { status: 200 });
   }
 
@@ -114,6 +116,7 @@ export async function PATCH(req: Request) {
     projectId: item.projectId,
   });
   if (type !== "note") refreshCalendarFeeds({ userIds: [item.userId], projectIds: [item.projectId] });
+  notifyLive({ userIds: [item.userId], projectIds: [item.projectId] });
 
   return NextResponse.json({ message: "Item restored" }, { status: 200 });
 }
@@ -136,10 +139,12 @@ export async function DELETE() {
     prisma.event.deleteMany({ where: { userId: user.id, deletedAt: { not: null } } }),
   ]);
   if (parents.length) {
-    refreshCalendarFeeds({
+    const scope = {
       userIds: parents.flatMap((parent) => parent.subtasks.map((subtask) => subtask.userId)),
       projectIds: parents.map((parent) => parent.projectId),
-    });
+    };
+    refreshCalendarFeeds(scope);
+    notifyLive(scope);
   }
 
   return NextResponse.json({

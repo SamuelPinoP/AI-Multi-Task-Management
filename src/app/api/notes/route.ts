@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createNote, parseNoteBody } from "@/lib/note-writes";
 import { projectAccessWhere } from "@/lib/project-access";
+import { runFollowUps } from "@/lib/writes";
 
 export async function GET() {
   try {
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
 
     const result = await createNote(user, parsed.data);
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    runFollowUps(user, [result.followUp]);
     return NextResponse.json(result.value, { status: 201 });
   } catch (error) {
     console.error("POST /api/notes error:", error);

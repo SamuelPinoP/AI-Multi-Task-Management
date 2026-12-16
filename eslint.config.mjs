@@ -42,6 +42,8 @@ const eslintConfig = defineConfig([
     // trace viewer into the report, which isn't this project's code (#473).
     "playwright-report/**",
     "test-results/**",
+    // What wrangler writes while building or running the live-updates Worker (#496).
+    "realtime/.wrangler/**",
   ]),
 ]);
 

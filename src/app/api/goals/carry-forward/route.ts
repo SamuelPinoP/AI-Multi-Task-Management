@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { getUserTimeZone } from "@/lib/user-time-server";
 import { nextWeekDayKey, shiftWeek, weekStart } from "@/lib/weekly-review";
+import { notifyLive } from "@/lib/realtime-server";
 
 /**
  * The weekly review's one click (SMART-04): moves the week's slipped tasks to
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
     if (tasks) {
       const moved = await prisma.task.findMany({ where: { id: { in: movedIds } }, select: { userId: true, projectId: true } });
       refreshCalendarFeeds({ userIds: moved.map((task) => task.userId), projectIds: moved.map((task) => task.projectId) });
+      notifyLive({ userIds: moved.map((task) => task.userId), projectIds: moved.map((task) => task.projectId) });
     }
     const goals = await prisma.weeklyGoal.updateMany({
       where: { id: { in: review.openGoals.map((goal) => goal.id) }, userId: user.id },
