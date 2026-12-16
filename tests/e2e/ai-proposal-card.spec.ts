@@ -43,6 +43,9 @@ test("the person ticks what to apply: leaving out a new project leaves out what 
   const plan = "Security work before the launch: limits on sign-in attempts, keys rotated on a schedule, and a review of every page that takes an upload from a person.";
   expect(plan.length).toBeGreaterThan(140);
 
+  // The card names a due date from the browser's today, so "Thu, Dec 17" turned into "tomorrow" on December 16.
+  // A fixed clock keeps it a date, as the visual reference of this card does.
+  await page.clock.setFixedTime(new Date("2026-11-19T17:20:00Z"));
   await page.goto("/ai");
   await ask(
     page,
