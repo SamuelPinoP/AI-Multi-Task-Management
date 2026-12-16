@@ -43,11 +43,11 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "dotenv": "^18.0.10",
-    "lucide-react": "^1.90.0",
+    "lucide-react": "^1.91.0",
     "mammoth": "^1.13.1",
     "mcp-handler": "^2.5.0",
     "next": "16.5.1",
-    "nodemailer": "10.6.6",
+    "nodemailer": "10.6.7",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "prisma": "^7.8.0",
@@ -74,7 +74,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "^4",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   },
   "overrides": {
