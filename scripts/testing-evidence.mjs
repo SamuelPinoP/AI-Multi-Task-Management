@@ -15,6 +15,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { nodeConnectCrashWarning } from "./node-connect-crash.mjs";
 import { evidenceTable } from "./testing-evidence-format.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -181,6 +182,8 @@ if (runBuild) {
 }
 
 const e2eCommand = `\`npm run test:e2e${specs.length ? ` -- ${specs.map((spec) => path.basename(spec)).join(" ")}` : ""}\``;
+const crashWarning = nodeConnectCrashWarning();
+if (runE2e && crashWarning) process.stderr.write(`Warning: ${crashWarning}\n`);
 if (runE2e && built) {
   await check("E2E (Playwright, production build, TZ=UTC)", e2eCommand, async () => {
     const report = path.join(scratch, "playwright.json");

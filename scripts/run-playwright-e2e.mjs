@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { nodeConnectCrashWarning } from "./node-connect-crash.mjs";
 
 const root = process.cwd();
 const e2ePort = process.env.E2E_PORT || "3100";
@@ -97,8 +98,16 @@ function pipeServerOutput(server) {
   });
 }
 
+// A server that dies mid-run fails every remaining test with ERR_CONNECTION_REFUSED; its exit code
+// says why (3221226505 on Windows is a crash, like the Node bug in node-connect-crash.mjs).
+function reportServerExit(code, signal) {
+  console.error(`[E2E server] exited during the run (code=${code}, signal=${signal}).`);
+}
+
 async function main() {
   let server = null;
+  const crashWarning = nodeConnectCrashWarning();
+  if (crashWarning) console.warn(`Warning: ${crashWarning}`);
 
   try {
     if (shouldStartServer) {
@@ -121,6 +130,7 @@ async function main() {
       );
       pipeServerOutput(server);
       await waitForServer(server);
+      server.once("exit", reportServerExit);
     }
 
     const playwrightCli = path.join(root, "node_modules", "playwright", "cli.js");
@@ -138,6 +148,7 @@ async function main() {
     if (signal) process.kill(process.pid, signal);
     process.exitCode = typeof code === "number" ? code : 1;
   } finally {
+    server?.off("exit", reportServerExit);
     await stopServer(server);
   }
 }

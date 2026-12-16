@@ -4,7 +4,7 @@ How to set up, work and ship a change. The rules for issues and PRs are in [`AGE
 
 ## Setup
 
-- Node 24 (`engines`), PostgreSQL, and a checkout. Copy `.env.example` to `.env` for a local database, or export CI's public placeholders from the `env:` block at the top of `.github/workflows/ci.yml` (enough with [a throwaway database](database.md#a-throwaway-database)).
+- Node 24 (`engines`; 24.16.0 or later on [Windows](#windows)), PostgreSQL, and a checkout. Copy `.env.example` to `.env` for a local database, or export CI's public placeholders from the `env:` block at the top of `.github/workflows/ci.yml` (enough with [a throwaway database](database.md#a-throwaway-database)).
 - `npm ci`, `npx prisma generate` (`DATABASE_URL` must be set, since `prisma.config.ts` requires it), `npx prisma migrate deploy` ([database.md](database.md)), then `npm run dev`. Run `npx playwright install chromium` before the first e2e run and after a Playwright upgrade (tests fail in about 1 ms with "Executable doesn't exist" otherwise).
 - After `npm ci`, or a checkout that changes `prisma/schema.prisma`, run `npx prisma generate` again and delete `.next`: a stale `.next/types/validator.ts` makes `tsc` fail with TS2307.
 
@@ -52,7 +52,7 @@ These bit people on Windows 11 with Git Bash and PowerShell:
 - **Line endings:** working copies use CRLF (`core.autocrlf=true`) while Git stores LF. A `sed` or heredoc edit can leave mixed endings: use an editor or Node.
 - **Paths contain spaces:** quote them.
 - **PowerShell history** (PSReadLine) skips lines containing "password", "token", "apikey" or "secret", but a line that sets a key in an environment variable is saved: clear the variable (`Remove-Item Env:<NAME>`) after use.
-- **Crashes:** Windows error 3221226505 kills Playwright workers while `tsc`, ESLint or unit tests run in another worktree: run evidence for one PR at a time.
+- **Crashes:** Node 24.15.0 and older die at random during a TCP connect on Windows (error 3221226505, `0xC0000409`): their libuv hands `RtlGetVersion` a struct without setting its size, and some leftover sizes make Windows write past it, over the stack cookie. A full e2e run loses about one Playwright worker to it. Use Node 24.16.0 or later (nodejs/node#62561); the e2e runner warns on an older one (#712).
 - **A build error that prints nothing:** piped to a file, `next build --webpack` can show "Failed to compile." with no error, because its build worker exits before Windows writes out the pipe. Run it in a terminal, or with `NODE_OPTIONS=--require <file>`, where the file calls `process.stdout._handle.setBlocking(true)` and the same for `process.stderr`.
 - **A server left on a port:** `netstat -ano | grep ":<port> .*LISTENING"`, then `taskkill //PID <pid> //F`.
 - **Preview pane:** it reads the launch configuration of the folder it was opened in, not a worktree's, and shares cookies across every `localhost` port, so it may be signed in to another session's account. Serve on `127.0.0.1` for separate cookies, or screenshot with a throwaway Playwright script (a fresh guest each run), deleted afterwards. Never create data in an account you didn't make. Screenshots crop or time out when the emulated size is larger than the pane, or the pane is hidden; a hidden pane's page has no size until `resize_window` sets one (1280×720 works).
