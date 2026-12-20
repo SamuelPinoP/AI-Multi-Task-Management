@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  appAudience,
   authorizationResponse,
   authorizationServerMetadata,
   checkAuthorizationRequest,
@@ -11,10 +12,13 @@ import {
   grantedScope,
   hashSecret,
   isAllowedRedirectUri,
+  isAudienceEnabled,
   isCodeChallenge,
   isLoopbackRedirect,
+  isSignInEnabled,
   isThisResource,
   mcpResource,
+  mobileResource,
   newAuthorizationCode,
   newClientId,
   newClientSecret,
@@ -26,6 +30,8 @@ import {
   redirectAddress,
   redirectUriMatches,
   requestedScopes,
+  resourceAudience,
+  resourceFor,
   returnAddress,
   sameText,
   verifyCodeVerifier,
@@ -328,4 +334,28 @@ test("the metadata names every endpoint, PKCE S256 only, and the MCP endpoint's 
     bearer_methods_supported: ["header"],
     resource_name: "AI Multi",
   });
+});
+
+test("the Android app is the app whose addresses are all its own scheme, with tokens for /api/mobile (#687)", () => {
+  assert.equal(appAudience(["com.example.multi:/oauth2redirect"]), "mobile");
+  assert.equal(appAudience(["https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1/callback"]), "mcp");
+  assert.equal(appAudience(["com.example.app:/oauth2redirect"]), "mcp");
+  assert.equal(appAudience(["com.example.multi:/oauth2redirect", "https://app.example/callback"]), null);
+  assert.equal(mobileResource(ORIGIN), `${ORIGIN}/api/mobile`);
+  assert.equal(resourceFor("mobile", ORIGIN), mobileResource(ORIGIN));
+  assert.equal(resourceFor("mcp", ORIGIN), mcpResource(ORIGIN));
+  assert.equal(resourceAudience(mobileResource(ORIGIN)), "mobile");
+  assert.equal(resourceAudience(mcpResource(ORIGIN)), "mcp");
+  assert.equal(resourceAudience("not an address"), "mcp");
+});
+
+test("sign-in is on while either switch is, and each kind of app only while its own is", () => {
+  const mcp = { MCP_ENABLED: "true" };
+  const mobile = { MOBILE_APP_ENABLED: "true" };
+  assert.equal(isSignInEnabled({}), false);
+  assert.equal(isSignInEnabled({ MCP_ENABLED: "false", MOBILE_APP_ENABLED: "false" }), false);
+  assert.equal(isSignInEnabled(mcp), true);
+  assert.equal(isSignInEnabled(mobile), true);
+  assert.deepEqual([isAudienceEnabled(mcp, "mcp"), isAudienceEnabled(mcp, "mobile")], [true, false]);
+  assert.deepEqual([isAudienceEnabled(mobile, "mcp"), isAudienceEnabled(mobile, "mobile")], [false, true]);
 });

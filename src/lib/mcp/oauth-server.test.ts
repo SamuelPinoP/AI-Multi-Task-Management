@@ -245,8 +245,8 @@ function confirmedAccount(site: Site, id: string) {
   return id;
 }
 
-test("everything answers 404 while MCP_ENABLED is off", async () => {
-  const site = setup({ env: { ...ENV, MCP_ENABLED: "false" } });
+test("everything answers 404 while MCP_ENABLED and MOBILE_APP_ENABLED are off", async () => {
+  const site = setup({ env: { ...ENV, MCP_ENABLED: "false", MOBILE_APP_ENABLED: "false" } });
   const get = new Request(`${ORIGIN}/.well-known/oauth-authorization-server`);
   const responses = [
     site.server.authorizationServerMetadata(get),
@@ -297,13 +297,13 @@ test("the consent page reads the app from its document, and shows where the pers
       state: "state-123",
       resource: RESOURCE,
     },
-    app: { name: "Example App", address: "app.example", loopback: false },
+    app: { name: "Example App", address: "app.example", loopback: false, mobile: false },
   });
   // Anyone can build a link naming any app, so it counts only against the network.
   assert.deepEqual(site.counted, [["oauth-ip", IP]]);
   const desktop = await site.server.prepareConsent(consentLink({ redirect_uri: "http://127.0.0.1:50123/callback" }), { origin: ORIGIN, ip: IP });
   assert.ok(desktop.kind === "consent");
-  assert.deepEqual(desktop.app, { name: "Example App", address: "localhost", loopback: true });
+  assert.deepEqual(desktop.app, { name: "Example App", address: "localhost", loopback: true, mobile: false });
 });
 
 test("a link from an app AI Multi can't read or trust stops on the page", async (t) => {
@@ -868,4 +868,133 @@ test("revoking a refresh token ends that device's connection, and the app's with
   assert.equal((await revoke(phoneNow.refresh_token)).status, 200);
   assert.ok(onlyGrant(site).revokedAt);
   assert.equal(site.refreshTokens.size, 0);
+});
+
+// The Android app (#687): what it registers and sends, as SamuelPinoP/Multi's AuthServer and AppAuth do.
+const MOBILE_REDIRECT = "com.example.multi:/oauth2redirect";
+const MOBILE_RESOURCE = `${ORIGIN}/api/mobile`;
+const MOBILE_ONLY = { MOBILE_APP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET, APP_BASE_URL: ORIGIN };
+const BOTH = { ...ENV, MOBILE_APP_ENABLED: "true" };
+
+/** Registers the app as it does on every sign-in: public, with its own scheme, under a name AI Multi doesn't show. */
+async function registerPhone(site: Site, name = "Multi for Android") {
+  const response = await register(site, {
+    client_name: name,
+    redirect_uris: [MOBILE_REDIRECT],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+    scope: "read write offline_access",
+  });
+  assert.equal(response.status, 201);
+  return ((await response.json()) as { client_id: string }).client_id;
+}
+
+/** The app's consent link: no resource, since it doesn't know RFC 8707, and offline_access for a refresh token. */
+const phoneLink = (clientId: string, overrides: Record<string, string | null> = {}) =>
+  consentLink({ client_id: clientId, redirect_uri: MOBILE_REDIRECT, scope: "read write offline_access", resource: null, ...overrides });
+
+const exchangeOnPhone = (site: Site, clientId: string, code: string) =>
+  exchange(site, code, { client_id: clientId, redirect_uri: MOBILE_REDIRECT });
+
+/** Connects the app for the person: register, Allow, then the code for tokens. */
+async function connectPhone(site: Site, { write = true } = {}) {
+  const clientId = await registerPhone(site);
+  const { location, code } = await allow(site, { link: phoneLink(clientId), write });
+  assert.equal(`${location.protocol}${location.pathname}`, MOBILE_REDIRECT);
+  return { clientId, tokens: await tokensOf(await exchangeOnPhone(site, clientId, code)) };
+}
+
+test("the Android app signs in while MCP stays off, named as itself, with tokens only for its own API (#687)", async () => {
+  const site = setup({ env: MOBILE_ONLY });
+  const get = (path: string) => new Request(`${ORIGIN}${path}`);
+  // It reads the server's metadata; AI apps' resource metadata stays off with MCP.
+  assert.equal((await site.server.authorizationServerMetadata(get("/.well-known/oauth-authorization-server")).json()).issuer, ORIGIN);
+  assert.equal(site.server.protectedResourceMetadata(get("/.well-known/oauth-protected-resource/api/mcp")).status, 404);
+
+  // Whatever name it registers with, the consent page names it, says where it returns to, and binds it to /api/mobile.
+  const clientId = await registerPhone(site, "Something else");
+  const consent = await site.server.prepareConsent(phoneLink(clientId), { origin: ORIGIN, ip: IP });
+  assert.ok(consent.kind === "consent");
+  assert.deepEqual(consent.app, { name: "Multi for Android", address: "com.example.multi", loopback: false, mobile: true });
+  assert.equal(consent.request.resource, MOBILE_RESOURCE);
+  assert.deepEqual(consent.request.scopes, ["read", "write"]);
+
+  const { location, code } = await allow(site, { link: phoneLink(clientId) });
+  assert.deepEqual([location.searchParams.get("state"), location.searchParams.get("iss")], ["state-123", ORIGIN]);
+  const tokens = await tokensOf(await exchangeOnPhone(site, clientId, code));
+  assert.equal(tokens.scope, "read write offline_access");
+  assert.deepEqual(onlyGrant(site), {
+    id: "grant-1",
+    userId: "person",
+    clientId,
+    clientName: "Multi for Android",
+    clientAddress: "com.example.multi",
+    scopes: ["read", "write"],
+    revokedAt: null,
+  });
+
+  // Its access token works at /api/mobile only; the MCP endpoint's check refuses it.
+  const verify = (token: string, resource: string) => verifyAccessToken(token, { secret: SECRET, resource, now: site.now() });
+  assert.deepEqual(verify(tokens.access_token, MOBILE_RESOURCE).ok, true);
+  assert.deepEqual(verify(tokens.access_token, RESOURCE), { ok: false, reason: "wrong_resource" });
+  // A refresh keeps it there.
+  const next = await tokensOf(await refresh(site, tokens.refresh_token, { client_id: clientId }));
+  assert.equal(verify(next.access_token, MOBILE_RESOURCE).ok, true);
+  assert.equal(await errorOf(await refresh(site, next.refresh_token, { client_id: clientId, resource: RESOURCE })), "invalid_target");
+
+  // It can't ask for MCP's endpoint instead.
+  const asksForMcp = await site.server.prepareConsent(phoneLink(clientId, { resource: RESOURCE }), { origin: ORIGIN, ip: IP });
+  assert.ok(asksForMcp.kind === "redirect");
+  assert.equal(new URL(asksForMcp.location).searchParams.get("error"), "invalid_target");
+});
+
+test("each kind of app gets 404 while its own switch is off", async () => {
+  // Only the Android app may sign in: an AI app can't register or reach the consent page.
+  const phoneOnly = setup({ env: MOBILE_ONLY });
+  assert.equal((await register(phoneOnly, { redirect_uris: [APP_REDIRECT], token_endpoint_auth_method: "none" })).status, 404);
+  assert.deepEqual(await phoneOnly.server.prepareConsent(consentLink(), { origin: ORIGIN, ip: IP }), { kind: "fatal", message: FATAL_PROBLEMS.appOff });
+  assert.equal(phoneOnly.clients.size, 0);
+
+  // A phone connected while both were on, then MOBILE_APP_ENABLED goes off and only AI apps may sign in.
+  const site = setup({ env: BOTH });
+  const { clientId, tokens } = await connectPhone(site);
+  const { code: unused } = await allow(site, { link: phoneLink(clientId) });
+  const withSwitch = (env: Record<string, string>): Site => ({
+    ...site,
+    server: createOAuthServer({ env, store: site.store, resolveClientMetadata: async () => ({ ok: true, app: APP }), rateLimit: async () => ({ allowed: true, retryAfterSeconds: 0 }), now: site.now }),
+  });
+  const off = withSwitch(ENV);
+  // The app hears 404 everywhere, which it reads as "this AI Multi doesn't let the app sign in".
+  assert.equal((await register(off, { redirect_uris: [MOBILE_REDIRECT], token_endpoint_auth_method: "none" })).status, 404);
+  assert.deepEqual(await off.server.prepareConsent(phoneLink(clientId), { origin: ORIGIN, ip: IP }), { kind: "fatal", message: FATAL_PROBLEMS.appOff });
+  assert.equal((await exchangeOnPhone(off, clientId, unused)).status, 404);
+  // Not invalid_grant, which would end the phone's connection for good: with the switch back on, the same token works.
+  assert.equal((await refresh(off, tokens.refresh_token, { client_id: clientId })).status, 404);
+  assert.equal(onlyGrant(site).revokedAt, null);
+  assert.equal((await refresh(withSwitch(BOTH), tokens.refresh_token, { client_id: clientId })).status, 200);
+
+  // An AI app can't ask for the Android app's endpoint, even with both switches on.
+  const asksForPhone = await site.server.prepareConsent(consentLink({ resource: MOBILE_RESOURCE }), { origin: ORIGIN, ip: IP });
+  assert.ok(asksForPhone.kind === "redirect");
+  assert.equal(new URL(asksForPhone.location).searchParams.get("error"), "invalid_target");
+});
+
+test("a registration that mixes the Android app's address with another app's is refused", async () => {
+  const site = setup({ env: BOTH });
+  const response = await register(site, { redirect_uris: [MOBILE_REDIRECT, APP_REDIRECT], token_endpoint_auth_method: "none" });
+  assert.equal(response.status, 400);
+  assert.equal(await errorOf(response), "invalid_redirect_uri");
+  assert.equal(site.clients.size, 0);
+  // Another app's own scheme is an AI app's, as before.
+  assert.equal((await register(site, { redirect_uris: ["com.example.other:/callback"], token_endpoint_auth_method: "none" })).status, 201);
+});
+
+test("revoking the Android app's refresh token, as signing out on the phone does, ends its connection", async () => {
+  const site = setup({ env: MOBILE_ONLY });
+  const { clientId, tokens } = await connectPhone(site);
+  const response = await site.server.revoke(post("/api/oauth/revoke", { token: tokens.refresh_token, token_type_hint: "refresh_token", client_id: clientId }));
+  assert.equal(response.status, 200);
+  assert.ok(onlyGrant(site).revokedAt);
+  assert.equal(await errorOf(await refresh(site, tokens.refresh_token, { client_id: clientId })), "invalid_grant");
 });

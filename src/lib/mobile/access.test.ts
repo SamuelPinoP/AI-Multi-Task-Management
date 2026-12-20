@@ -1,0 +1,151 @@
+// Who a request to the Android app's API comes from (#687): its switch, the token's endpoint (RFC
+// 8707) and the grant behind it, with a stand-in for the grants table that records every query.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mintAccessToken } from "../mcp/access-token";
+import type { GrantCheckDb } from "../mcp/grants";
+import { authorizeMobileRequest } from "./access";
+import { isMobileAppConnection, isMobileAppEnabled, isMobileAppRedirect, MOBILE_API_PATH } from "./app";
+
+const SECRET = "test-secret-that-is-long-enough-0123456789";
+const ORIGIN = "https://ai-multi.example";
+const ENV = { MOBILE_APP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET, APP_BASE_URL: ORIGIN };
+const NOW = new Date("2026-12-20T12:00:00.000Z");
+const HOUR = 60 * 60 * 1000;
+
+type Grant = {
+  userId: string;
+  clientName: string;
+  scopes: string[];
+  revokedAt: Date | null;
+  lastUsedAt: Date | null;
+  user: { isGuest: boolean; emailVerifiedAt: Date | null; timeZone: string | null; name: string | null; email: string };
+};
+
+const grant = (overrides: Partial<Grant> = {}): Grant => ({
+  userId: "person",
+  clientName: "Multi for Android",
+  scopes: ["read", "write"],
+  revokedAt: null,
+  lastUsedAt: null,
+  user: { isGuest: false, emailVerifiedAt: new Date("2026-11-01"), timeZone: "Europe/Madrid", name: "Ana", email: "ana@example.com" },
+  ...overrides,
+});
+
+/** The grants table: one grant, or none, and every query recorded. */
+function grantsTable(row: Grant | null) {
+  const queries: string[] = [];
+  const db = {
+    mcpGrant: {
+      findUnique: async () => {
+        queries.push("findUnique");
+        return row;
+      },
+      updateMany: async () => {
+        queries.push("updateMany");
+        return { count: 1 };
+      },
+    },
+  } as unknown as GrantCheckDb;
+  return { db, queries };
+}
+
+function token({ resource = `${ORIGIN}${MOBILE_API_PATH}`, scopes = ["read", "write"], now = NOW } = {}) {
+  return mintAccessToken({ userId: "person", grantId: "grant-1", clientId: "aim_ci_phone", scopes, resource }, { secret: SECRET, now });
+}
+
+const request = (authorization?: string) =>
+  new Request(`${ORIGIN}/api/mobile/sync`, { method: "POST", headers: authorization ? { authorization } : {} });
+
+async function check(authorization: string | undefined, { env = ENV as Record<string, string>, row = grant() as Grant | null, now = NOW } = {}) {
+  const table = grantsTable(row);
+  return { access: await authorizeMobileRequest(request(authorization), { env, db: table.db, now }), queries: table.queries };
+}
+
+test("the switch: only MOBILE_APP_ENABLED=\"true\" turns the app's sign-in and API on", async () => {
+  assert.equal(isMobileAppEnabled({}), false);
+  assert.equal(isMobileAppEnabled({ MOBILE_APP_ENABLED: "1" }), false);
+  assert.equal(isMobileAppEnabled({ MOBILE_APP_ENABLED: " true " }), true);
+  // Off, even with MCP on and a valid token: 404, before the database.
+  const { access, queries } = await check(`Bearer ${token()}`, { env: { MCP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET } });
+  assert.ok(!access.ok);
+  assert.equal(access.response.status, 404);
+  assert.deepEqual(queries, []);
+});
+
+test("switched on without a secret, it says sign-in isn't set up", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { access } = await check(`Bearer ${token()}`, { env: { MOBILE_APP_ENABLED: "true" } });
+  assert.ok(!access.ok);
+  assert.equal(access.response.status, 503);
+});
+
+test("a token for the app's API and a standing grant: the person, what the token allows, and who changes are made as", async () => {
+  const { access, queries } = await check(`Bearer ${token()}`);
+  assert.ok(access.ok);
+  assert.deepEqual(access.caller, {
+    userId: "person",
+    grantId: "grant-1",
+    clientId: "aim_ci_phone",
+    scopes: ["read", "write"],
+    timeZone: "Europe/Madrid",
+    actor: { id: "person", name: "Ana", email: "ana@example.com", via: "Multi for Android" },
+  });
+  // Connected apps' "Last used" is marked, at most once an hour.
+  assert.deepEqual(queries, ["findUnique", "updateMany"]);
+  const recent = await check(`Bearer ${token()}`, { row: grant({ lastUsedAt: new Date(NOW.getTime() - HOUR / 2) }) });
+  assert.deepEqual(recent.queries, ["findUnique"]);
+});
+
+test("without a token for this API: 401 with a Bearer challenge, and no database", async () => {
+  const cases: Array<[string | undefined, string | null]> = [
+    [undefined, null],
+    [`Basic ${token()}`, null],
+    ["Bearer not-a-token", "The access token isn't for this API."],
+    // An AI app's token, bound to the MCP endpoint (#687).
+    [`Bearer ${token({ resource: `${ORIGIN}/api/mcp` })}`, "The access token isn't for this API."],
+    [`Bearer ${token({ resource: `https://elsewhere.example${MOBILE_API_PATH}` })}`, "The access token isn't for this API."],
+    [`Bearer ${token({ now: new Date(NOW.getTime() - 2 * HOUR) })}`, "The access token expired."],
+  ];
+  for (const [authorization, description] of cases) {
+    const { access, queries } = await check(authorization);
+    assert.ok(!access.ok, authorization);
+    assert.equal(access.response.status, 401, authorization);
+    const challenge = access.response.headers.get("www-authenticate") ?? "";
+    assert.match(challenge, /^Bearer realm="AI Multi"/);
+    if (description) {
+      assert.ok(challenge.includes(`error="invalid_token", error_description="${description}"`), challenge);
+      assert.deepEqual(await access.response.json(), { error: "invalid_token", error_description: description });
+    } else assert.doesNotMatch(challenge, /error=/);
+    assert.deepEqual(queries, [], authorization);
+  }
+});
+
+test("once the person disconnects the app, its next request gets 401, though its token hasn't expired", async () => {
+  const refused: Array<[string, Grant | null]> = [
+    ["disconnected on Connected apps", grant({ revokedAt: new Date(NOW.getTime() - 1000) })],
+    ["gone", null],
+    ["another person's grant", grant({ userId: "someone-else" })],
+    ["a scope the grant no longer holds", grant({ scopes: ["read"] })],
+    ["a guest", grant({ user: { ...grant().user, isGuest: true } })],
+    ["an unconfirmed email", grant({ user: { ...grant().user, emailVerifiedAt: null } })],
+  ];
+  for (const [why, row] of refused) {
+    const { access } = await check(`Bearer ${token()}`, { row });
+    assert.ok(!access.ok, why);
+    assert.equal(access.response.status, 401, why);
+    assert.match(access.response.headers.get("www-authenticate") ?? "", /error="invalid_token"/, why);
+  }
+});
+
+test("the app is the one whose addresses are its own scheme, and Connected apps knows its grants", () => {
+  assert.equal(isMobileAppRedirect("com.example.multi:/oauth2redirect"), true);
+  assert.equal(isMobileAppRedirect("COM.EXAMPLE.MULTI:/oauth2redirect"), true);
+  assert.equal(isMobileAppRedirect("com.example.multi.evil:/oauth2redirect"), false);
+  assert.equal(isMobileAppRedirect("https://com.example.multi/oauth2redirect"), false);
+  assert.equal(isMobileAppRedirect("not an address"), false);
+  assert.equal(isMobileAppConnection({ name: "Multi for Android", address: "com.example.multi" }), true);
+  assert.equal(isMobileAppConnection({ name: "Multi for Android", address: "claude.ai" }), false);
+  assert.equal(isMobileAppConnection({ name: "Claude", address: "com.example.multi" }), false);
+  assert.equal(isMobileAppConnection({ name: "Multi for Android", address: null }), false);
+});

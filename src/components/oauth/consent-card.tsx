@@ -14,8 +14,17 @@ export type ConsentApp = {
   address: string;
   /** The app runs on this computer, so anything on it could have started this. */
   loopback: boolean;
+  /** The Android app (#687), which keeps a copy of the person's work on their phone, rather than an AI app. */
+  mobile: boolean;
   tile: string;
 };
+
+/** What an app may do, as the page's two choices say it. */
+function abilities(app: ConsentApp) {
+  return app.mobile
+    ? { read: "See your tasks, projects, labels, notes and events, and keep a copy on your phone", write: "Create, change and delete them from your phone" }
+    : { read: "See your tasks, projects, calendar, notes and goals", write: "Create, change and delete tasks, events and notes" };
+}
 
 /** The page's frame (design 3C): the bare layout's header is the app shell's; the card sits high and centred. */
 function ConsentFrame({ children }: { children: ReactNode }) {
@@ -81,6 +90,7 @@ export function ConsentCard({
   const submitOnce = useSubmitOnce();
   const writes = wantsWrite && write;
   const summary = writes ? `${app.name} will read and change your work.` : `${app.name} will only read your work.`;
+  const can = abilities(app);
 
   return (
     <ConsentFrame>
@@ -105,7 +115,7 @@ export function ConsentCard({
               <Check className="h-3 w-3" strokeWidth={3} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block">See your tasks, projects, calendar, notes and goals</span>
+              <span className="block">{can.read}</span>
               <span className="text-xs text-muted">Needed to connect</span>
             </span>
           </div>
@@ -122,7 +132,7 @@ export function ConsentCard({
                 <Check aria-hidden="true" className="pointer-events-none absolute h-3 w-3 text-accent-ink opacity-0 peer-checked:opacity-100" strokeWidth={3} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block">Create, change and delete tasks, events and notes</span>
+                <span className="block">{can.write}</span>
                 <span className="text-xs text-muted">Leave this off and {app.name} can only read.</span>
               </span>
             </label>
@@ -179,7 +189,9 @@ export function GuestConsentCard({
           <h1 id="consent-title" className={titleClass}>
             {app.name} wants to use your AI Multi account
           </h1>
-          <p className="mt-1.5 text-sm text-muted sm:text-base">Connecting AI apps needs a free account. Everything you made here comes with you.</p>
+          <p className="mt-1.5 text-sm text-muted sm:text-base">
+            {app.mobile ? "Connecting the Multi app" : "Connecting AI apps"} needs a free account. Everything you made here comes with you.
+          </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end sm:border-t sm:border-line sm:pt-4">
           <button type="submit" name="decision" value="cancel" className={cn(uiButtonClass, "max-sm:min-h-11")}>
@@ -193,7 +205,7 @@ export function GuestConsentCard({
       <GuestAuthDialog
         open={auth.open}
         view={auth.view}
-        reason="ai-apps"
+        reason={app.mobile ? "mobile-app" : "ai-apps"}
         next={next}
         googleSignIn={googleSignIn}
         onViewChange={(view) => setAuth((current) => ({ ...current, view }))}

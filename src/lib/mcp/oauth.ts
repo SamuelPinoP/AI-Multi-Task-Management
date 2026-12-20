@@ -10,11 +10,50 @@
 // The endpoints are in oauth-server.ts, their addresses in oauth-paths.ts (which client code can
 // import, unlike this file and its node:crypto), the documents apps publish for their client IDs in
 // client-metadata.ts, and the tables in oauth-store.ts.
+//
+// The Android app (#687) signs in the same way, with tokens bound to its own API (/api/mobile)
+// instead of the MCP endpoint, and has a switch of its own (src/lib/mobile/app.ts).
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { configuredOrigin, MCP_PATH, originFromHeaders } from "@/lib/mcp/connect";
+import { configuredOrigin, isMcpEnabled, MCP_PATH, originFromHeaders } from "@/lib/mcp/connect";
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
+import { isMobileAppEnabled, isMobileAppRedirect, MOBILE_API_PATH } from "@/lib/mobile/app";
 
 type Env = Record<string, string | undefined>;
+
+/**
+ * Who sign-in serves: AI apps over MCP (MCP_ENABLED), or the Android app and its API (#687,
+ * MOBILE_APP_ENABLED). Each has its own switch, and its tokens work only on its own endpoint.
+ */
+export type Audience = "mcp" | "mobile";
+
+/** Whether sign-in is on for anyone. With both switches off, every part of it answers 404. */
+export function isSignInEnabled(env: Env) {
+  return isMcpEnabled(env) || isMobileAppEnabled(env);
+}
+
+/** Whether sign-in is on for this kind of app. A kind that's off gets 404, as if sign-in weren't there. */
+export function isAudienceEnabled(env: Env, audience: Audience) {
+  return audience === "mobile" ? isMobileAppEnabled(env) : isMcpEnabled(env);
+}
+
+/**
+ * Which kind of app this is, from where sign-in may send the person back to: the Android app when
+ * every address is its own scheme, an AI app when none is, and null when they're mixed.
+ */
+export function appAudience(redirectUris: readonly string[]): Audience | null {
+  const mobile = redirectUris.filter(isMobileAppRedirect).length;
+  if (mobile === 0) return "mcp";
+  return mobile === redirectUris.length ? "mobile" : null;
+}
+
+/** Which kind of app a stored code or refresh token is for, from the endpoint its tokens are bound to. */
+export function resourceAudience(resource: string): Audience {
+  try {
+    return new URL(resource).pathname === MOBILE_API_PATH ? "mobile" : "mcp";
+  } catch {
+    return "mcp";
+  }
+}
 
 /** How long a code from the consent page lasts. Apps trade theirs within seconds. */
 export const AUTHORIZATION_CODE_SECONDS = 5 * 60;
@@ -212,9 +251,19 @@ export function oauthOrigin(env: Env, headers: { get(name: string): string | nul
   return configuredOrigin(env) ?? originFromHeaders(headers) ?? (url ? new URL(url).origin : "http://localhost");
 }
 
-/** The MCP endpoint's address, which tokens are bound to (RFC 8707). */
+/** The MCP endpoint's address, which AI apps' tokens are bound to (RFC 8707). */
 export function mcpResource(origin: string) {
   return `${origin}${MCP_PATH}`;
+}
+
+/** The Android app's API address (#687), which its tokens are bound to instead. */
+export function mobileResource(origin: string) {
+  return `${origin}${MOBILE_API_PATH}`;
+}
+
+/** The endpoint a kind of app's tokens are bound to. */
+export function resourceFor(audience: Audience, origin: string) {
+  return audience === "mobile" ? mobileResource(origin) : mcpResource(origin);
 }
 
 /**
@@ -265,6 +314,8 @@ export const FATAL_PROBLEMS = {
   unreadableClient: "AI Multi couldn't read this app's sign-in details. Try again in a moment, or start connecting it again from the app.",
   badRedirect: "This app asked to send you to an address it didn't register, so AI Multi stopped.",
   tooMany: "Too many sign-in attempts. Wait a few minutes, then start connecting the app again.",
+  /** Sign-in is on, but not for this kind of app: MCP_ENABLED or MOBILE_APP_ENABLED is off. */
+  appOff: "This kind of app can't connect to AI Multi right now.",
 } as const;
 
 const MAX_STATE_LENGTH = 4096;

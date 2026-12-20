@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   // The dev-only route badge sat on top of the sidebar's Collapse button and
   // the phone Home tab. Build and runtime errors still open the dev overlay.
   devIndicators: false,
+  // The Android emulator opens the computer's dev server at 10.0.2.2 (#687), which next dev otherwise
+  // refuses its scripts to. Only next dev reads this.
+  allowedDevOrigins: ["10.0.2.2"],
   experimental: {
     proxyClientMaxBodySize: "110mb",
   },

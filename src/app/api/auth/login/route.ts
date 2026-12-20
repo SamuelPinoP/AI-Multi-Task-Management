@@ -16,7 +16,7 @@ import type { LoginFailure } from "@/lib/login-core";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, consumeRateLimit, resetRateLimit } from "@/lib/rate-limit";
 import { clientIpFrom, RATE_LIMITS } from "@/lib/rate-limit-core";
-import { fromThisSite } from "@/lib/same-site";
+import { fromThisSite, urlOnThisSite } from "@/lib/same-site";
 import { parseLoginIdentifier } from "@/lib/username";
 
 // A plain form post that answers with a redirect, the way browsers' password
@@ -29,7 +29,7 @@ import { parseLoginIdentifier } from "@/lib/username";
 // says where to go; the pop-up goes there, and browsers offer to save then.
 
 function redirectTo(request: Request, path: string, status = 303) {
-  return NextResponse.redirect(new URL(path, request.url), status);
+  return NextResponse.redirect(urlOnThisSite(request, path), status);
 }
 
 /**

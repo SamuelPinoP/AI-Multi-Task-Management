@@ -40,7 +40,7 @@ const appAdminPageTitles: Array<[prefix: string, title: string]> = [
   ["/users", "Users"],
 ];
 
-/** The Integrations page (#480) exists only while MCP_ENABLED is on; otherwise its address is a 404 like any other. */
+/** The Integrations page (#480) exists only while MCP_ENABLED or MOBILE_APP_ENABLED is on; otherwise its address is a 404 like any other. */
 const integrationsPageTitles: Array<[prefix: string, title: string]> = [["/integrations", "Integrations"]];
 
 /**

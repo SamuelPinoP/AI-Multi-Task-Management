@@ -9,9 +9,10 @@ import {
 } from "@/lib/auth";
 import { consumeRateLimit } from "@/lib/rate-limit";
 import { clientIpFrom, RATE_LIMITS } from "@/lib/rate-limit-core";
+import { urlOnThisSite } from "@/lib/same-site";
 
 function redirectTo(request: Request, path: string, status = 303) {
-  return NextResponse.redirect(new URL(path, request.url), status);
+  return NextResponse.redirect(urlOnThisSite(request, path), status);
 }
 
 export async function POST(request: Request) {
