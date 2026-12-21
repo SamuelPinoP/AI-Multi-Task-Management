@@ -38,7 +38,7 @@ import {
   newClientId,
   newClientSecret,
   newRefreshToken,
-  oauthOrigin,
+  signInOrigin,
   protectedResourceMetadata,
   readClientId,
   readRefreshToken,
@@ -404,14 +404,14 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     /** RFC 8414 metadata, which the Android app reads too: with its Google sign-in when that's on (#725). */
     authorizationServerMetadata(request: Request) {
       if (!isSignInEnabled(env)) return notFound();
-      const origin = oauthOrigin(env, request.headers, request.url);
+      const origin = signInOrigin(env, request.headers, request.url);
       return Response.json({ ...authorizationServerMetadata(origin), ...googleSignInMetadata(env, origin) }, { headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=3600" } });
     },
 
     /** RFC 9728 metadata for /api/mcp. */
     protectedResourceMetadata(request: Request) {
       if (!isMcpEnabled(env)) return notFound();
-      const origin = oauthOrigin(env, request.headers, request.url);
+      const origin = signInOrigin(env, request.headers, request.url);
       return Response.json(protectedResourceMetadata(origin), { headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=3600" } });
     },
 
@@ -444,7 +444,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
       // else (#611): it shows again, for whoever is signed in now.
       if (actsForAnotherUser(pageUser, user.id)) return seeOther(consentPath);
 
-      const origin = oauthOrigin(env, request.headers, request.url);
+      const origin = signInOrigin(env, request.headers, request.url);
       const consent = await prepareConsent(form, { origin, ip: clientIpFrom(request.headers) });
       if (consent.kind === "redirect") return seeOther(consent.location);
       // The page shows what's wrong.

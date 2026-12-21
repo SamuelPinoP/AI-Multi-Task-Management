@@ -16,7 +16,7 @@ import type { PrismaClient } from "@prisma/client";
 import { checkIdToken, randomUrlSafe, type GoogleIdentity, type GoogleSignInError } from "@/lib/google-auth-core";
 import type { IdTokenSignature } from "@/lib/google-id-token";
 import { mcpTokenSecret } from "@/lib/mcp/access-token";
-import { appAudience, CLIENT_ID_PREFIX, hashSecret, mobileResource, oauthOrigin, redirectAddress, requestedScopes } from "@/lib/mcp/oauth";
+import { appAudience, CLIENT_ID_PREFIX, hashSecret, mobileResource, signInOrigin, redirectAddress, requestedScopes } from "@/lib/mcp/oauth";
 import {
   authenticateClient,
   connectDevice,
@@ -178,7 +178,7 @@ export function createMobileGoogleSignIn(deps: MobileGoogleSignInDeps) {
         clientName: MOBILE_APP_NAME,
         clientAddress: redirectAddress(client.redirectUris[0]),
         scopes,
-        resource: mobileResource(oauthOrigin(env, request.headers, request.url)),
+        resource: mobileResource(signInOrigin(env, request.headers, request.url)),
       });
     },
   };

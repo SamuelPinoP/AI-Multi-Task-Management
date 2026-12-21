@@ -23,7 +23,7 @@ import {
   newClientId,
   newClientSecret,
   newRefreshToken,
-  oauthOrigin,
+  signInOrigin,
   protectedResourceMetadata,
   readClientId,
   readRefreshToken,
@@ -194,10 +194,10 @@ test("answers are added to the app's address, its own query kept", () => {
 });
 
 test("sign-in's address is APP_BASE_URL, else the request's, and tokens are bound to its MCP endpoint", () => {
-  assert.equal(oauthOrigin({ APP_BASE_URL: "https://ai-multi.example/" }, headersOf({ host: "other.example" })), ORIGIN);
-  assert.equal(oauthOrigin({}, headersOf({ host: "localhost:3100" })), "http://localhost:3100");
-  assert.equal(oauthOrigin({}, headersOf({}), "https://preview.example/api/oauth/token"), "https://preview.example");
-  assert.equal(oauthOrigin({}, headersOf({})), "http://localhost");
+  assert.equal(signInOrigin({ APP_BASE_URL: "https://ai-multi.example/" }, headersOf({ host: "other.example" })), ORIGIN);
+  assert.equal(signInOrigin({}, headersOf({ host: "localhost:3100" })), "http://localhost:3100");
+  assert.equal(signInOrigin({}, headersOf({}), "https://preview.example/api/oauth/token"), "https://preview.example");
+  assert.equal(signInOrigin({}, headersOf({})), "http://localhost");
   assert.equal(mcpResource(ORIGIN), RESOURCE);
 
   assert.equal(isThisResource(RESOURCE, RESOURCE), true);

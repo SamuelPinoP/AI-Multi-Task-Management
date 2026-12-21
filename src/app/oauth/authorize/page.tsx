@@ -6,7 +6,7 @@ import { getSessionUser, requirePageUser } from "@/lib/auth";
 import { authPageHref } from "@/lib/auth-links";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
 import { appTile, knownApp } from "@/lib/mcp/connect";
-import { isSignInEnabled, oauthOrigin } from "@/lib/mcp/oauth";
+import { isSignInEnabled, signInOrigin } from "@/lib/mcp/oauth";
 import { asksToCreateAccount, OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { oauthServer } from "@/lib/mcp/oauth-routes";
 import { MOBILE_APP_TILE } from "@/lib/mobile/app";
@@ -45,7 +45,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   const user = await requirePageUser();
   const requestHeaders = await headers();
   const consent = await oauthServer.prepareConsent(params, {
-    origin: oauthOrigin(process.env, requestHeaders),
+    origin: signInOrigin(process.env, requestHeaders),
     ip: clientIpFrom(requestHeaders),
   });
   if (consent.kind === "redirect") redirect(consent.location);

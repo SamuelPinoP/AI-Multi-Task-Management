@@ -247,7 +247,7 @@ export function returnAddress(redirectUri: string, params: Record<string, string
  * The site's address for sign-in: APP_BASE_URL, or the one the request came in on, as on the
  * Integrations page (#480), so the address apps are given and the one they sign in to agree.
  */
-export function oauthOrigin(env: Env, headers: { get(name: string): string | null }, url?: string) {
+export function signInOrigin(env: Env, headers: { get(name: string): string | null }, url?: string) {
   return configuredOrigin(env) ?? originFromHeaders(headers) ?? (url ? new URL(url).origin : "http://localhost");
 }
 
