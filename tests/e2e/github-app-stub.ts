@@ -238,7 +238,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     const repository = account.repositories.find(({ id }) => id === grant.repository);
     if (!repository || !account.installation?.repositories.includes(repository.id)) return json(404, { message: "Not Found" });
     const pulls = apiItems(repository.name, repository.pulls, 21, "pull");
-    if (url.pathname === "/installation/repositories") return json(200, { total_count: 1, repositories: [apiRepository(repository)] });
+    if (url.pathname === `/repositories/${repository.id}`) return json(200, apiRepository(repository));
     if (url.pathname === `/repos/${repository.name}/pulls`) return json(200, pulls);
     if (url.pathname === `/repos/${repository.name}/issues`) return json(200, [...pulls, ...apiItems(repository.name, repository.issues, 1, "issues")]);
     return json(404, { message: "Not Found" });

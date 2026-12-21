@@ -182,12 +182,15 @@ export function githubInstallations(
     }
   }
 
-  /** The connected repository itself. Its token opens nothing else, so it's the only one GitHub lists. */
+  /**
+   * The connected repository itself, by its ID, which stays the same when it's renamed. GitHub's reference leaves this
+   * address out, but it's where GitHub redirects every request for a repository's old name.
+   */
   async function repository(connection: GithubConnection): Promise<Answer<{ repository: ConnectedRepository }>> {
-    const answer = await get(connection, "/installation/repositories?per_page=1");
+    const answer = await get(connection, `/repositories/${encodeURIComponent(connection.repositoryId)}`);
     if ("problem" in answer) return answer;
-    const [found] = (answer.data as { repositories?: Record<string, unknown>[] }).repositories ?? [];
-    if (!found || String(found.id) !== connection.repositoryId || typeof found.full_name !== "string") return { problem: "not-included" };
+    const found = answer.data as Record<string, unknown> | null;
+    if (String(found?.id) !== connection.repositoryId || typeof found?.full_name !== "string") return { problem: "not-included" };
     return { repository: found as ConnectedRepository };
   }
 

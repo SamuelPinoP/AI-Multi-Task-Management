@@ -43,7 +43,7 @@ function fakeFetch(respond: (call: Call) => Answer | Promise<Answer>) {
 }
 
 const MINT = "/app/installations/501/access_tokens";
-const LIST = "/installation/repositories";
+const READ = "/repositories/9001";
 const REPOSITORY = { id: 9001, full_name: "acme/secret-plans", html_url: "https://github.com/acme/secret-plans", private: true, open_issues_count: 2 };
 
 /** A GitHub where the App is installed on acme/secret-plans; `overrides` answers first. */
@@ -54,7 +54,7 @@ function installedGithub(now: () => number, overrides: (call: Call) => Answer | 
     const override = overrides(call);
     if (override) return override;
     if (path === MINT) return { status: 201, body: { token: `ghs_token-${++minted}`, expires_at: new Date(now() + 60 * MINUTE).toISOString() } };
-    if (path === LIST) return { body: { total_count: 1, repositories: [REPOSITORY] } };
+    if (path === READ) return { body: REPOSITORY };
     if (path.endsWith("/pulls")) return { body: [{ number: 4, title: "Plan B", html_url: "https://github.com/acme/secret-plans/pull/4", user: { login: "mona" } }] };
     if (path.endsWith("/issues")) return { body: [{ number: 4, title: "Plan B", pull_request: {} }, { number: 3, title: "Plan A" }] };
     return { status: 404 };
@@ -113,7 +113,7 @@ test("a token opens one repository for reading, and is kept until a minute befor
   assert.equal(mint.method, "POST");
   assert.equal(mint.headers.get("authorization"), `Bearer ${githubAppJwt(SETTINGS, NOON)}`);
   assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read" } });
-  assert.equal(github.to(LIST)[0].headers.get("authorization"), "Bearer ghs_token-1");
+  assert.equal(github.to(READ)[0].headers.get("authorization"), "Bearer ghs_token-1");
 
   now += 58 * MINUTE;
   await installations.repository(CONNECTION);
@@ -121,7 +121,7 @@ test("a token opens one repository for reading, and is kept until a minute befor
   now += MINUTE;
   await installations.repository(CONNECTION);
   assert.equal(github.to(MINT).length, 2, "a new one in its last minute");
-  assert.equal(github.to(LIST).at(-1)?.headers.get("authorization"), "Bearer ghs_token-2");
+  assert.equal(github.to(READ).at(-1)?.headers.get("authorization"), "Bearer ghs_token-2");
 
   // Another repository of the same installation gets a token of its own.
   await installations.repository({ installationId: "501", repositoryId: "9002" });
@@ -134,7 +134,7 @@ test("reads that start at once share one request for a token", async () => {
   const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
   await Promise.all([installations.repository(CONNECTION), installations.repository(CONNECTION), installations.repository(CONNECTION)]);
   assert.equal(github.to(MINT).length, 1);
-  assert.equal(github.to(LIST).length, 3);
+  assert.equal(github.to(READ).length, 3);
 });
 
 test("a token GitHub stopped taking is replaced, which finds out that the app was uninstalled", async () => {
@@ -155,7 +155,7 @@ test("a token GitHub stopped taking is replaced, which finds out that the app wa
   revoked = "ghs_token-1";
   assert.ok("repository" in (await installations.repository(CONNECTION)));
   assert.deepEqual(
-    github.to(LIST).map((call) => call.headers.get("authorization")),
+    github.to(READ).map((call) => call.headers.get("authorization")),
     ["Bearer ghs_token-1", "Bearer ghs_token-1", "Bearer ghs_token-2"],
   );
 
@@ -193,7 +193,7 @@ test("a token some of GitHub's servers don't know yet is tried again a moment la
   const waits: number[] = [];
   const github = installedGithub(
     () => NOON,
-    (call) => (new URL(call.url).pathname === LIST && refusals-- > 0 ? { status: 401 } : undefined),
+    (call) => (new URL(call.url).pathname === READ && refusals-- > 0 ? { status: 401 } : undefined),
   );
   const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON, wait: async (ms) => waits.push(ms) });
   assert.ok("repository" in (await installations.repository(CONNECTION)));
@@ -203,7 +203,7 @@ test("a token some of GitHub's servers don't know yet is tried again a moment la
   // It doesn't go on forever.
   refusals = 10;
   assert.deepEqual(await installations.repository(CONNECTION), { problem: "unavailable" });
-  assert.equal(github.to(LIST).length, 5);
+  assert.equal(github.to(READ).length, 5);
   assert.deepEqual(log(), [["github_app_request_failed", { step: "installation-read", status: 401 }]]);
 });
 
@@ -223,9 +223,9 @@ test("what stops a repository from being read says what to do about it", async (
   assert.deepEqual(await withMint({ status: 500 }), { problem: "unavailable" });
   assert.deepEqual(await withMint({ status: 201, body: { token: "ghs_no-expiry" } }), { problem: "unavailable" });
 
-  // Taken out of the installation while a token still worked, and a reused name: GitHub lists nothing, or another repository.
-  for (const repositories of [[], [{ ...REPOSITORY, id: 1 }]]) {
-    const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === LIST ? { body: { repositories } } : undefined));
+  // Taken out of the installation while a token still worked, or an answer about another repository.
+  for (const answer of [{ status: 404 }, { body: { ...REPOSITORY, id: 1 } }, { body: null }]) {
+    const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === READ ? answer : undefined));
     assert.deepEqual(await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).repository(CONNECTION), { problem: "not-included" });
   }
 
@@ -248,7 +248,7 @@ test("what stops a repository from being read says what to do about it", async (
 test("a connected repository's summary follows its name on GitHub, and says that it's private", async () => {
   const github = installedGithub(
     () => NOON,
-    (call) => (new URL(call.url).pathname === LIST ? { body: { repositories: [{ ...REPOSITORY, full_name: "acme/renamed plans", html_url: "https://github.com/acme/renamed-plans" }] } } : undefined),
+    (call) => (new URL(call.url).pathname === READ ? { body: { ...REPOSITORY, full_name: "acme/renamed plans", html_url: "https://github.com/acme/renamed-plans" } } : undefined),
   );
   const result = await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).summary(CONNECTION);
   assert.ok("summary" in result);
