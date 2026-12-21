@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { accountMenuButton, continueAsGuest, expectHome, openAccountMenu, openSection, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { BRAND_SEAFOAM } from "../../src/lib/brand";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -195,10 +196,10 @@ test("Dragging the sidebar's edge resizes it, snaps it to the icon rail and reme
   await expect.poll(width).toBe(240);
 });
 
-test("The browser tab and the sidebar show the AI Multi mark", async ({ page, isMobile }) => {
+test("The browser tab and the sidebar show the AI Multi logo", async ({ page, isMobile }) => {
   await continueAsGuest(page);
 
-  // Every page links the Spark icon.svg and the favicon.ico fallback (#292).
+  // Every page links the logo's icon.svg and the favicon.ico fallback (#716).
   const icons = await page.locator('link[rel="icon"]').evaluateAll((links) =>
     [...new Set(links.map((link) => `${link.getAttribute("href")} ${link.getAttribute("type") ?? ""}`))],
   );
@@ -208,11 +209,11 @@ test("The browser tab and the sidebar show the AI Multi mark", async ({ page, is
   expect(ico, icons.join(", ")).toBeTruthy();
   const svgResponse = await page.request.get(svg!);
   expect(svgResponse.ok()).toBe(true);
-  expect(await svgResponse.text()).toContain("#0a6f68");
+  expect(await svgResponse.text()).toContain(BRAND_SEAFOAM);
   expect((await page.request.get(ico!)).ok()).toBe(true);
 
   test.skip(isMobile, "The sidebar is a menu sheet on phones.");
-  // The mark is decorative; screen readers hear the name once, even with the sidebar collapsed.
+  // The logo is decorative; screen readers hear the name once, even with the sidebar collapsed.
   const sidebar = page.getByRole("navigation", { name: "Workspace" });
   await expect(sidebar.getByText("AI Multi", { exact: true })).toBeVisible();
   // No "Guest workspace" or "<name>'s workspace" under it any more (#415).
