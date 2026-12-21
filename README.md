@@ -333,7 +333,8 @@ The Android app, [Multi](https://github.com/SamuelPinoP/Multi), signs in with
 the same OAuth 2.1 server and consent page as AI apps (#687), and syncs through
 its own API under `/api/mobile` (#688). It has a switch of its own,
 `MOBILE_APP_ENABLED`, so it can be on while MCP stays off; with it off, its
-sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
+sign-in and API answer 404, the API's with no body, which the app reads as "this
+AI Multi doesn't sync" and "this AI Multi has no assistant".
 
 - **Which app it is:** the app registers (RFC 7591) with addresses of its own
   scheme only, its application ID (`com.example.multi:/oauth2redirect`,
@@ -377,6 +378,25 @@ sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
     hundreds of items doesn't flood it.
   - Rate limits per person: 120 requests in 10 minutes and 1,000 a day. `push`
     is always false until #689.
+- **The assistant** (#715): the web's chat, under `/api/mobile/agent`: `POST
+  chat` (`message`, `chatId` and the phone's `timeZone`, which decides what
+  "today" is), `GET chats`, `GET`, `POST` (rename) and `DELETE chats/{id}`,
+  `POST notice`, and `POST proposals/{id}/apply` and `cancel`. The contract
+  is the app's (its `ARCHITECTURE.md`, "The assistant's API"). They run the
+  web's handlers (`src/lib/ai/agent-api.ts`) with the token's person in place
+  of the session, so the chats, the notice and the daily allowance are the
+  person's on both, and the answer's lines are the web's.
+  - A time zone that isn't one gets 400. Until the person agrees to the notice,
+    a question gets 403 with the notice (`version`, `title`, `paragraphs`,
+    `privacyUrl`), on the web too, and agreeing to another version gets 409
+    with today's.
+  - Apply needs a token that may make changes, or it gets 403 with words for
+    the person; the rest needs one that may read. What Apply makes reaches the
+    phone by sync.
+  - When the phone drops the connection, the answer stops and nothing is
+    stored, as on the web.
+  - A message costs the server about 10 to 20 ms of CPU, measured with the fake
+    model on a local production build: the model's wait is the rest.
 
 ## Project chat attachment storage
 

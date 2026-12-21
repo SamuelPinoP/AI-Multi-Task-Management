@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { DEFAULT_APP_DAILY_REQUESTS, DEFAULT_USER_DAILY_REQUESTS, readAgentConfig } from "./config";
-import { AI_NOTICE_VERSION, hasAcceptedNotice, parseNoticeAgreement } from "./notice";
+import { AI_NOTICE_TEXT, AI_NOTICE_VERSION, hasAcceptedNotice, noticeDetails, parseNoticeAgreement } from "./notice";
 import { createFakeProvider } from "./providers/fake";
 import { GEMINI_DEFAULT_MODEL } from "./providers/gemini";
 import { createProvider } from "./providers/index";
@@ -93,6 +94,17 @@ test("the data notice counts from its current version on", () => {
   assert.equal(hasAcceptedNotice(new Date(`${AI_NOTICE_VERSION}T00:00:00.000Z`)), true);
   assert.equal(hasAcceptedNotice(new Date("2027-01-01T00:00:00.000Z")), true);
   assert.equal(hasAcceptedNotice(new Date("2027-01-01T00:00:00.000Z"), new Date("2027-02-01T00:00:00.000Z")), false, "a newer notice asks again");
+});
+
+test("the notice an answer asks the app to show: its version to send back, its words, and the Privacy Policy's AI section (#715)", () => {
+  assert.deepEqual(noticeDetails("https://ai-multi.example"), {
+    version: AI_NOTICE_VERSION,
+    title: AI_NOTICE_TEXT.title,
+    paragraphs: [...AI_NOTICE_TEXT.paragraphs],
+    privacyUrl: "https://ai-multi.example/privacy#ai",
+  });
+  // The phone opens that address: the section has to be there.
+  assert.match(readFileSync("src/app/privacy/page.tsx", "utf8"), /<LegalSection id="ai"/);
 });
 
 test("an agreement must name the notice the person was shown", () => {

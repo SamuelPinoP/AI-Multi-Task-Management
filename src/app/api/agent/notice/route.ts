@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { AI_NOTICE_VERSION, parseNoticeAgreement } from "@/lib/ai/notice";
+import { noticeAgreement } from "@/lib/ai/agent-api";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
@@ -18,13 +18,7 @@ async function account() {
 export async function POST(request: Request) {
   const { user, response } = await account();
   if (!user) return response;
-
-  const agreement = parseNoticeAgreement(await request.json().catch(() => null));
-  if ("error" in agreement) return NextResponse.json({ error: agreement.error, version: AI_NOTICE_VERSION }, { status: 409 });
-
-  const acceptedAt = new Date();
-  await prisma.user.update({ where: { id: user.id }, data: { aiNoticeAcceptedAt: acceptedAt } });
-  return NextResponse.json({ accepted: true, version: AI_NOTICE_VERSION, acceptedAt: acceptedAt.toISOString() });
+  return noticeAgreement(request, user.id);
 }
 
 /** Withdraws the agreement: nothing more is sent until the person agrees again. */

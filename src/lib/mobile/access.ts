@@ -1,5 +1,5 @@
-// Who a request to the Android app's API (#688) comes from (#687): its bearer token, which must be
-// signed for /api/mobile, and the grant behind it, which the person can revoke on Connected apps at
+// Who a request to the Android app's API (#688, #715) comes from (#687): its bearer token, which must
+// be signed for /api/mobile, and the grant behind it, which the person can revoke on Connected apps at
 // any moment. Every request checks both, so a phone that was disconnected gets 401 on its next
 // request, trades its refresh token, gets invalid_grant and signs out. AI apps' tokens, bound to
 // /api/mcp, get 401 here, as the app's tokens do on /api/mcp. A plain function with the database and
@@ -28,6 +28,18 @@ export type MobileAccess = { ok: true; caller: MobileCaller } | { ok: false; res
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
+/** Why a change from a connection that may only read is refused: sync's per change, the assistant's Apply as a 403. */
+export const READ_ONLY_MESSAGE = "AI Multi lets this app only read. Disconnect it on AI Multi and connect it again to make changes here.";
+
+/**
+ * The answer while the switch is off: 404 with no `error`, as an AI Multi from before the app's API answers an
+ * address it doesn't know. The app reads it as "this AI Multi doesn't sync", or "has no assistant for the app";
+ * a 404 with an `error` means that a chat or a proposal is gone (#715).
+ */
+function switchedOff() {
+  return new Response(null, { status: 404, headers: NO_STORE });
+}
+
 /** RFC 6750's answer to a request without a usable token: 401 with a Bearer challenge. */
 function unauthorized(description: string | null) {
   const challenge = description ? `Bearer realm="AI Multi", error="invalid_token", error_description="${description}"` : 'Bearer realm="AI Multi"';
@@ -45,13 +57,15 @@ function bearerToken(request: Request) {
 
 /**
  * Checks a request to the app's API. 404 while MOBILE_APP_ENABLED is off, like everything of the
- * app's; 401 without a token for /api/mobile or with a grant that no longer stands.
+ * app's; 401 without a token for /api/mobile or with a grant that no longer stands. A request that
+ * makes changes in one go, such as applying the assistant's proposal, asks for the `write` scope:
+ * 403 when the person let the app only read.
  */
 export async function authorizeMobileRequest(
   request: Request,
-  { env, db, now = new Date() }: { env: Env; db: GrantCheckDb; now?: Date },
+  { env, db, now = new Date(), scope = "read" }: { env: Env; db: GrantCheckDb; now?: Date; scope?: "read" | "write" },
 ): Promise<MobileAccess> {
-  if (!isMobileAppEnabled(env)) return { ok: false, response: Response.json({ error: "Not found" }, { status: 404 }) };
+  if (!isMobileAppEnabled(env)) return { ok: false, response: switchedOff() };
   const secret = mcpTokenSecret(env);
   if (!secret) {
     // The deploy check refuses this combination, so it only happens on a server set up by hand.
@@ -70,5 +84,6 @@ export async function authorizeMobileRequest(
   const { userId, grantId, clientId, scopes } = check.claims;
   const grant = await checkGrant(db, { userId, grantId, scopes }, now);
   if (!grant) return { ok: false, response: unauthorized("The app isn't connected any more.") };
+  if (!scopes.includes(scope)) return { ok: false, response: Response.json({ error: READ_ONLY_MESSAGE }, { status: 403, headers: NO_STORE }) };
   return { ok: true, caller: { userId, grantId, clientId, scopes, timeZone: grant.timeZone, actor: grant.actor } };
 }

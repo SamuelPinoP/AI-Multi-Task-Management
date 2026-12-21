@@ -26,6 +26,7 @@ export async function streamAgentChat({
   chat,
   signal,
   country,
+  timeZone: askedIn,
 }: {
   userId: string;
   question: string;
@@ -34,13 +35,15 @@ export async function streamAgentChat({
   signal: AbortSignal;
   /** Vercel's `x-vercel-ip-country`; Vercel sets it, so a client can't choose it. */
   country: string | null;
+  /** The zone that decides what "today" is: the phone sends its own (#715); the browser's `tz` cookie otherwise. */
+  timeZone?: string;
 }) {
   const startedAt = new Date();
   const config = readAgentConfig(process.env);
   if (config.disabledReason && config.disabledReason !== "missing_key") {
     console.warn("agent_misconfigured", { provider: config.provider, reason: config.disabledReason });
   }
-  const timeZone = await getUserTimeZone();
+  const timeZone = askedIn ?? (await getUserTimeZone());
   const realNow = new Date();
   const now = toWallClock(timeZone, realNow);
   const context = { userId, now, realNow, timeZone, db: prisma };

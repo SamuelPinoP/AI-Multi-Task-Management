@@ -18,6 +18,7 @@ import { newDraft, type ProposalStep, type ProposalView } from "@/lib/ai/proposa
 import { regionAllowed } from "@/lib/ai/region";
 import type { AgentTool, Source, ToolContext } from "@/lib/ai/tools/define";
 import type { AgentMessage, Provider, ProviderError } from "@/lib/ai/types";
+import { isValidTimeZone } from "@/lib/user-time";
 
 export { MAX_MESSAGE_CHARS, MAX_MESSAGES, MODEL_HISTORY };
 
@@ -43,6 +44,23 @@ export function parseChatRequest(body: unknown): { request: ChatRequest } | { er
   if (body && typeof body === "object" && "messages" in body) return { error: OUTDATED_PAGE_MESSAGE };
   const parsed = chatRequestSchema.safeParse(body);
   return parsed.success ? { request: parsed.data } : { error: parsed.error.issues[0]?.message ?? "Invalid request." };
+}
+
+export const TIME_ZONE_MESSAGE = "Send the phone's time zone, such as America/New_York.";
+
+/**
+ * The Android app's question (#715): the same, with the phone's time zone (`timeZone`, such as
+ * "America/New_York"), which decides what "today" is. The web's comes from the browser's `tz` cookie.
+ */
+const mobileChatRequestSchema = chatRequestSchema.extend({
+  timeZone: z.string({ error: TIME_ZONE_MESSAGE }).refine(isValidTimeZone, TIME_ZONE_MESSAGE),
+});
+
+export function parseMobileChatRequest(body: unknown): { request: ChatRequest; timeZone: string } | { error: string } {
+  const parsed = mobileChatRequestSchema.safeParse(body);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid request." };
+  const { timeZone, ...request } = parsed.data;
+  return { request, timeZone };
 }
 
 /**

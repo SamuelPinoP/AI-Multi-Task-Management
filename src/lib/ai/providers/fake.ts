@@ -159,6 +159,8 @@ function fakeEstimates(content: string) {
  * - "[429]" or "[503]" in it: fails like a rate limit or an outage;
  * - "[cut short]" in it: calls the tools it names, then fails like an outage on the request after
  *   them, as when the deadline or Gemini cuts a message short once the model has proposed (#632);
+ * - "[hang]" in it: never answers, until the request is aborted: by the person going away, which
+ *   the tests do (#715), or by the run's deadline;
  * - a request that must call estimate_tasks (#540): calls it with an estimate for each ref the
  *   message lists, 2 h for the task and 30 min for each subtask;
  * - "[history]" in it: answers with the messages it was sent before this one, so the tests can see
@@ -194,6 +196,12 @@ export function createFakeProvider(): Provider {
       const content = last?.role === "user" ? last.content : "";
       if (content.includes("[429]")) throw new ProviderError("rate_limited", "The fake provider's rate limit", 429);
       if (content.includes("[503]")) throw new ProviderError("unavailable", "The fake provider is down", 503);
+      if (content.includes("[hang]")) {
+        await new Promise<void>((_resolve, reject) => {
+          if (request.signal.aborted) reject(abortError(request.signal));
+          request.signal.addEventListener("abort", () => reject(abortError(request.signal)), { once: true });
+        });
+      }
 
       if (request.toolChoice === ESTIMATE_TOOL) {
         const args = fakeEstimates(content);

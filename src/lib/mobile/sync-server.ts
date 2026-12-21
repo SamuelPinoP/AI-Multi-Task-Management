@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { calendarFeedUserIds } from "@/lib/calendar-feed-store";
 import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
 import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
-import type { MobileCaller } from "@/lib/mobile/access";
+import { READ_ONLY_MESSAGE, type MobileCaller } from "@/lib/mobile/access";
 import {
   RECORDS,
   SYNC_KINDS,
@@ -61,7 +61,6 @@ type Db = PrismaClient;
 
 /** A deleted project's or label's `version` in its `saved` result: there is nothing left to have a version. */
 export const DELETED_VERSION = "gone";
-const READ_ONLY = "AI Multi lets this app only read. Disconnect it on AI Multi and connect it again to make changes here.";
 const TWICE = "This change came twice in one sync.";
 
 const PROJECT_SELECT = {
@@ -217,7 +216,7 @@ class ChangeWriter {
       const key = `${change.kind}:${change.id}`;
       if (seen.has(key)) return this.answer({ index, change }, "refused", { reason: TWICE });
       seen.add(key);
-      if (!this.caller.scopes.includes("write")) return this.answer({ index, change }, "refused", { reason: READ_ONLY });
+      if (!this.caller.scopes.includes("write")) return this.answer({ index, change }, "refused", { reason: READ_ONLY_MESSAGE });
       byKind.set(change.kind, [...(byKind.get(change.kind) ?? []), { index, change }]);
     });
     // In this order, so a new task can be in a project and have labels that are new in the same request.
