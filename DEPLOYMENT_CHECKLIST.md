@@ -133,10 +133,10 @@ Connected apps on the Integrations page lists each phone's connection as "Multi 
 **Continue with Google in the app (#725).** With Google sign-in set up (above), the app can also sign in in one tap with Android's own account sheet, with no browser and no Allow step. Google gives the app an ID token only if the app's ID and signing key are registered in the same Google Cloud project, and AI Multi takes only tokens Google gave one of those builds.
 
 1. In the Google Cloud project of `GOOGLE_CLIENT_ID`, open **Google Auth Platform › Clients**, choose **Create client**, then **Android**. Enter the release build's package name, `io.github.samuelpinop.aimulti`, and the SHA-1 fingerprint of the key the release build is signed with (`keytool -list -v -keystore <keystore>`, or the Play Console's **App signing** page once it's on Google Play). Create it, then copy its **Client ID**.
-2. Do the same for the debug build, `io.github.samuelpinop.aimulti.debug`, with the debug key's SHA-1 (`./gradlew signingReport` in the app's checkout).
+2. Do the same for debug builds, which keep the ID `com.example.multi` until the app is on Google Play (SamuelPinoP/Multi#852), with the debug key's SHA-1 (`./gradlew signingReport` in the app's checkout). When they move to `io.github.samuelpinop.aimulti.debug`, add a client for that ID too.
 3. Run `npx -y vercel@latest env add GOOGLE_ANDROID_CLIENT_IDS --environment production --no-sensitive` and enter both client IDs, separated by a comma. It isn't a secret. It takes effect with the next deploy.
 
-Until all of `MOBILE_APP_ENABLED`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_ANDROID_CLIENT_IDS` are set, the app's Google endpoints answer 404 and the sign-in metadata doesn't offer it, so the app shows only the browser sign-in. A sign-in is one small request to AI Multi and a few queries; Google's keys are fetched a few times a day per server instance. Google charges nothing.
+Until all of `MOBILE_APP_ENABLED`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_ANDROID_CLIENT_IDS` are set, the app's Google endpoints answer 404 and the sign-in metadata doesn't offer it, so the app shows only the browser sign-in. A sign-in is two small requests to AI Multi (the nonce, then the sign-in) and a few queries; Google's keys are fetched a few times a day per server instance. Google charges nothing.
 
 ## Deployment environment validation
 
