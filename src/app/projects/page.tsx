@@ -11,6 +11,7 @@
 
 import { Archive, ArchiveRestore, Check, MoreHorizontal, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { QuickAdd } from "@/components/home/quick-add";
@@ -33,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { describeGithubArrival, readGithubArrival } from "@/lib/github-connect-core";
 import { projectColor } from "@/lib/project-color";
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { memberRole, PROJECT_ROLE_LABELS, type ProjectRole } from "@/lib/project-roles";
@@ -71,6 +73,8 @@ export default function ProjectsPage() {
   const [confirmDelete, setConfirmDelete] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [respondingId, setRespondingId] = useState<string | null>(null);
+  // Back from GitHub without having started from a project (#487).
+  const githubNotice = describeGithubArrival(readGithubArrival(useSearchParams().get("github")));
 
   async function fetchProjects() {
     try {
@@ -206,6 +210,8 @@ export default function ProjectsPage() {
           New project
         </button>
       </header>
+
+      {githubNotice ? <p className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">{githubNotice}</p> : null}
 
       <QuickAdd
         label="Add a project"

@@ -26,5 +26,6 @@ test("the address says how a trip ended only in words the app wrote", () => {
   assert.equal(readGithubArrival("cancelled"), "cancelled");
   for (const value of [undefined, "", "anything", "toString", ["choose"]]) assert.equal(readGithubArrival(value), null);
   assert.equal(describeGithubArrival("choose"), "");
+  assert.equal(describeGithubArrival(null), "");
   assert.match(describeGithubArrival("requested"), /owners to approve/);
 });

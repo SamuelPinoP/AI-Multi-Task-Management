@@ -254,8 +254,10 @@ test("GitHub's two pages are asked for with PKCE and a state", () => {
 
 const EXCHANGE = { code: "the-code", redirectUri: "https://app.example.test/api/github/callback", codeVerifier: "v-1" };
 
+type Installations = Record<string, { suspended?: boolean; status?: number; repositories: { id: number; full_name: string; private?: boolean }[] }>;
+
 /** A GitHub where the person (@mona) can reach the given installations; `overrides` answers first. */
-function personsGithub(installations: Record<string, { suspended?: boolean; status?: number; repositories: { id: number; full_name: string; private?: boolean }[] }>, overrides: (call: Call) => Answer | undefined = () => undefined) {
+function personsGithub(installations: Installations, overrides: (call: Call) => Answer | undefined = () => undefined) {
   return fakeFetch((call) => {
     const url = new URL(call.url);
     const override = overrides(call);
@@ -313,7 +315,8 @@ test("the person's account says who they are and what they can connect, and its 
 });
 
 test("an account the app isn't installed for has nothing to connect yet", async () => {
-  for (const installations of [{}, { "503": { suspended: true, repositories: [{ id: 3, full_name: "old/suspended" }] } }]) {
+  const nowhere: Installations[] = [{}, { "503": { suspended: true, repositories: [{ id: 3, full_name: "old/suspended" }] } }];
+  for (const installations of nowhere) {
     const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: personsGithub(installations).fetch });
     assert.deepEqual(account, { username: "mona", installed: false, repositories: [], truncated: false });
   }

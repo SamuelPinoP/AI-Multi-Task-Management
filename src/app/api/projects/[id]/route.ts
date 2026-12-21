@@ -14,6 +14,7 @@ import {
 import { OWNER_INVITATION_SELECT, ownerInvitationJson } from "@/lib/project-invitations";
 import { deleteProjectChatAttachments } from "@/lib/project-chat-storage";
 import { calendarFeedUserIds, refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { OMIT_GITHUB_CONNECTION } from "@/lib/github-connect-core";
 import { liveAudience, notifyLive } from "@/lib/realtime-server";
 
 
@@ -39,6 +40,7 @@ export async function GET(_req: Request, context: RouteContext) {
 
     const project = await prisma.project.findFirst({
       where: projectAccessWhereForProject(id, user.id),
+      omit: OMIT_GITHUB_CONNECTION,
       include: {
         notes: {
           where: { deletedAt: null },
@@ -115,7 +117,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       if (!canEditProjectContent(access)) {
         return NextResponse.json(unauthorizedProjectResponse("change the priority"), { status: 403 });
       }
-      const project = await prisma.project.update({ where: { id }, data: { priority: body.priority } });
+      const project = await prisma.project.update({ where: { id }, omit: OMIT_GITHUB_CONNECTION, data: { priority: body.priority } });
       return NextResponse.json(project);
     }
 
@@ -142,7 +144,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     refreshCalendarFeeds({ projectIds: [id] });
     notifyLive({ projectIds: [id] });
 
-    const project = await prisma.project.findUnique({ where: { id } });
+    const project = await prisma.project.findUnique({ where: { id }, omit: OMIT_GITHUB_CONNECTION });
     return NextResponse.json(project);
   } catch (error) {
     console.error("PATCH /api/projects/[id] error:", error);

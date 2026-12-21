@@ -27,6 +27,9 @@ export function readGithubChoices(value: unknown): GithubRepositoryChoice[] {
   });
 }
 
+/** Left out of a project's answers to the browser: how the server opens its repository, which no page needs. */
+export const OMIT_GITHUB_CONNECTION = { githubInstallationId: true, githubRepositoryId: true } as const;
+
 /** One trip to GitHub, remembered in a cookie that only /api/github reads. */
 export type GithubTrip = {
   /** Which of GitHub's pages the browser went to: the person's account, or installing the app. */
@@ -55,7 +58,7 @@ export function readGithubTrip(cookie: string | undefined): GithubTrip | null {
   return null;
 }
 
-/** How a trip to GitHub ended, in the project page's address (`?github=`). */
+/** How a trip to GitHub ended, in the address it comes back to (`?github=`): the project's page, or the Projects page. */
 const ARRIVALS = {
   /** The picker opens by itself, so there's nothing to say. */
   choose: "",
@@ -63,6 +66,8 @@ const ARRIVALS = {
   requested: "GitHub asked the organization's owners to approve AI Multi. Connect again once they have.",
   busy: "That's a lot of tries in a short time. Wait a few minutes, then connect again.",
   failed: "Connecting to GitHub didn't work. Try again.",
+  /** Not from a project here: the app was installed, or its repositories changed, on GitHub's own pages. */
+  installed: "GitHub saved the repositories AI Multi can open. To use one, open a project and connect it.",
 } as const;
 
 export type GithubArrival = keyof typeof ARRIVALS;
@@ -71,6 +76,7 @@ export function readGithubArrival(value: unknown): GithubArrival | null {
   return typeof value === "string" && Object.hasOwn(ARRIVALS, value) ? (value as GithubArrival) : null;
 }
 
-export function describeGithubArrival(arrival: GithubArrival) {
-  return ARRIVALS[arrival];
+/** What to say about it, or "" when there's nothing to say. */
+export function describeGithubArrival(arrival: GithubArrival | null): string {
+  return arrival ? ARRIVALS[arrival] : "";
 }
