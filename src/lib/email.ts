@@ -12,11 +12,10 @@ import {
 import {
   emailVerificationEmail,
   feedbackEmail,
-  newAccountEmail,
   passwordResetEmail,
   projectInvitationEmail,
+  signupSummaryEmail,
   type EmailContent,
-  type NewAccountMethod,
 } from "@/lib/email-templates";
 import { prisma } from "@/lib/prisma";
 
@@ -180,29 +179,21 @@ export async function sendPasswordResetEmail({ to, resetUrl }: PasswordResetEmai
   });
 }
 
-/** Tells one of the app's admins that someone made an account, with a link to them on the Users page (#429). */
-export async function sendNewAccountEmail({
+/** How many people signed up in a week, to one of the app's admins, with a link to the Users page (#699). */
+export async function sendSignupSummaryEmail({
   to,
-  userId,
-  name,
-  username,
-  email,
-  method,
-  fallbackOrigin,
+  signups,
+  weekStart,
 }: {
   to: string;
-  userId: string;
-  name: string | null;
-  username: string | null;
-  email: string;
-  method: NewAccountMethod;
-  fallbackOrigin?: string;
+  signups: number;
+  weekStart: Date;
 }): Promise<EmailDeliveryResult> {
   return sendEmail({
     to,
-    content: newAccountEmail({ name, username, email, method, userUrl: `${getAppBaseUrl(fallbackOrigin)}/users/${encodeURIComponent(userId)}` }),
-    successMessage: "New account email sent.",
-    failureMessage: "The new account email could not be sent.",
+    content: signupSummaryEmail({ signups, weekStart, usersUrl: `${getAppBaseUrl()}/users` }),
+    successMessage: "Sign-up summary sent.",
+    failureMessage: "The sign-up summary could not be sent.",
     disabledMessage: "Email sending is not configured.",
   });
 }

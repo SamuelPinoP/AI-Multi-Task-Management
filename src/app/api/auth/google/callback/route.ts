@@ -1,4 +1,4 @@
-import { after, NextResponse, type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { createSessionRecord, getSafeRedirectPath, getSessionCookieOptions, getSessionUser, SESSION_COOKIE_NAME, signedInBeforeCookie } from "@/lib/auth";
 import { authPageHref } from "@/lib/auth-links";
 import {
@@ -11,7 +11,6 @@ import {
   verifyGoogleSignIn,
 } from "@/lib/google-auth";
 import { leaveGuestWorkspace } from "@/lib/guest-upgrade";
-import { alertAdminsOfNewAccount } from "@/lib/new-account-alert";
 import { clientIpFrom } from "@/lib/rate-limit-core";
 
 /**
@@ -55,11 +54,6 @@ export async function GET(request: NextRequest) {
   const { token, cookieExpiresAt } = await createSessionRecord(account.userId, { method: "GOOGLE", newAccount: account.created });
   // Logging in to an existing account leaves the guest workspace behind (#544).
   await leaveGuestWorkspace(current, account.userId);
-  if (account.created) {
-    // The owner hears about it once the response is on its way (#429). Google accounts start without a username.
-    const { identity } = verified;
-    after(() => alertAdminsOfNewAccount({ id: account.userId, name: identity.name, username: null, email: identity.email }, "google", url.origin));
-  }
   const response = finish(next);
   response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(cookieExpiresAt));
   response.cookies.set(...signedInBeforeCookie());
