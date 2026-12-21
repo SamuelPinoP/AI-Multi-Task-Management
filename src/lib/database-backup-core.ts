@@ -9,14 +9,18 @@ export const BACKUP_MIN_INTERVAL_MS = 20 * 60 * 60 * 1000;
 
 /**
  * Tables left out of backups: Prisma's own migration log (restores start from
- * `prisma migrate deploy`), and short-lived secrets that are useless after a
- * restore (login sessions, password reset tokens, pending upload slots).
+ * `prisma migrate deploy`), short-lived secrets that are useless after a
+ * restore (login sessions, password reset tokens, pending upload slots), and the
+ * Android app's records of what changed (#688): the database's triggers write
+ * some as the restore adds rows, and the restore makes every phone read
+ * everything again.
  */
 export const BACKUP_EXCLUDED_TABLES = new Set([
   "_prisma_migrations",
   "Session",
   "PasswordResetToken",
   "ProjectChatAttachmentUpload",
+  "SyncRecord",
 ]);
 
 export type DatabaseBackup = {

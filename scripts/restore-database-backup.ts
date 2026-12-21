@@ -7,7 +7,8 @@
 //
 // It refuses to write into a database that already has rows, and stops if the
 // backup was made with migrations the target doesn't have (--force-schema skips
-// that check). Login sessions aren't in backups, so everyone logs in again.
+// that check). Login sessions aren't in backups, so everyone logs in again, and the
+// Android app's phones read everything again at their next sync.
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -88,6 +89,13 @@ async function main() {
       // Postgres converts the JSON back to each column's type (dates, enums, ...).
       await client.query(`INSERT INTO ${quoteTable(table)} SELECT * FROM json_populate_recordset(NULL::${quoteTable(table)}, $1::json)`, [JSON.stringify(rows)]);
       console.log(`  ${table}: ${rows.length} rows`);
+    }
+
+    // The Android app's phones (#688) have cursors past what the backup has, so nothing would tell them what it
+    // lost. A change of access for everyone makes each phone read everything again and drop what isn't here.
+    if (existingTables.has("SyncRecord")) {
+      const phones = await client.query(`INSERT INTO "SyncRecord" ("kind", "itemId", "userId", "at") SELECT 'access', 'restore', "id", now() AT TIME ZONE 'utc' FROM "User"`);
+      console.log(`  SyncRecord: the phones of ${phones.rowCount} people read everything again`);
     }
 
     // Inserting rows doesn't move a column's sequence, so the next task would take number 1 again (#486).
