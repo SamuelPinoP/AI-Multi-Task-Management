@@ -325,6 +325,8 @@ test("the metadata names every endpoint, PKCE S256 only, and the MCP endpoint's 
   assert.deepEqual(server.token_endpoint_auth_methods_supported, ["none", "client_secret_post", "client_secret_basic"]);
   assert.equal(server.authorization_response_iss_parameter_supported, true);
   assert.equal(server.client_id_metadata_document_supported, true);
+  // The Android app's Create account (#725): sign-up for someone signed out.
+  assert.deepEqual(server.prompt_values_supported, ["create"]);
 
   assert.deepEqual(protectedResourceMetadata(ORIGIN), {
     resource: RESOURCE,

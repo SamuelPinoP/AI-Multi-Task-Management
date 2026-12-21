@@ -48,10 +48,11 @@ export type OAuthStore = {
   claimCode(codeHash: string, now: Date): Promise<boolean>;
   /**
    * Joins the app's grant for this account with the code's scopes, or starts one, and adds this
-   * device's refresh token. The grant is recorded on the code, so a second use can revoke it.
+   * device's refresh token. The grant is recorded on the code, so a second use can revoke it. The
+   * Android app's Google sign-in (#725) connects without a code (null).
    */
   connect(input: {
-    codeHash: string;
+    codeHash: string | null;
     userId: string;
     clientId: string;
     clientName: string;
@@ -84,7 +85,7 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
         ? (await tx.mcpGrant.update({ where: { id: existing.id }, data: { clientName, clientAddress, scopes: union(existing.scopes, scopes) }, select: { id: true } })).id
         : (await tx.mcpGrant.create({ data: { userId, clientId, clientName, clientAddress, scopes, createdAt: now }, select: { id: true } })).id;
       await tx.mcpRefreshToken.create({ data: { ...refreshToken, grantId, createdAt: now } });
-      await tx.mcpAuthorizationCode.update({ where: { codeHash }, data: { grantId } });
+      if (codeHash) await tx.mcpAuthorizationCode.update({ where: { codeHash }, data: { grantId } });
       return { grantId };
     }, TRANSACTION_OPTIONS);
 

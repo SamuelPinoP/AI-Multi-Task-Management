@@ -13,8 +13,9 @@ export const BACKUP_MIN_INTERVAL_MS = 20 * 60 * 60 * 1000;
  * restore (login sessions, password reset tokens, pending upload slots), the
  * Android app's records of what changed (#688): the database's triggers write
  * some as the restore adds rows, and the restore makes every phone read
- * everything again; and where phones' push messages go (#689), which each phone
- * sends again with its next sync.
+ * everything again; where phones' push messages go (#689), which each phone
+ * sends again with its next sync; and the nonces of Google sign-ins from the
+ * app (#725), which last minutes.
  */
 export const BACKUP_EXCLUDED_TABLES = new Set([
   "_prisma_migrations",
@@ -23,6 +24,7 @@ export const BACKUP_EXCLUDED_TABLES = new Set([
   "ProjectChatAttachmentUpload",
   "SyncRecord",
   "PhonePush",
+  "GoogleSignInNonce",
 ]);
 
 export type DatabaseBackup = {

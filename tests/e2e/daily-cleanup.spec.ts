@@ -192,6 +192,11 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       );
     }
 
+    // The Android app's Google sign-in nonces (#725): one that expired goes, one still valid stays.
+    for (const [name, expiresInMinutes] of [["expired-nonce", -1], ["live-nonce", 4]] as const) {
+      await sql(`INSERT INTO "GoogleSignInNonce" ("nonceHash", "expiresAt") VALUES ($1, ${UTC_NOW} + make_interval(mins => $2))`, [id(name), expiresInMinutes]);
+    }
+
     const response = await request.get("/api/cron/cleanup");
     expect(response.ok(), await response.text()).toBe(true);
     const result = (await response.json()) as Record<string, number>;
@@ -217,6 +222,9 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     expect(result.mcpCodes).toBeGreaterThanOrEqual(1);
     expect(await exists("McpAuthorizationCode", "id", id("old-code"))).toBe(false);
     expect(await exists("McpAuthorizationCode", "id", id("recent-code"))).toBe(true);
+    expect(result.googleSignInNonces).toBeGreaterThanOrEqual(1);
+    expect(await exists("GoogleSignInNonce", "nonceHash", id("expired-nonce"))).toBe(false);
+    expect(await exists("GoogleSignInNonce", "nonceHash", id("live-nonce"))).toBe(true);
     expect(result.mcpRefreshTokens).toBeGreaterThanOrEqual(1);
     expect(await exists("McpRefreshToken", "id", id("expired-refresh-token"))).toBe(false);
     expect(await exists("McpRefreshToken", "id", id("live-refresh-token"))).toBe(true);

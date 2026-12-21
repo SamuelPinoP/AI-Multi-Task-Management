@@ -94,6 +94,8 @@ export default defineConfig({
           GOOGLE_CLIENT_ID: "e2e-client.apps.googleusercontent.com",
           GOOGLE_CLIENT_SECRET: "e2e-client-secret",
           GOOGLE_OAUTH_URL: googleStubUrl,
+          // The app's Android client in the stand-in's project (#725), as tests/e2e/google-stub.ts names it in ID tokens.
+          GOOGLE_ANDROID_CLIENT_IDS: "e2e-android.apps.googleusercontent.com",
           // The AI assistant answers by the fake provider's rules (#307): no test calls a real model.
           AI_PROVIDER: "fake",
           GEMINI_API_KEY: "",

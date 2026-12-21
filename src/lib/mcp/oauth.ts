@@ -409,6 +409,8 @@ export function authorizationServerMetadata(origin: string) {
     code_challenge_methods_supported: ["S256"],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: true,
+    // OpenID Connect's account creation: the consent link's prompt=create opens sign-up for someone signed out (#725).
+    prompt_values_supported: ["create"],
   };
 }
 

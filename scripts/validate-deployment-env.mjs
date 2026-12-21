@@ -136,6 +136,16 @@ if (Boolean(googleClientId) !== Boolean(googleClientSecret)) {
 } else if (googleClientId && !googleClientId.endsWith(".apps.googleusercontent.com")) {
   errors.push("GOOGLE_CLIENT_ID should end in .apps.googleusercontent.com. Copy the Client ID again from the Google Cloud OAuth client.");
 }
+// The Android app's Google sign-in (#725): its Android OAuth clients, one per build, in the same project as GOOGLE_CLIENT_ID.
+const googleAndroidClientIds = (cleanEnvValue("GOOGLE_ANDROID_CLIENT_IDS") ?? "")
+  .split(",")
+  .map((id) => id.trim())
+  .filter(Boolean);
+if (googleAndroidClientIds.some((id) => !id.endsWith(".apps.googleusercontent.com"))) {
+  errors.push("GOOGLE_ANDROID_CLIENT_IDS should list client IDs ending in .apps.googleusercontent.com, separated by commas. Copy them from the Android OAuth clients in Google Cloud.");
+} else if (googleAndroidClientIds.length > 0 && (!googleClientId || cleanEnvValue("MOBILE_APP_ENABLED") !== "true")) {
+  warnings.push("GOOGLE_ANDROID_CLIENT_IDS is set, but the Android app's Google sign-in also needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and MOBILE_APP_ENABLED=\"true\", so the app won't offer it.");
+}
 if (isVercelProductionEnvironment() && cleanEnvValue("GOOGLE_OAUTH_URL")) {
   errors.push("GOOGLE_OAUTH_URL is only for tests. Remove it from Production; the app talks to Google itself.");
 }

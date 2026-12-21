@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { ConsentCard, ConsentProblem, GuestConsentCard } from "@/components/oauth/consent-card";
-import { requirePageUser } from "@/lib/auth";
+import { getSessionUser, requirePageUser } from "@/lib/auth";
+import { authPageHref } from "@/lib/auth-links";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
 import { appTile, knownApp } from "@/lib/mcp/connect";
 import { isSignInEnabled, oauthOrigin } from "@/lib/mcp/oauth";
-import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
+import { asksToCreateAccount, OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { oauthServer } from "@/lib/mcp/oauth-routes";
 import { MOBILE_APP_TILE } from "@/lib/mobile/app";
 import { clientIpFrom } from "@/lib/rate-limit-core";
@@ -33,12 +34,15 @@ function toSearchParams(values: SearchParams) {
  * is confirmed first (requirePageUser). A link that's wrong about the app itself shows why; any
  * other mistake goes back to the app as an OAuth error. The Android app (#687) connects here too,
  * described in its own words. Off unless MCP_ENABLED or MOBILE_APP_ENABLED is "true", and an app
- * whose own switch is off is told so.
+ * whose own switch is off is told so. A link with prompt=create (the app's Create account, #725)
+ * sends someone signed out to sign-up instead of log-in.
  */
 export default async function AuthorizePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   if (!isSignInEnabled(process.env)) notFound();
-  const user = await requirePageUser();
   const params = toSearchParams(await searchParams);
+  // src/proxy.ts sends a browser without a session cookie; this is one whose session has ended.
+  if (asksToCreateAccount(params) && !(await getSessionUser())) redirect(authPageHref("signup", { next: `${OAUTH_PATHS.authorize}?${params}` }));
+  const user = await requirePageUser();
   const requestHeaders = await headers();
   const consent = await oauthServer.prepareConsent(params, {
     origin: oauthOrigin(process.env, requestHeaders),

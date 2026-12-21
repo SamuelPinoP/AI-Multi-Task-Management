@@ -1003,6 +1003,18 @@ model PhonePush {
   grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
 }
 
+/// A nonce for one Google sign-in from the Android app (#725): the app asks for it, Google writes it into the ID token,
+/// and signing in with that token uses it up, so a token can't be used twice. Only its SHA-256 is stored. It lasts
+/// NONCE_SECONDS; the daily cleanup deletes those that expired unused.
+model GoogleSignInNonce {
+  /// SHA-256 of the nonce (hex).
+  nonceHash String   @id
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
 /// How many emails the app sent, or failed to send, in each hour, for the free-tier usage page (#286):
 /// Gmail allows about 500 a day. One row per hour that had email; the daily cleanup deletes old rows.
 model EmailHourlyCount {

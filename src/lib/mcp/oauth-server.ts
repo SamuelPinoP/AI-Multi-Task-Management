@@ -57,6 +57,7 @@ import {
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { mayConnectApps, type AccountCheck, type OAuthStore } from "@/lib/mcp/oauth-store";
 import { MOBILE_APP_NAME } from "@/lib/mobile/app";
+import { googleSignInMetadata } from "@/lib/mobile/google-sign-in-core";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { clientIpFrom, RATE_LIMITS, tooManyAttemptsMessage, type RateLimitRule } from "@/lib/rate-limit-core";
 import { fromThisSite } from "@/lib/same-site";
@@ -64,7 +65,7 @@ import { actsForAnotherUser } from "@/lib/session-watch-core";
 import { sessionEndsAt } from "@/lib/session-lifetime";
 
 type Env = Record<string, string | undefined>;
-type RateLimit = (rule: RateLimitRule, identifier: string | null) => Promise<{ allowed: boolean; retryAfterSeconds: number }>;
+export type RateLimit = (rule: RateLimitRule, identifier: string | null) => Promise<{ allowed: boolean; retryAfterSeconds: number }>;
 
 export type OAuthServerDeps = {
   env: Env;
@@ -90,7 +91,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
   "Access-Control-Max-Age": "86400",
 };
-const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
+export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 const MAX_BODY_BYTES = 16 * 1024;
 
 const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
@@ -107,13 +108,13 @@ export function preflight() {
 const seeOther = (location: string) => new Response(null, { status: 303, headers: { Location: location, ...NO_STORE } });
 
 /** The one value of a form field: null when it's missing, undefined when it's there twice. */
-function one(form: URLSearchParams, name: string) {
+export function one(form: URLSearchParams, name: string) {
   const values = form.getAll(name);
   return values.length > 1 ? undefined : (values[0] ?? null);
 }
 
 /** A form body (RFC 6749 sends every token request as one), or null when it's something else or too big. */
-async function readForm(request: Request) {
+export async function readForm(request: Request) {
   if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers.get("content-type") ?? "")) return null;
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
   const text = await request.text().catch(() => null);
@@ -129,9 +130,9 @@ function decodeBasicPart(value: string) {
   }
 }
 
-type ClientCredentials = { clientId: string; secret: string | null; basic: boolean };
+export type ClientCredentials = { clientId: string; secret: string | null; basic: boolean };
 
-function readClientCredentials(request: Request, form: URLSearchParams): ClientCredentials | { problem: string } {
+export function readClientCredentials(request: Request, form: URLSearchParams): ClientCredentials | { problem: string } {
   const formId = one(form, "client_id");
   const formSecret = one(form, "client_secret");
   if (formId === undefined || formSecret === undefined) return { problem: "Send client_id and client_secret once each." };
@@ -150,26 +151,100 @@ function readClientCredentials(request: Request, form: URLSearchParams): ClientC
   return { clientId: formId, secret: formSecret || null, basic: false };
 }
 
+/**
+ * Counts the request against each limit in turn, narrowest first. The first one that's used up
+ * answers 429, and the wider ones after it don't count the request, so a device or an account
+ * over its own limit can't go on using up its app's share (#562).
+ */
+export async function firstLimitReached(rateLimit: RateLimit, limits: Array<[RateLimitRule, string | null]>) {
+  for (const [rule, identifier] of limits) {
+    const result = await rateLimit(rule, identifier);
+    if (!result.allowed) return tooManyRequests(result.retryAfterSeconds);
+  }
+  return null;
+}
+
+/** The answer to a request over a limit: 429, with when to try again. */
+export function tooManyRequests(retryAfterSeconds: number) {
+  return oauthError("temporarily_unavailable", tooManyAttemptsMessage("sign-in requests", retryAfterSeconds), 429, {
+    "Retry-After": String(retryAfterSeconds),
+  });
+}
+
+/**
+ * Checks who's calling the token or revoke endpoint. Apps that registered with a secret must send
+ * it; apps with a metadata document, and apps that registered without one, are public: what
+ * proves them is the code's PKCE secret or the refresh token itself.
+ */
+export async function authenticateClient(store: Pick<OAuthStore, "findClient">, credentials: ClientCredentials): Promise<Response | null> {
+  const refuse = (description: string) =>
+    oauthError("invalid_client", description, 401, credentials.basic ? { "WWW-Authenticate": 'Basic realm="AI Multi"' } : {});
+  if (clientMetadataUrl(credentials.clientId)) {
+    return credentials.secret ? refuse("An app with a metadata document can't use a client secret.") : null;
+  }
+  const client = credentials.clientId.startsWith(CLIENT_ID_PREFIX) ? await store.findClient(credentials.clientId) : null;
+  if (!client) return refuse("AI Multi doesn't know this client. Register it again.");
+  if (!client.secretHash) return credentials.secret ? refuse("This client registered without a secret.") : null;
+  if (!credentials.secret || !sameText(hashSecret(credentials.secret), client.secretHash)) return refuse("The client secret is wrong.");
+  return null;
+}
+
+function tokenResponse(
+  secret: string,
+  claims: { userId: string; grantId: string; clientId: string; scopes: string[]; resource: string },
+  refreshToken: string,
+  at: Date,
+) {
+  return Response.json(
+    {
+      access_token: mintAccessToken(claims, { secret, now: at }),
+      token_type: "Bearer",
+      expires_in: ACCESS_TOKEN_SECONDS,
+      refresh_token: refreshToken,
+      scope: grantedScope(claims.scopes),
+    },
+    { headers: { ...CORS_HEADERS, ...NO_STORE } },
+  );
+}
+
+/**
+ * Connects a device: joins the app's grant for this account (one per app and account), or starts
+ * one, gives the device a refresh token, and answers as the token endpoint does. Trading a consent
+ * code does this, and so does the Android app's Google sign-in (#725), which has no code.
+ */
+export async function connectDevice(
+  store: Pick<OAuthStore, "connect">,
+  {
+    secret,
+    at,
+    codeHash,
+    userId,
+    clientId,
+    clientName,
+    clientAddress,
+    scopes,
+    resource,
+  }: { secret: string; at: Date; codeHash: string | null; userId: string; clientId: string; clientName: string; clientAddress: string; scopes: string[]; resource: string },
+) {
+  const refresh = newRefreshToken();
+  const { grantId } = await store.connect({
+    codeHash,
+    userId,
+    clientId,
+    clientName,
+    clientAddress,
+    scopes,
+    refreshToken: { id: refresh.id, tokenHash: hashSecret(refresh.secret), scopes, resource, expiresAt: sessionEndsAt(at, at) },
+    now: at,
+  });
+  return tokenResponse(secret, { userId, grantId, clientId, scopes, resource }, refresh.token, at);
+}
+
 export function createOAuthServer(deps: OAuthServerDeps) {
   const { env, store } = deps;
   const now = deps.now ?? (() => new Date());
 
-  /**
-   * Counts the request against each limit in turn, narrowest first. The first one that's used up
-   * answers 429, and the wider ones after it don't count the request, so a device or an account
-   * over its own limit can't go on using up its app's share (#562).
-   */
-  async function overLimit(limits: Array<[RateLimitRule, string | null]>) {
-    for (const [rule, identifier] of limits) {
-      const result = await deps.rateLimit(rule, identifier);
-      if (!result.allowed) {
-        return oauthError("temporarily_unavailable", tooManyAttemptsMessage("sign-in requests", result.retryAfterSeconds), 429, {
-          "Retry-After": String(result.retryAfterSeconds),
-        });
-      }
-    }
-    return null;
-  }
+  const overLimit = (limits: Array<[RateLimitRule, string | null]>) => firstLimitReached(deps.rateLimit, limits);
 
   /**
    * Every request counts against its network. A client ID is public, so a request counts against
@@ -179,41 +254,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
    */
   const networkLimit = (request: Request): Array<[RateLimitRule, string | null]> => [[RATE_LIMITS.oauthIp, clientIpFrom(request.headers)]];
 
-  /**
-   * Checks who's calling the token or revoke endpoint. Apps that registered with a secret must send
-   * it; apps with a metadata document, and apps that registered without one, are public: what
-   * proves them is the code's PKCE secret or the refresh token itself.
-   */
-  async function authenticate(credentials: ClientCredentials): Promise<Response | null> {
-    const refuse = (description: string) =>
-      oauthError("invalid_client", description, 401, credentials.basic ? { "WWW-Authenticate": 'Basic realm="AI Multi"' } : {});
-    if (clientMetadataUrl(credentials.clientId)) {
-      return credentials.secret ? refuse("An app with a metadata document can't use a client secret.") : null;
-    }
-    const client = credentials.clientId.startsWith(CLIENT_ID_PREFIX) ? await store.findClient(credentials.clientId) : null;
-    if (!client) return refuse("AI Multi doesn't know this client. Register it again.");
-    if (!client.secretHash) return credentials.secret ? refuse("This client registered without a secret.") : null;
-    if (!credentials.secret || !sameText(hashSecret(credentials.secret), client.secretHash)) return refuse("The client secret is wrong.");
-    return null;
-  }
-
-  function tokenResponse(
-    secret: string,
-    claims: { userId: string; grantId: string; clientId: string; scopes: string[]; resource: string },
-    refreshToken: string,
-    at: Date,
-  ) {
-    return Response.json(
-      {
-        access_token: mintAccessToken(claims, { secret, now: at }),
-        token_type: "Bearer",
-        expires_in: ACCESS_TOKEN_SECONDS,
-        refresh_token: refreshToken,
-        scope: grantedScope(claims.scopes),
-      },
-      { headers: { ...CORS_HEADERS, ...NO_STORE } },
-    );
-  }
+  const authenticate = (credentials: ClientCredentials) => authenticateClient(store, credentials);
 
   async function exchangeCode(form: URLSearchParams, clientId: string, secret: string) {
     const at = now();
@@ -251,18 +292,17 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     if (limited) return limited;
     if (!(await store.claimCode(codeHash, at))) return oauthError("invalid_grant", "The code was already used. Connect the app again.");
 
-    const refresh = newRefreshToken();
-    const { grantId } = await store.connect({
+    return connectDevice(store, {
+      secret,
+      at,
       codeHash,
       userId: stored.userId,
       clientId,
       clientName: stored.clientName,
       clientAddress: stored.clientAddress,
       scopes: stored.scopes,
-      refreshToken: { id: refresh.id, tokenHash: hashSecret(refresh.secret), scopes: stored.scopes, resource: stored.resource, expiresAt: sessionEndsAt(at, at) },
-      now: at,
+      resource: stored.resource,
     });
-    return tokenResponse(secret, { userId: stored.userId, grantId, clientId, scopes: stored.scopes, resource: stored.resource }, refresh.token, at);
   }
 
   async function refresh(form: URLSearchParams, clientId: string, secret: string) {
@@ -361,11 +401,11 @@ export function createOAuthServer(deps: OAuthServerDeps) {
   }
 
   return {
-    /** RFC 8414 metadata, which the Android app reads too. */
+    /** RFC 8414 metadata, which the Android app reads too: with its Google sign-in when that's on (#725). */
     authorizationServerMetadata(request: Request) {
       if (!isSignInEnabled(env)) return notFound();
       const origin = oauthOrigin(env, request.headers, request.url);
-      return Response.json(authorizationServerMetadata(origin), { headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=3600" } });
+      return Response.json({ ...authorizationServerMetadata(origin), ...googleSignInMetadata(env, origin) }, { headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=3600" } });
     },
 
     /** RFC 9728 metadata for /api/mcp. */

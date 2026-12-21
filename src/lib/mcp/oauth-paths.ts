@@ -13,3 +13,12 @@ export const OAUTH_PATHS = {
   authorizationServerMetadata: "/.well-known/oauth-authorization-server",
   protectedResourceMetadata: "/.well-known/oauth-protected-resource",
 } as const;
+
+/**
+ * Whether a consent link asks to create an account (prompt=create, from OpenID Connect's
+ * "Initiating User Registration"): the Android app's Create account button (#725). Someone signed
+ * out then goes to sign-up instead of log-in, and comes back to the consent page.
+ */
+export function asksToCreateAccount(params: URLSearchParams) {
+  return params.getAll("prompt").some((prompt) => prompt.split(" ").includes("create"));
+}
