@@ -28,23 +28,21 @@ function logo(scale = 1) {
   return scale === 1 ? drawing : `<g transform="translate(24 24) scale(${scale}) translate(-24 -24)">${drawing}</g>`;
 }
 
-// A size makes sharp draw the SVG at the size it's asked for, not at 48 px and then enlarge it.
-const svg = (body, size) =>
-  `<svg xmlns="http://www.w3.org/2000/svg"${size ? ` width="${size}" height="${size}"` : ""} viewBox="0 0 48 48">${body}</svg>`;
+const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${body}</svg>`;
 
 // The rounded tile, as the app draws it (src/components/brand/logo-mark.tsx).
-const rounded = (size) => svg(`<rect width="48" height="48" rx="12" fill="${seafoam}" />${logo()}`, size);
+const rounded = svg(`<rect width="48" height="48" rx="12" fill="${seafoam}" />${logo()}`);
 // Maskable icons are cropped to a shape of the platform's choosing and must keep
 // everything inside the central circle (80% of the width). The heads reach 37%
 // of the width from the middle on the tile; at 0.8 they reach 30%.
-const maskable = (size) => svg(`<rect width="48" height="48" fill="${seafoam}" />${logo(0.8)}`, size);
+const maskable = svg(`<rect width="48" height="48" fill="${seafoam}" />${logo(0.8)}`);
 // iOS rounds the corners itself and shows transparency as black.
-const square = (size) => svg(`<rect width="48" height="48" fill="${seafoam}" />${logo()}`, size);
+const square = svg(`<rect width="48" height="48" fill="${seafoam}" />${logo()}`);
 // Push notifications' badge (#401). Android keeps only its alpha channel, so a tile
 // would show as a blank square: it's the white logo alone, filling the 24 dp icon.
-const badge = (size) => svg(logo(1.3), size);
+const badge = svg(logo(1.3));
 
-const png = (draw, size) => sharp(Buffer.from(draw(size))).resize(size, size).png({ compressionLevel: 9 }).toBuffer();
+const png = (source, size) => sharp(Buffer.from(source)).resize(size, size).png({ compressionLevel: 9 }).toBuffer();
 
 /** A .ico file holding PNG images, which every current browser reads. */
 function ico(images) {
@@ -67,7 +65,7 @@ function ico(images) {
 }
 
 const outputs = [
-  ["public/icons/icon.svg", `${rounded()}\n`],
+  ["public/icons/icon.svg", `${rounded}\n`],
   ["public/icons/icon-192.png", await png(rounded, 192)],
   ["public/icons/icon-512.png", await png(rounded, 512)],
   ["public/icons/maskable-512.png", await png(maskable, 512)],
