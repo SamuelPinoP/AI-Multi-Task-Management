@@ -1,43 +1,50 @@
-// Draws the app's icons from the AI Multi mark (DES-07, #292): the installable
-// app's icons and the browser tab's icon.svg in public/icons (linked from
+// Draws the app's icons from the AI Multi logo (#716): the installable app's
+// icons and the browser tab's icon.svg in public/icons (linked from
 // src/app/layout.tsx), and src/app/favicon.ico for browsers without SVG icons.
 // Run `node scripts/generate-app-icons.mjs` after changing the artwork; the
 // files are committed. sharp comes with Next.js.
 //
-// The paths are the mark's from src/lib/brand.ts, copied because a script
-// can't import TypeScript; src/lib/brand.test.ts checks that they still match.
+// The arrow, the hub, the turns and the colors are the logo's from
+// src/lib/brand.ts, copied because a script can't import TypeScript;
+// src/lib/brand.test.ts checks that they still match.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 
 const root = process.cwd();
-const teal = "#0a6f68";
-const letters = "M8 35 L15.5 13 L23 35 M26.5 35 V13 L33.25 25 L40 13 V35";
-const spark = "M15.5 23.2 Q16.1 27 19.8 27.6 Q16.1 28.2 15.5 32 Q14.9 28.2 11.2 27.6 Q14.9 27 15.5 23.2 Z";
+const seafoam = "#3ea590";
+const ink = "#ffffff";
+const arrow =
+  "M39.80 30.06L30.98 30.06A27.06 27.06 0 0 0 11.52 38.32L9.54 31.45L4.17 53.90L24.94 46.32L18.01 44.59A18.04 18.04 0 0 1 30.98 39.08L40.92 39.08A14.20 14.20 0 0 1 45.62 36.49Z";
+const hub = "M39 50A11 11 0 1 0 61 50A11 11 0 1 0 39 50Z";
+const turns = [0, 72, 144, 216, 288];
+// The logo's 100 x 100 grid on the 48 x 48 tile, as LogoMark draws it.
+const onTile = "translate(24 24) scale(0.3877) translate(-50 -50)";
 
-/** The letters and the spark on the 48 x 48 grid, scaled around the center. */
-function glyph(scale = 1) {
-  return (
-    `<g transform="translate(24 24) scale(${scale}) translate(-24 -24)">` +
-    `<path d="${letters}" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />` +
-    `<path d="${spark}" fill="#ffffff" /></g>`
-  );
+/** The five arrows and the hub, at the tile's size times `scale`, around the middle. */
+function logo(scale = 1) {
+  const arrows = turns.map((turn) => `<path transform="rotate(${turn} 50 50)" d="${arrow}" />`).join("");
+  const drawing = `<g transform="${onTile}" fill="${ink}">${arrows}<path d="${hub}" /></g>`;
+  return scale === 1 ? drawing : `<g transform="translate(24 24) scale(${scale}) translate(-24 -24)">${drawing}</g>`;
 }
 
-const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${body}</svg>`;
+// A size makes sharp draw the SVG at the size it's asked for, not at 48 px and then enlarge it.
+const svg = (body, size) =>
+  `<svg xmlns="http://www.w3.org/2000/svg"${size ? ` width="${size}" height="${size}"` : ""} viewBox="0 0 48 48">${body}</svg>`;
 
 // The rounded tile, as the app draws it (src/components/brand/logo-mark.tsx).
-const rounded = svg(`<rect width="48" height="48" rx="12" fill="${teal}" />${glyph()}`);
+const rounded = (size) => svg(`<rect width="48" height="48" rx="12" fill="${seafoam}" />${logo()}`, size);
 // Maskable icons are cropped to a shape of the platform's choosing and must keep
-// everything inside the central circle (80% of the width), so the glyph shrinks.
-const maskable = svg(`<rect width="48" height="48" fill="${teal}" />${glyph(0.8)}`);
+// everything inside the central circle (80% of the width). The heads reach 37%
+// of the width from the middle on the tile; at 0.8 they reach 30%.
+const maskable = (size) => svg(`<rect width="48" height="48" fill="${seafoam}" />${logo(0.8)}`, size);
 // iOS rounds the corners itself and shows transparency as black.
-const square = svg(`<rect width="48" height="48" fill="${teal}" />${glyph()}`);
+const square = (size) => svg(`<rect width="48" height="48" fill="${seafoam}" />${logo()}`, size);
 // Push notifications' badge (#401). Android keeps only its alpha channel, so a tile
-// would show as a blank square: it's the white mark alone, filling the 24 dp icon.
-const badge = svg(glyph(1.2));
+// would show as a blank square: it's the white logo alone, filling the 24 dp icon.
+const badge = (size) => svg(logo(1.3), size);
 
-const png = (source, size) => sharp(Buffer.from(source)).resize(size, size).png({ compressionLevel: 9 }).toBuffer();
+const png = (draw, size) => sharp(Buffer.from(draw(size))).resize(size, size).png({ compressionLevel: 9 }).toBuffer();
 
 /** A .ico file holding PNG images, which every current browser reads. */
 function ico(images) {
@@ -60,7 +67,7 @@ function ico(images) {
 }
 
 const outputs = [
-  ["public/icons/icon.svg", `${rounded}\n`],
+  ["public/icons/icon.svg", `${rounded()}\n`],
   ["public/icons/icon-192.png", await png(rounded, 192)],
   ["public/icons/icon-512.png", await png(rounded, 512)],
   ["public/icons/maskable-512.png", await png(maskable, 512)],

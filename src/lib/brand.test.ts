@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 // sharp comes with Next.js, like in scripts/generate-app-icons.mjs.
 import sharp from "sharp";
 import manifest from "../app/manifest";
-import { BRAND_TEAL, LOGO_LETTERS_PATH, LOGO_SPARK_PATH } from "./brand";
+import { LogoMark } from "../components/brand/logo-mark";
+import { BRAND_SEAFOAM, LOGO_ARROW_PATH, LOGO_HUB_PATH, LOGO_INK, LOGO_TILE_TRANSFORM, LOGO_TURNS } from "./brand";
 
 const root = process.cwd();
 const read = (file: string) => readFileSync(path.join(root, file));
@@ -33,7 +36,7 @@ function notificationImage(option: "icon" | "badge") {
   return read(path.join("public", src));
 }
 
-test("push notifications show the app icon, and a white mark on transparent as their badge", async () => {
+test("push notifications show the app icon, and the white arrows and hub on transparent as their badge", async () => {
   assert.equal(pngSize(notificationImage("icon")), "192x192");
   // Android draws the badge from its alpha channel alone, so the colored tile showed
   // as a plain white square (#401). Chrome scales badges to at most 96 px.
@@ -46,7 +49,7 @@ test("push notifications show the app icon, and a white mark on transparent as t
     visible += 1;
     assert.equal(Math.min(data[index], data[index + 1], data[index + 2]), 255, "every visible pixel is white");
   }
-  // The mark covers about a third of the square; a tile would cover nearly all of it.
+  // The logo covers about a third of the square; a tile would cover nearly all of it.
   const share = visible / (96 * 96);
   assert.ok(share > 0.2 && share < 0.6, `${Math.round(share * 100)}% of the badge is visible`);
 });
@@ -68,11 +71,61 @@ test("favicon.ico holds 16, 32 and 48 px PNGs", () => {
   assert.deepEqual(sizes, [16, 32, 48]);
 });
 
-test("the generated icons draw the same mark as the app", () => {
-  for (const file of ["public/icons/icon.svg", "scripts/generate-app-icons.mjs"]) {
-    const text = read(file).toString("utf8");
-    assert.ok(text.includes(LOGO_LETTERS_PATH), `${file}: the letters`);
-    assert.ok(text.includes(LOGO_SPARK_PATH), `${file}: the spark`);
-    assert.ok(text.includes(BRAND_TEAL), `${file}: the teal`);
+/** The tile, the logo's group and its paths, in whatever order a renderer writes their attributes. */
+function shapes(svg: string) {
+  const attributes = (tag = "") => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+  const { width, height, rx, fill } = attributes(svg.match(/<rect\b[^>]*>/)?.[0]);
+  const group = attributes(svg.match(/<g\b[^>]*>/)?.[0]);
+  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => attributes(tag)).map((path) => `${path.transform ?? ""} ${path.d}`);
+  return { tile: { width, height, rx, fill }, logo: { transform: group.transform, fill: group.fill }, paths: paths.sort() };
+}
+
+test("the app and the generated icon.svg draw the same logo: five turned arrows and the hub, white on a seafoam tile", () => {
+  const app = shapes(renderToStaticMarkup(createElement(LogoMark)));
+  assert.deepEqual(app.tile, { width: "48", height: "48", rx: "12", fill: BRAND_SEAFOAM });
+  assert.deepEqual(app.logo, { transform: LOGO_TILE_TRANSFORM, fill: LOGO_INK });
+  const arrows = LOGO_TURNS.map((turn) => `rotate(${turn} 50 50) ${LOGO_ARROW_PATH}`);
+  assert.deepEqual(app.paths, [...arrows, ` ${LOGO_HUB_PATH}`].sort());
+  assert.deepEqual(shapes(read("public/icons/icon.svg").toString("utf8")), app);
+});
+
+test("generate-app-icons.mjs draws the arrow, hub, turns, colors and size of brand.ts", () => {
+  const script = read("scripts/generate-app-icons.mjs").toString("utf8");
+  const values = {
+    arrow: LOGO_ARROW_PATH,
+    hub: LOGO_HUB_PATH,
+    turns: `[${LOGO_TURNS.join(", ")}]`,
+    seafoam: `"${BRAND_SEAFOAM}"`,
+    ink: `"${LOGO_INK}"`,
+    "tile transform": LOGO_TILE_TRANSFORM,
+  };
+  for (const [name, value] of Object.entries(values)) assert.ok(script.includes(value), `the script's ${name}`);
+});
+
+test("white on the seafoam keeps 3:1, the contrast WCAG asks of icons", () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5]
+      .map((start) => parseInt(hex.slice(start, start + 2), 16) / 255)
+      .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (luminance(LOGO_INK) + 0.05) / (luminance(BRAND_SEAFOAM) + 0.05);
+  assert.ok(ratio >= 3, `${ratio.toFixed(2)}:1`);
+});
+
+test("the maskable icon is opaque, and its logo stays inside the safe zone: a circle of 40% of its size", async () => {
+  const icon = sharp(read("public/icons/maskable-512.png"));
+  assert.ok((await icon.stats()).isOpaque, "no transparent corners for a launcher to show");
+  const { data, info } = await icon.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const seafoam = [1, 3, 5].map((start) => parseInt(BRAND_SEAFOAM.slice(start, start + 2), 16));
+  let farthest = 0;
+  for (let y = 0; y < info.height; y += 1) {
+    for (let x = 0; x < info.width; x += 1) {
+      const pixel = (y * info.width + x) * info.channels;
+      const differs = seafoam.some((channel, index) => Math.abs(data[pixel + index] - channel) > 4);
+      if (differs) farthest = Math.max(farthest, Math.hypot(x + 0.5 - info.width / 2, y + 0.5 - info.height / 2));
+    }
   }
+  assert.ok(farthest > 0.25 * info.width, `the logo reaches ${Math.round(farthest)} px from the middle`);
+  assert.ok(farthest <= 0.4 * info.width, `the logo reaches ${Math.round(farthest)} px from the middle`);
 });
