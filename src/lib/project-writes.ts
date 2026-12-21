@@ -48,5 +48,6 @@ export async function createProject(actor: WriteActor, input: ProjectCreateData,
     db,
   );
   // A new project has nothing dated yet, so no calendar feed changes.
-  return { ok: true, value: project, followUp: {} };
+  // Nobody else sees it yet, but the person's phones sync it (#689).
+  return { ok: true, value: project, followUp: { live: { userIds: [actor.id] } } };
 }

@@ -5,6 +5,7 @@ import { editableTaskWhere } from "@/lib/goals";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -30,6 +31,8 @@ export async function POST(req: Request, context: RouteContext) {
       if (guestLimit) return guestLimit;
       const task = await prisma.task.create({ data: { title, userId: user.id, goalId: goal.id }, select: { id: true, title: true } });
       await createActivity({ userId: user.id, action: "CREATED_TASK", message: `Created task: “${task.title}”`, entityType: "TASK", entityId: task.id });
+      // A personal task: nobody else sees it, but the person's phones sync it (#689).
+      notifyLive({ userIds: [user.id] });
       return NextResponse.json(task, { status: 201 });
     }
     if (!taskId) return NextResponse.json({ error: "Pick a task or type a title" }, { status: 400 });

@@ -5,6 +5,7 @@ import { handleMcpRequest } from "@/lib/mcp/server";
 // JSON-RPC, and GET and DELETE (sessions, in the 2025 protocol) answer 405.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+// A change may wait up to PHONE_PUSH_WINDOW_MS after the response to tell the person's phones (#689).
+export const maxDuration = 60;
 
 export { handleMcpRequest as DELETE, handleMcpRequest as GET, handleMcpRequest as POST };

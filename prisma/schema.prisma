@@ -267,6 +267,8 @@ model McpGrant {
   user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   refreshTokens      McpRefreshToken[]
   authorizationCodes McpAuthorizationCode[]
+  /// Where the Android app's push messages go (#689), while it's connected.
+  phonePush          PhonePush?
 
   // One grant per app and account. Revoked ones stay, so the app can be connected again.
   @@unique([userId, clientId], where: raw("\"revokedAt\" IS NULL"))
@@ -981,6 +983,24 @@ model SyncRecord {
   @@index([userId, at])
   @@index([projectId, at])
   @@index([at])
+}
+
+/// Where the Android app's push messages go (#689): the phone's Firebase installation ID (FID), which it sends with
+/// every sync, kept with its connection and forgotten with it. A message says only that something changed, and a
+/// burst of changes sends one, then at most one more for each PHONE_PUSH_WINDOW_MS (src/lib/mobile/push-server.ts).
+model PhonePush {
+  /// The phone's connection: one address each, in place of the one before.
+  grantId      String    @id
+  /// The FID. One connection has it at a time: a phone that signs in with another account takes it there.
+  address      String    @unique
+  /// When the last message went to it.
+  sentAt       DateTime? @db.Timestamptz(3)
+  /// When the first change it hasn't been told about came, while a message waits for the end of the window.
+  pendingSince DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
 }
 
 /// How many emails the app sent, or failed to send, in each hour, for the free-tier usage page (#286):

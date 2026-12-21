@@ -2,10 +2,12 @@ import "server-only";
 
 // Live updates (#496), wired to Prisma and Next.js: the tickets tabs connect with, and the signed calls that
 // tell the Worker (realtime/) whose open tabs a change concerns. The rules are in realtime-core.ts and the
-// contract with the Worker in realtime-protocol.ts.
+// contract with the Worker in realtime-protocol.ts. The same people's Android phones hear of a change too (#689,
+// src/lib/mobile/push-server.ts).
 import { headers } from "next/headers";
 import { after } from "next/server";
 import { LIVE_TAB_HEADER, type LiveTicket } from "@/lib/live-updates-core";
+import { notifyPhones, phonePushEnabled } from "@/lib/mobile/push-server";
 import { prisma } from "@/lib/prisma";
 import { liveAudienceWhere, liveNotifyUrl, liveSocketUrl, notifyGroups, realtimeSettings, type LiveScope } from "@/lib/realtime-core";
 import { createLiveToken, NOTIFY_SIGNATURE_HEADER, readHint, signNotify, type LiveHint } from "@/lib/realtime-protocol";
@@ -53,20 +55,33 @@ async function send(people: string[], hint: LiveHint) {
 }
 
 /**
- * Call after saving a change other people may have open: once the response is sent, it tells the open tabs of
- * everyone `scope` reaches (the people named, and the owner and members of the projects named, as they are
- * then), except the tab that made it, so they refetch what they show. It sends nothing while live updates are
- * off, or when the change concerns one person only. For route handlers and server actions.
+ * Call after saving a change: once the response is sent, it tells the open tabs of everyone `scope` reaches (the
+ * people named, and the owner and members of the projects named, as they are then), except the tab that made it,
+ * so they refetch what they show. A "change" also tells their Android phones to sync (#689), except the one that
+ * made it (`phone`, its connection), so name the person whose item changed even when nobody else sees it. Tabs
+ * hear nothing while live updates are off, or when the change concerns one person only; phones nothing while push
+ * messages are off. For route handlers and server actions.
  */
-export function notifyLive(scope: LiveScope, kind: LiveHint["kind"] = "change", details: Pick<LiveHint, "projectId" | "users"> = {}) {
-  if (!realtimeSettings(process.env)) return;
+export function notifyLive(
+  scope: LiveScope,
+  kind: LiveHint["kind"] = "change",
+  details: Pick<LiveHint, "projectId" | "users"> = {},
+  { phone }: { phone?: string } = {},
+) {
+  const tabs = realtimeSettings(process.env) !== null;
+  // Phones sync what pages show, not chats.
+  const phones = kind === "change" && phonePushEnabled();
+  if (!tabs && !phones) return;
   after(async () => {
     try {
       const where = liveAudienceWhere(scope);
       if (!where) return;
-      const people = await prisma.user.findMany({ where, select: { id: true } });
-      const hint = readHint({ kind, ...details, from: await requestTab() }) ?? readHint({ kind, ...details });
-      if (hint) await send(people.map(({ id }) => id), hint);
+      const people = (await prisma.user.findMany({ where, select: { id: true } })).map(({ id }) => id);
+      if (tabs) {
+        const hint = readHint({ kind, ...details, from: await requestTab() }) ?? readHint({ kind, ...details });
+        if (hint) await send(people, hint);
+      }
+      if (phones) await notifyPhones(people, { except: phone });
     } catch (error) {
       console.error("live_notify_failed", { error: error instanceof Error ? error.name : "UnknownError" });
     }
@@ -75,7 +90,7 @@ export function notifyLive(scope: LiveScope, kind: LiveHint["kind"] = "change", 
 
 /** The people a change concerns, found before the change removes the link to them (deleting a project). */
 export async function liveAudience(scope: LiveScope) {
-  if (!realtimeSettings(process.env)) return [];
+  if (!realtimeSettings(process.env) && !phonePushEnabled()) return [];
   const where = liveAudienceWhere(scope);
   if (!where) return [];
   const people = await prisma.user.findMany({ where, select: { id: true } });

@@ -12,7 +12,8 @@ import { notifyLive } from "@/lib/realtime-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+// A push message to the person's other phones may wait up to PHONE_PUSH_WINDOW_MS after the response (#689).
+export const maxDuration = 60;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -46,7 +47,8 @@ export async function POST(request: Request) {
     const outcome = await runSync({ caller, request: parsed.request });
     if (!outcome.ok) return problem(outcome.status, outcome.error);
     refreshCalendarFeeds(outcome.feeds);
-    notifyLive(outcome.live);
+    // The person's other phones sync too (#689); this one has what it sent.
+    notifyLive(outcome.live, "change", {}, { phone: caller.grantId });
     return Response.json(outcome.answer, { headers: NO_STORE });
   } catch (error) {
     console.error("mobile_sync_failed", { error: error instanceof Error ? error.name : "UnknownError" });

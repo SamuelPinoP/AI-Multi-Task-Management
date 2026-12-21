@@ -376,8 +376,40 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
     renames or deletes it. Changes from the phone show in a task's history,
     named "via Multi for Android", but not in Activity, so a first upload of
     hundreds of items doesn't flood it.
-  - Rate limits per person: 120 requests in 10 minutes and 1,000 a day. `push`
-    is always false until #689.
+  - Rate limits per person: 120 requests in 10 minutes and 1,000 a day.
+- **Push messages** (#689): after a change, the phones of the people it
+  concerns hear that something changed, through Firebase Cloud Messaging, and
+  sync. The contract is the app's (its `ARCHITECTURE.md`, "Push messages").
+  It's on while `FIREBASE_SERVICE_ACCOUNT` holds the key file of a service
+  account of the app's Firebase project; without it, sync answers `push:
+  false` and keeps no address, and phones sync at their other moments.
+  - The phone sends its Firebase installation ID as `push` with every sync,
+    and the answer's `push` says whether AI Multi sends messages there. The
+    address stays with the phone's connection (`PhonePush`) in place of the
+    one before, and moves from any other connection that had it. Disconnect
+    forgets it, and so does Firebase answering `UNREGISTERED`. Backups leave
+    it out: each phone sends it again with its next sync.
+  - `notifyLive` (see "Live updates") tells the phones too, after the
+    response: those of everyone its scope names, the person's own included,
+    but never the phone that made the change. So a route names the person
+    whose item changed even when nobody else sees it, and a unit test checks
+    that every route that changes what phones sync calls it. A change phones
+    don't sync, such as a comment, sends a message too; that sync finds
+    nothing.
+  - The message is data only, the same every time: `{"type": "changed"}`,
+    collapse key `changed`, never a notification or what changed. A phone
+    told in the last 30 seconds (`PHONE_PUSH_WINDOW_MS`) gets one more at
+    the end of that half minute for every change in between: the first such
+    change's request waits for it after its response (routes that may wait
+    allow 60 seconds), and the database's clock decides, so two requests at
+    once send one message. If that function stops first, the next change
+    sends it.
+  - Firebase's HTTP v1 API is called directly (`src/lib/mobile/fcm.ts`): a
+    token for the service account's signed request, kept for its hour, and one
+    request per phone. The rules are in `src/lib/mobile/push-core.ts`, the
+    database's part in `push-server.ts`. e2e tests use a stand-in on the E2E
+    port + 1003 (`tests/e2e/fcm-stub.ts`) and a key made for each run
+    (`scripts/e2e-firebase.mjs`).
 - **The assistant** (#715): the web's chat, under `/api/mobile/agent`: `POST
   chat` (`message`, `chatId` and the phone's `timeZone`, which decides what
   "today" is), `GET chats`, `GET`, `POST` (rename) and `DELETE chats/{id}`,
@@ -683,7 +715,8 @@ R2 bucket under `backups/database/` and keeps the newest 30. Login sessions,
 password reset tokens and pending upload slots are left out; they're
 short-lived and useless after a restore. So are the Android app's records of
 what changed (#688): a restore makes every phone read everything again at its
-next sync, and drop what the backup doesn't have. A second call within 20
+next sync, and drop what the backup doesn't have; and where its push messages
+go (#689), which each phone sends again with its next sync. A second call within 20
 hours does nothing, so the route is safe to leave public; set `CRON_SECRET` in
 Vercel to require it anyway. Locally the backups go to `./backups/` (ignored by
 git).
@@ -774,7 +807,8 @@ ask the app what changed.
   (`after()`), it names the people concerned (a project's owner and members, or
   a direct chat's two people) and sends the Worker one `POST /notify`, signed
   with `REALTIME_SECRET` (an HMAC of the body and the time). It's skipped when
-  fewer than two people are concerned. The hint says only what kind of thing
+  fewer than two people are concerned. A `change` also tells the people's
+  Android phones to sync ("The Android app", push messages). The hint says only what kind of thing
   changed (`change`, `chat` or `direct`) and the project's or people's IDs,
   never a title or text. A unit test checks that every route that changes
   shared data sends one.

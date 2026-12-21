@@ -43,6 +43,7 @@ async function readAll(phone: Phone, cursor: string | null) {
     const answer = await sync(phone, { cursor });
     pages += 1;
     expect(answer.account).toBe(phone.userId);
+    // A phone that sent no address gets no push messages (#689, mobile-push.spec.ts).
     expect(answer.push).toBe(false);
     for (const item of answer.items) items.set(`${item.kind}:${item.id}`, item);
     if (answer.more) expect(answer.cursor, "a page with more after it moves the cursor").not.toBe(cursor);

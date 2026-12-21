@@ -87,7 +87,8 @@ export type SyncChange = {
 /** A change that can be applied, or one that is refused before AI Multi looks it up. */
 export type ParsedChange = { ok: true; change: SyncChange } | { ok: false; kind: string; id: string; reason: string };
 
-export type SyncRequest = { account: string | null; cursor: string | null; changes: ParsedChange[] };
+/** `push` is the phone's address for push messages (#689), or null when it has none. */
+export type SyncRequest = { account: string | null; cursor: string | null; changes: ParsedChange[]; push: string | null };
 
 const ITEM_ID = /^[A-Za-z0-9_-]{1,100}$/;
 /** The phone makes its new items' IDs: random UUIDs, which become the IDs of the rows here. */
@@ -114,7 +115,15 @@ export function parseSyncRequest(body: unknown): { ok: true; request: SyncReques
     }
     parsed.push(parseChange(change, change.kind, change.id));
   }
-  return { ok: true, request: { account: (body.account as string | null | undefined) ?? null, cursor: (body.cursor as string | null | undefined) ?? null, changes: parsed } };
+  return {
+    ok: true,
+    request: {
+      account: (body.account as string | null | undefined) ?? null,
+      cursor: (body.cursor as string | null | undefined) ?? null,
+      changes: parsed,
+      push: (body.push as string | null | undefined) ?? null,
+    },
+  };
 }
 
 function parseChange(change: Record<string, unknown>, kind: string, id: string): ParsedChange {

@@ -218,6 +218,32 @@ if (tokenSwitch && !mcpTokenSecret) {
   errors.push("MCP_TOKEN_SECRET is too short. Use at least 32 random characters.");
 }
 
+// Push messages to the Android app (#689): the key file of a service account of the app's Firebase project, as JSON.
+// src/lib/mobile/push-core.ts ignores a value it can't use, so check it here, where the owner sees why.
+const firebaseServiceAccount = cleanEnvValue("FIREBASE_SERVICE_ACCOUNT");
+if (firebaseServiceAccount) {
+  let account = null;
+  try {
+    account = JSON.parse(firebaseServiceAccount);
+  } catch {}
+  const usable =
+    account?.type === "service_account" &&
+    typeof account.project_id === "string" &&
+    typeof account.client_email === "string" &&
+    typeof account.private_key === "string" &&
+    account.private_key.includes("PRIVATE KEY");
+  if (!usable) {
+    errors.push(
+      "Invalid FIREBASE_SERVICE_ACCOUNT. Use the whole key file of a service account of the app's Firebase project (Firebase console > Project settings > Service accounts > Generate new private key), as JSON.",
+    );
+  } else if (cleanEnvValue("MOBILE_APP_ENABLED") !== "true") {
+    warnings.push("FIREBASE_SERVICE_ACCOUNT is set, but MOBILE_APP_ENABLED isn't \"true\", so no phone syncs and none gets push messages.");
+  }
+}
+if (isVercelProduction && cleanEnvValue("FCM_API_URL")) {
+  errors.push("FCM_API_URL is only for tests. Remove it from Production; the app talks to Firebase itself.");
+}
+
 // Live updates (#496): off unless both are set, the Worker's address (read at run time by
 // src/lib/realtime-core.ts, which ignores a value it can't use) and the secret it shares with the app.
 const realtimeUrl = cleanEnvValue("REALTIME_URL");

@@ -72,8 +72,8 @@ export async function POST(req: Request) {
       },
       select: LABEL_SELECT,
     });
-    // A project's labels are its people's; someone's own labels are theirs alone.
-    if ("projectId" in scope) notifyLive({ projectIds: [scope.projectId] });
+    // A project's labels are its people's; someone's own labels are theirs alone, and their phones' (#689).
+    notifyLive("projectId" in scope ? { projectIds: [scope.projectId] } : { userIds: [scope.userId] });
     return NextResponse.json(label, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

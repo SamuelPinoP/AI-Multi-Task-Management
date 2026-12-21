@@ -218,7 +218,8 @@ export default function PrivacyPage() {
             passing on only which kind of thing changed and the IDs of the project and people concerned, never its content; Google sends email
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies public repository details when a project links a
             repository (AI Multi sends it only the repository&apos;s name); and your browser&apos;s push service delivers
-            the notifications you turned on.
+            the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell the Multi app for
+            Android something changed, which carry nothing else.
           </li>
           <li>
             <strong>AI apps you connect</strong>, and the companies that run them, get what those apps look up, as{" "}
@@ -251,8 +252,8 @@ export default function PrivacyPage() {
           <li>AI assistant usage records: 90 days.</li>
           <li>Connected AI apps: until you disconnect them. The record of their lookups: 30 days.</li>
           <li>
-            The Multi app for Android: until you disconnect it. The records of what changed, which let phones catch up: 91
-            days, and backups leave them out.
+            The Multi app for Android: until you disconnect it, and the address that tells your phone something changed
+            until then too. The records of what changed, which let phones catch up: 91 days. Backups leave out both.
           </li>
           <li>Database backups: the 30 most recent daily backups, so deleted data leaves the backups within 30 days.</li>
         </ul>
@@ -417,6 +418,13 @@ export default function PrivacyPage() {
             for good, moved out of a project or given other labels, and when someone&apos;s access to a project changes:
             the kind of item, its ID, the IDs of the person and the project concerned, and the time, never what the item
             says. These records are deleted after 91 days, and backups leave them out.
+          </li>
+          <li>
+            <strong>Telling your phone:</strong> when something you can see changes, AI Multi can tell your phone, so it
+            catches up without waiting for you to open the app. For that it keeps the address that Google&apos;s Firebase
+            Cloud Messaging gives the app on your phone, and sends Firebase a message for that address that says only that
+            something changed, never what. AI Multi forgets the address when you disconnect the app, when Firebase says it
+            no longer works, or when the same phone connects to another account, and backups leave it out.
           </li>
           <li>
             <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to Multi
