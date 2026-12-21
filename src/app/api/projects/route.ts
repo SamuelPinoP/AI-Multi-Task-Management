@@ -10,6 +10,7 @@ import { parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { getUserNow } from "@/lib/user-time-server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createProject, parseProjectCreateBody } from "@/lib/project-writes";
+import { notifyLive } from "@/lib/realtime-server";
 import { SECTIONS_INCLUDE } from "@/lib/section-writes";
 
 // About 20 inserts for the largest template; Prisma's 5-second default is tight on a cold database.
@@ -131,6 +132,8 @@ export async function POST(req: Request) {
     }, TEMPLATE_TRANSACTION);
 
     if (template) refreshCalendarFeeds({ userIds: [user.id] });
+    // Nobody else sees a new project, but the person's phones sync it (#689).
+    notifyLive({ userIds: [user.id] });
 
     return NextResponse.json(project, { status: 201 });
   } catch (error) {

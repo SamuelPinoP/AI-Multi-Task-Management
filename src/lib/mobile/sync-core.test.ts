@@ -59,9 +59,11 @@ test("a request has an account, a cursor and changes, each checked on its own", 
     ],
   });
   assert.ok(parsed.ok);
-  const { account, cursor, changes } = parsed.request;
+  const { account, cursor, changes, push } = parsed.request;
   assert.equal(account, "person");
   assert.equal(cursor, null);
+  // Where the phone's push messages go (#689), kept with its connection.
+  assert.equal(push, "phone-address");
   assert.deepEqual(changes[0], { ok: true, change: { kind: "task", id: UUID, version: null, deletedAt: null, fields: { title: "Call Ana" } } });
   assert.ok(changes[1].ok && changes[1].change.deletedAt?.toISOString() === "2026-12-19T08:00:00.000Z");
   assert.deepEqual(changes[2], { ok: false, kind: "goal", id: UUID, reason: "AI Multi doesn't sync this kind of item." });
@@ -70,7 +72,9 @@ test("a request has an account, a cursor and changes, each checked on its own", 
 });
 
 test("a request that isn't one is refused whole", () => {
-  assert.ok(parseSyncRequest({}).ok, "everything may be left out");
+  const empty = parseSyncRequest({});
+  assert.ok(empty.ok, "everything may be left out");
+  assert.deepEqual(empty.request, { account: null, cursor: null, changes: [], push: null });
   for (const body of [null, [], "sync", { account: 7 }, { cursor: {} }, { changes: {} }, { changes: [{ id: "x" }] }, { push: true }]) {
     assert.equal(parseSyncRequest(body).ok, false, JSON.stringify(body));
   }

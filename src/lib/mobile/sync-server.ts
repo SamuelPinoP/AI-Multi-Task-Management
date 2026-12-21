@@ -7,6 +7,7 @@ import { calendarFeedUserIds } from "@/lib/calendar-feed-store";
 import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
 import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
 import { READ_ONLY_MESSAGE, type MobileCaller } from "@/lib/mobile/access";
+import { keepPushAddress } from "@/lib/mobile/push-server";
 import {
   RECORDS,
   SYNC_KINDS,
@@ -461,7 +462,7 @@ class ChangeWriter {
         if (row) {
           labels.set(row.id, row);
           this.savedAs(entry, row);
-          this.touch([], [row.projectId], false);
+          this.touch([this.view.userId], [row.projectId], false);
           continue;
         }
         labels.delete(entry.change.id);
@@ -481,7 +482,7 @@ class ChangeWriter {
         }
         labels.delete(row.id);
         // Its tasks lose it; the database records them for everyone's next sync.
-        this.touch([], [row.projectId], false);
+        this.touch([this.view.userId], [row.projectId], false);
         this.deleted(entry);
         continue;
       }
@@ -516,7 +517,7 @@ class ChangeWriter {
         throw error;
       }
       labels.set(row.id, { ...row, ...values });
-      this.touch([], [row.projectId], false);
+      this.touch([this.view.userId], [row.projectId], false);
       changed.push(entry);
     }
     await this.reread("label", changed);
@@ -893,6 +894,7 @@ export async function runSync({
 
   const writer = new ChangeWriter(db, caller, view, now, request.changes.length);
   if (request.changes.length) await writer.apply(request.changes);
+  const push = await keepPushAddress(db, caller.grantId, request.push);
 
   const page = await readPage(db, view, from, writer.saved);
   const cursorAfter = nextCursor(from, page.last, page.more, now.getTime(), accessTimes);
@@ -905,8 +907,7 @@ export async function runSync({
       items: page.items,
       cursor: encodeCursor(cursorAfter),
       more: page.more,
-      // Push messages come with #689.
-      push: false,
+      push,
     },
     feeds: { userIds: [...writer.feeds.userIds], projectIds: [...writer.feeds.projectIds] },
     live: { userIds: [...writer.live.userIds], projectIds: [...writer.live.projectIds] },

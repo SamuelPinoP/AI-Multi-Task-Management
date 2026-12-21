@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
+import { firebaseTestEnv } from "./e2e-firebase.mjs";
 import { nodeConnectCrashWarning } from "./node-connect-crash.mjs";
 
 const root = process.cwd();
@@ -46,6 +47,9 @@ const e2eEnv = {
   // it checks. A test value, not a secret.
   REALTIME_URL: `http://127.0.0.1:${Number(e2ePort) + 1002}`,
   REALTIME_SECRET: "e2e-realtime-secret-not-a-real-secret-0123",
+  // Push messages to the Android app (#689) through Firebase's stand-in from tests/e2e/fcm-stub.ts, with a
+  // service account whose key is made for this run.
+  ...firebaseTestEnv(e2ePort),
 };
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

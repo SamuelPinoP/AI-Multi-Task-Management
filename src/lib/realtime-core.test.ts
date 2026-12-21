@@ -70,9 +70,7 @@ test("someone has teammates when they share a project with anyone", () => {
 // shared write functions, which send one), unless it's listed here with the reason nobody else sees its change.
 const NO_LIVE_HINTS: Record<string, string> = {
   "account/route.ts": "changes only the person's own account",
-  "goals/[id]/tasks/route.ts": "creates personal tasks and links tasks to someone's own goal",
   "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from someone's own goal",
-  "projects/route.ts": "a new project has only the person who made it",
   "projects/[id]/attachments/uploads/route.ts": "only reserves an upload; the message that uses it sends the hint",
 };
 const SHARED_WRITES =

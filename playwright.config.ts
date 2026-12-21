@@ -1,11 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
+import { firebaseTestEnv } from "./scripts/e2e-firebase.mjs";
 
 const e2ePort = process.env.E2E_PORT || "3100";
 // tests/e2e/github-stub.ts answers for GitHub's API on this port (SMART-12),
 // and tests/e2e/google-stub.ts for Google's sign-in on the next one (#356).
 const githubStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1000}`;
 const googleStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1001}`;
-// tests/e2e/realtime-stub.ts stands in for the live-updates Worker (#496) on the one after.
+// tests/e2e/realtime-stub.ts stands in for the live-updates Worker (#496) on the one after, and
+// tests/e2e/fcm-stub.ts for Firebase Cloud Messaging (#689) on the next (scripts/e2e-firebase.mjs).
 const realtimeStubUrl = `http://127.0.0.1:${Number(e2ePort) + 1002}`;
 const baseURL =
   process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${e2ePort}`;
@@ -28,7 +30,7 @@ const chromiumPath = process.env.E2E_CHROMIUM_PATH || undefined;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  globalSetup: ["./tests/e2e/github-stub.ts", "./tests/e2e/google-stub.ts", "./tests/e2e/realtime-stub.ts"],
+  globalSetup: ["./tests/e2e/github-stub.ts", "./tests/e2e/google-stub.ts", "./tests/e2e/realtime-stub.ts", "./tests/e2e/fcm-stub.ts"],
   timeout: 60_000,
   // Two tests at once against the production build, as in CI (#582): it compiles
   // nothing on demand. A cold dev server compiling routes for two workers at once
@@ -103,6 +105,8 @@ export default defineConfig({
           // Live updates (#496) through the Worker's stand-in, with the secret it checks (REALTIME_E2E_SECRET).
           REALTIME_URL: realtimeStubUrl,
           REALTIME_SECRET: "e2e-realtime-secret-not-a-real-secret-0123",
+          // Push messages to the Android app (#689) through Firebase's stand-in, with a key made for this run.
+          ...firebaseTestEnv(e2ePort),
         },
         reuseExistingServer: process.env.PLAYWRIGHT_REUSE_SERVER === "true",
         // The production build runs inside this timeout too.

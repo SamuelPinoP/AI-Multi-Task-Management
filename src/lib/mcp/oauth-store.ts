@@ -170,7 +170,11 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
       await db.$transaction(async (tx) => {
         await tx.mcpRefreshToken.deleteMany({ where: { id: refreshTokenId } });
         const devicesLeft = await tx.mcpRefreshToken.count({ where: { grantId, expiresAt: { gt: now } } });
-        if (devicesLeft === 0) await tx.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } });
+        if (devicesLeft === 0) {
+          await tx.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } });
+          // Its phone's address for push messages goes with it (#689).
+          await tx.phonePush.deleteMany({ where: { grantId } });
+        }
       }, TRANSACTION_OPTIONS);
     },
 
@@ -178,6 +182,7 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
       await db.$transaction([
         db.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } }),
         db.mcpRefreshToken.deleteMany({ where: { grantId } }),
+        db.phonePush.deleteMany({ where: { grantId } }),
       ]);
     },
   };
@@ -192,7 +197,7 @@ export type ConnectedApp = {
   lastUsedAt: Date | null;
 };
 
-type GrantDb = Pick<PrismaClient, "mcpGrant" | "mcpRefreshToken" | "$transaction">;
+type GrantDb = Pick<PrismaClient, "mcpGrant" | "mcpRefreshToken" | "phonePush" | "$transaction">;
 
 /** The apps connected to an account, newest first, for Connected apps on the Integrations page. */
 export function listConnectedApps(db: Pick<PrismaClient, "mcpGrant">, userId: string): Promise<ConnectedApp[]> {
@@ -204,13 +209,16 @@ export function listConnectedApps(db: Pick<PrismaClient, "mcpGrant">, userId: st
 }
 
 /**
- * Disconnect on the Integrations page: revokes the grant and its refresh tokens at once. False when
+ * Disconnect on the Integrations page: revokes the grant and its refresh tokens at once, and forgets its phone's
+ * address for push messages (#689). False when
  * the grant isn't this person's or was already revoked.
  */
 export async function disconnectApp(db: GrantDb, userId: string, grantId: string, now: Date) {
   const [revoked] = await db.$transaction([
     db.mcpGrant.updateMany({ where: { id: grantId, userId, revokedAt: null }, data: { revokedAt: now } }),
     db.mcpRefreshToken.deleteMany({ where: { grantId, grant: { userId } } }),
+    // The Android app's address for push messages goes with the connection (#689).
+    db.phonePush.deleteMany({ where: { grantId, grant: { userId } } }),
   ]);
   return revoked.count === 1;
 }

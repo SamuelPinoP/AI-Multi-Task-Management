@@ -60,7 +60,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     }
 
     const updated = await prisma.label.update({ where: { id: label.id }, data, select: LABEL_SELECT });
-    notifyLive({ projectIds: [label.projectId] });
+    notifyLive({ userIds: [label.userId], projectIds: [label.projectId] });
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -82,7 +82,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if (found.response) return found.response;
 
     await prisma.label.delete({ where: { id: found.label.id } });
-    notifyLive({ projectIds: [found.label.projectId] });
+    notifyLive({ userIds: [found.label.userId], projectIds: [found.label.projectId] });
     return NextResponse.json({ message: "Label deleted" });
   } catch (error) {
     console.error("DELETE /api/labels/[id] error:", error);

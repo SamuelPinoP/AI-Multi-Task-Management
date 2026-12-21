@@ -60,6 +60,7 @@ export const STAMP_SKIPPED: Record<string, string> = {
   EmailHourlyCount: "Never shown.",
   RecentShortcut: "Fetched each time the search opens.",
   SyncRecord: "Read only by the Android app's sync (#688), never by a page.",
+  PhonePush: "Where the Android app's push messages go (#689), read only to send them; no page shows it.",
 };
 
 /** Pages that show every account's data, which the reader's own stamp can't tell about: they refresh each time someone comes back. */
