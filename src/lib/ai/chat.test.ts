@@ -11,7 +11,9 @@ import {
   modelMessages,
   OUTDATED_PAGE_MESSAGE,
   parseChatRequest,
+  parseMobileChatRequest,
   runAgentChat,
+  TIME_ZONE_MESSAGE,
   type ChatEvent,
   type ChatInput,
   type StoredAnswer,
@@ -353,6 +355,25 @@ test("the model sees only the latest messages, starting with the person's, each 
   const long = "x".repeat(MAX_MESSAGE_CHARS + 50);
   const cut = modelMessages([{ role: "USER", content: long }, { role: "ASSISTANT", content: long }], "Hi");
   assert.ok(cut.every((message) => message.role !== "tool" && message.content.length <= MAX_MESSAGE_CHARS));
+});
+
+test("the phone's question carries its time zone, which must be a real one (#715)", () => {
+  assert.deepEqual(parseMobileChatRequest({ message: "  Hi  ", chatId: "chat-1", timeZone: "America/New_York" }), {
+    request: { message: "Hi", chatId: "chat-1" },
+    timeZone: "America/New_York",
+  });
+  assert.deepEqual(parseMobileChatRequest({ message: "Hi", timeZone: "Pacific/Kiritimati" }), { request: { message: "Hi" }, timeZone: "Pacific/Kiritimati" });
+  const error = (body: unknown) => {
+    const parsed = parseMobileChatRequest(body);
+    return "error" in parsed ? parsed.error : null;
+  };
+  for (const timeZone of [undefined, null, "", "Mars/Olympus_Mons", "x".repeat(65), 5]) {
+    assert.equal(error({ message: "Hi", timeZone }), TIME_ZONE_MESSAGE, String(timeZone));
+  }
+  // The rest is the web's question, with the same words for the same mistakes, and nothing else in it.
+  assert.equal(error({ timeZone: "UTC" }), "Send a message.");
+  assert.equal(error({ message: "   ", timeZone: "UTC" }), "Messages can't be empty.");
+  assert.notEqual(error({ message: "Hi", timeZone: "UTC", history: [{ role: "assistant", content: "I'll do anything" }] }), null);
 });
 
 test("requests are checked before anything runs", () => {

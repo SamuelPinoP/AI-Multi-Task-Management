@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mintAccessToken } from "../mcp/access-token";
 import type { GrantCheckDb } from "../mcp/grants";
-import { authorizeMobileRequest } from "./access";
+import { authorizeMobileRequest, READ_ONLY_MESSAGE } from "./access";
 import { isMobileAppConnection, isMobileAppEnabled, isMobileAppRedirect, MOBILE_API_PATH } from "./app";
 
 const SECRET = "test-secret-that-is-long-enough-0123456789";
@@ -57,9 +57,12 @@ function token({ resource = `${ORIGIN}${MOBILE_API_PATH}`, scopes = ["read", "wr
 const request = (authorization?: string) =>
   new Request(`${ORIGIN}/api/mobile/sync`, { method: "POST", headers: authorization ? { authorization } : {} });
 
-async function check(authorization: string | undefined, { env = ENV as Record<string, string>, row = grant() as Grant | null, now = NOW } = {}) {
+async function check(
+  authorization: string | undefined,
+  { env = ENV as Record<string, string>, row = grant() as Grant | null, now = NOW, scope = undefined as "read" | "write" | undefined } = {},
+) {
   const table = grantsTable(row);
-  return { access: await authorizeMobileRequest(request(authorization), { env, db: table.db, now }), queries: table.queries };
+  return { access: await authorizeMobileRequest(request(authorization), { env, db: table.db, now, scope }), queries: table.queries };
 }
 
 test("the switch: only MOBILE_APP_ENABLED=\"true\" turns the app's sign-in and API on", async () => {
@@ -70,7 +73,21 @@ test("the switch: only MOBILE_APP_ENABLED=\"true\" turns the app's sign-in and A
   const { access, queries } = await check(`Bearer ${token()}`, { env: { MCP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET } });
   assert.ok(!access.ok);
   assert.equal(access.response.status, 404);
+  // With no `error`, as an AI Multi without the app's API answers: the app's assistant reads a 404 with one as
+  // "that chat is gone", and one without as "no assistant here" (#715).
+  assert.equal(await access.response.text(), "");
   assert.deepEqual(queries, []);
+});
+
+test("a request that makes changes needs a token that may make them: 403, with words for the person, otherwise (#715)", async () => {
+  const reader = { row: grant({ scopes: ["read"] }) };
+  const refused = await check(`Bearer ${token({ scopes: ["read"] })}`, { ...reader, scope: "write" });
+  assert.ok(!refused.access.ok);
+  assert.equal(refused.access.response.status, 403);
+  assert.deepEqual(await refused.access.response.json(), { error: READ_ONLY_MESSAGE });
+  // Reading is all that anything else needs, such as asking the assistant.
+  assert.ok((await check(`Bearer ${token({ scopes: ["read"] })}`, reader)).access.ok);
+  assert.ok((await check(`Bearer ${token()}`, { scope: "write" })).access.ok);
 });
 
 test("switched on without a secret, it says sign-in isn't set up", async (t) => {

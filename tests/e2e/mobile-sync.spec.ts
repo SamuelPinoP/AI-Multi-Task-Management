@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
-import { mintAccessToken } from "../../src/lib/mcp/access-token";
-import { queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { expect, test, type APIResponse } from "@playwright/test";
+import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { connectPhone, type Phone } from "./phone";
 
 // The Android app's sync (#688): the requests the phone sends (SamuelPinoP/Multi, SyncServer.kt) against the
-// local server, with a token this test mints and a grant put in by hand, as sign-in stores them; oauth.spec.ts
-// connects the way the app does. Changes on the web side go through the app's own API, as a person makes them.
+// local server, with a token this test mints and a grant put in by hand, as sign-in stores them (./phone.ts);
+// oauth.spec.ts connects the way the app does. Changes on the web side go through the app's own API, as a person
+// makes them.
 
-/** The e2e server's signing secret (scripts/run-playwright-e2e.mjs, playwright.config.ts). A test value. */
-const MCP_TOKEN_SECRET = "e2e-mcp-token-secret-not-a-real-secret";
 const UTC_NOW = `(now() AT TIME ZONE 'utc')`;
 
 type Fields = Record<string, unknown>;
@@ -16,33 +15,10 @@ type Item = { kind: string; id: string; version: string | null; updatedAt: strin
 type Result = { kind: string; id: string; status: string; version?: string; fields?: Fields; item?: Item; reason?: string };
 type Answer = { account: string; time: string; results: Result[]; items: Item[]; cursor: string; more: boolean; push: boolean };
 type Change = { kind: string; id: string; version: string | null; deletedAt: string | null; fields: Fields };
-type Phone = { userId: string; token: string; request: APIRequestContext };
 
 async function json<T = { id: string }>(response: APIResponse): Promise<T> {
   expect(response.ok(), `${response.url()}: ${await response.text()}`).toBe(true);
   return (await response.json()) as T;
-}
-
-/** The server's own address, which a token names: the one in its 401 challenge for AI apps. */
-async function serverOrigin(request: APIRequestContext) {
-  const response = await request.post("/api/mcp", { data: { jsonrpc: "2.0", id: 1, method: "tools/list" }, maxRedirects: 0 });
-  const metadata = /resource_metadata="([^"]+)"/.exec(response.headers()["www-authenticate"] ?? "")?.[1];
-  expect(metadata, "the challenge names the server").toBeTruthy();
-  return new URL(metadata!).origin;
-}
-
-/** A phone connected to the account signed in on `page`, as Allow on the consent page leaves it. */
-async function connectPhone(page: Page, request: APIRequestContext, scopes = ["read", "write"]): Promise<Phone> {
-  const userId = await sessionUserId(page.context());
-  // One grant per app and account: each phone here is an app of its own.
-  const grantId = `e2e-phone-${randomUUID().slice(0, 8)}`;
-  const clientId = `e2e-phone-client-${randomUUID().slice(0, 8)}`;
-  await queryDatabase(
-    `INSERT INTO "McpGrant" (id, "userId", "clientId", "clientName", scopes, "createdAt") VALUES ($1, $2, $3, 'Multi for Android', $4::text[], ${UTC_NOW})`,
-    [grantId, userId, clientId, scopes],
-  );
-  const resource = `${await serverOrigin(request)}/api/mobile`;
-  return { userId, request, token: mintAccessToken({ userId, grantId, clientId, scopes, resource }, { secret: MCP_TOKEN_SECRET }) };
 }
 
 function post(phone: Phone, body: { account?: string | null; cursor?: string | null; changes?: Change[] }) {

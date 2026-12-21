@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
+import { cancelledProposal } from "@/lib/ai/agent-api";
 import { agentAccount } from "@/lib/ai/chat-history";
-import { cancelProposal } from "@/lib/ai/proposals-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +13,5 @@ type RouteContext = { params: Promise<{ id: string }> };
 export async function POST(_request: Request, context: RouteContext) {
   const { user, response } = await agentAccount();
   if (!user) return response;
-  const result = await cancelProposal(user.id, (await context.params).id);
-  if (!result.ok) return NextResponse.json({ error: result.error, proposal: result.proposal }, { status: result.status });
-  return NextResponse.json({ proposal: result.proposal });
+  return cancelledProposal(user.id, (await context.params).id);
 }

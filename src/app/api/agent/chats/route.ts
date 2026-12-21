@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { agentAccount, deleteAllChats, listChats } from "@/lib/ai/chat-history";
+import { chatList } from "@/lib/ai/agent-api";
+import { agentAccount, deleteAllChats } from "@/lib/ai/chat-history";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const { user, response } = await agentAccount();
   if (!user) return response;
-  return NextResponse.json({ chats: await listChats(user.id) }, { headers: { "Cache-Control": "no-store" } });
+  return chatList(user.id);
 }
 
 /** Deletes every one of the person's AI chats, for good: `{ deleted }`, how many there were. */

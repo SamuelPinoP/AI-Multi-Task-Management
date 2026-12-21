@@ -3,6 +3,7 @@
 // whom and how it may be used. On Gemini's free tier, Google may use what is
 // sent to improve its products and human reviewers may read it (#256).
 // No server-only imports: the chat panel shows the same version it sends back.
+import { PRIVACY_PATH } from "@/lib/legal";
 
 /**
  * The current notice, by the day it last changed. Agreements from before it no longer count, so
@@ -31,6 +32,20 @@ export const AI_NOTICE_TEXT = {
     "During the free beta, Google may use them to improve its products, and people at Google may read them. Don't share passwords, health or money details.",
   ],
 } as const;
+
+/**
+ * The notice as the API sends it when it needs an agreement first (#715): its version, which the agreement
+ * sends back, its words, and the address of the Privacy Policy's AI section on this server. The Android app
+ * shows it as it comes; the web's chat panel has the same words built in.
+ */
+export function noticeDetails(origin: string) {
+  return {
+    version: AI_NOTICE_VERSION,
+    title: AI_NOTICE_TEXT.title,
+    paragraphs: [...AI_NOTICE_TEXT.paragraphs],
+    privacyUrl: `${origin}${PRIVACY_PATH}#ai`,
+  };
+}
 
 /** An agreement names the notice version the person was shown; an older page gets an error, not a record. */
 export function parseNoticeAgreement(body: unknown): { ok: true } | { error: string } {
