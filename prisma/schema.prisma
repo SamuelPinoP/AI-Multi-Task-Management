@@ -45,6 +45,9 @@ model User {
   /// that read the session whenever it changes (src/lib/auth.ts). AI apps connected over MCP send no cookie, so their
   /// tools use this to know the person's "today", or UTC while it's null.
   timeZone                     String?
+  /// The person's GitHub username (#487), saved when GitHub confirms it as they connect a repository to a project, so a
+  /// synced issue's assignee can be matched to a member (#488). Null until then; connecting with another GitHub account replaces it.
+  githubUsername               String?
   sessions                     Session[]
   signInEvents                 SignInEvent[]
   oauthAccounts                OAuthAccount[]
@@ -80,6 +83,22 @@ model User {
   mcpGrants                    McpGrant[]
   mcpToolCalls                 McpToolCall[]
   mcpAuthorizationCodes        McpAuthorizationCode[]
+  githubRepositoryList         GithubRepositoryList?
+}
+
+/// The GitHub repositories someone may connect to a project (#487): the ones that both the AI Multi app and their own
+/// GitHub account can open, read with that account when they come back from GitHub. The picker shows them, and only one of
+/// them can be connected. It lasts an hour, goes once a repository is connected, and the daily cleanup deletes the rest.
+model GithubRepositoryList {
+  userId       String   @id
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `{ id, name, private, installationId }` for each; src/lib/github-connect-core.ts reads and writes it.
+  repositories Json
+  /// GitHub has more than the list holds, so the picker says so.
+  truncated    Boolean  @default(false)
+  expiresAt    DateTime
+
+  @@index([expiresAt])
 }
 
 /// One message to the AI assistant (#307): who asked, what answered and how it went. It feeds the daily caps
@@ -798,8 +817,14 @@ model Project {
   updatedAt   DateTime      @updatedAt
   /// Added by the app, not typed by the person: a project template's items, or a guest's sample workspace. Guest limits don't count it (#458).
   isStarter   Boolean       @default(false)
-  /// "owner/name" of a public GitHub repository shown on the project (SMART-12).
+  /// "owner/name" of the GitHub repository shown on the project: a public one linked by its name (SMART-12), or one
+  /// connected through the AI Multi app (#487), private ones included, which also has the two IDs below.
   githubRepo  String?
+
+  /// The app's installation that can read the connected repository, and the repository's own ID, which stays the same when
+  /// it's renamed. Both null for a public link. Strings, because GitHub's IDs are 64-bit numbers.
+  githubInstallationId String?
+  githubRepositoryId   String?
 
   userId            String
   user              User                          @relation(fields: [userId], references: [id], onDelete: Cascade)

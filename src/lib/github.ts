@@ -1,8 +1,18 @@
 import "server-only";
-import { githubProblemFor, summarizeGithubRepo, type GithubProblem, type GithubSummary } from "@/lib/github-core";
+import {
+  GITHUB_API_HEADERS,
+  githubProblemFor,
+  githubRepoPath,
+  LATEST_ISSUES,
+  LATEST_PULLS,
+  summarizeGithubRepo,
+  type GithubProblem,
+  type GithubSummary,
+} from "@/lib/github-core";
 
 /**
- * Reads public repositories from GitHub's REST API (SMART-12). Without a
+ * Reads the public repositories that projects link by name (SMART-12) from
+ * GitHub's REST API; src/lib/github-connect.ts reads connected ones. Without a
  * token GitHub allows 60 requests an hour per server address, so answers are
  * kept for 10 minutes (Next.js data cache, shared by every visitor).
  * GITHUB_TOKEN (optional, read-only public access) raises the limit to 5,000.
@@ -16,18 +26,10 @@ function apiBase() {
 }
 
 function requestHeaders() {
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "AI-Multi",
-  };
+  const headers: Record<string, string> = { ...GITHUB_API_HEADERS };
   const token = process.env.GITHUB_TOKEN?.trim();
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
-}
-
-function repoPath(repo: string) {
-  return repo.split("/").map(encodeURIComponent).join("/");
 }
 
 async function getJson(path: string, cached: boolean): Promise<{ data: unknown } | { problem: GithubProblem }> {
@@ -48,7 +50,7 @@ async function getJson(path: string, cached: boolean): Promise<{ data: unknown }
  */
 export async function lookUpGithubRepo(repo: string): Promise<{ repo: string } | { problem: GithubProblem }> {
   try {
-    const result = await getJson(`/repos/${repoPath(repo)}`, false);
+    const result = await getJson(`/repos/${githubRepoPath(repo)}`, false);
     if ("problem" in result) return result;
     const data = result.data as { full_name?: unknown; private?: unknown };
     if (data.private === true) return { problem: "not-found" };
@@ -61,11 +63,11 @@ export async function lookUpGithubRepo(repo: string): Promise<{ repo: string } |
 /** The repository's description, counts and latest open pull requests and issues. */
 export async function fetchGithubSummary(repo: string): Promise<{ summary: GithubSummary } | { problem: GithubProblem }> {
   try {
-    const path = repoPath(repo);
+    const path = githubRepoPath(repo);
     const [details, pulls, issues] = await Promise.all([
       getJson(`/repos/${path}`, true),
-      getJson(`/repos/${path}/pulls?state=open&sort=updated&direction=desc&per_page=5`, true),
-      getJson(`/repos/${path}/issues?state=open&sort=updated&direction=desc&per_page=15`, true),
+      getJson(`/repos/${path}${LATEST_PULLS}`, true),
+      getJson(`/repos/${path}${LATEST_ISSUES}`, true),
     ]);
     if ("problem" in details) return details;
     if ((details.data as { private?: unknown }).private === true) return { problem: "not-found" };
