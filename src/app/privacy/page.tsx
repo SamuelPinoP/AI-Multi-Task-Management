@@ -44,6 +44,10 @@ export default function PrivacyPage() {
             If you connect an AI app such as Claude or ChatGPT, it can read your work when you ask it to, and change it if
             you allow that, and the company that runs it processes what it reads. You can disconnect it at any time.
           </li>
+          <li>
+            If you connect the Multi app for Android, it keeps a copy of your projects, labels, tasks, notes and events on
+            your phone, and changes them if you allow that. You can disconnect it at any time.
+          </li>
           <li>You can ask to see, export or delete your data at any time.</li>
           <li>AI Multi is for people {MINIMUM_AGE} and older.</li>
         </ul>
@@ -117,6 +121,16 @@ export default function PrivacyPage() {
           below.
         </p>
         <p>
+          <strong>The Multi app for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
+          catch up, it also records, whether or not you use the app, when an item is deleted for good, moved out of a
+          project or given other labels, and when someone&apos;s access to a project changes, never what the item says.
+          See{" "}
+          <a href="#android" className={legalLinkClass}>
+            The Multi app for Android
+          </a>{" "}
+          below.
+        </p>
+        <p>
           <strong>Feedback.</strong> If you use Send feedback, your message is emailed to Samuel with your name, username
           and email address, and whether he may email you about it. AI Multi doesn&apos;t store it; it stays in his email.
         </p>
@@ -151,6 +165,7 @@ export default function PrivacyPage() {
           </li>
           <li>To answer what you ask the AI assistant, and to estimate how long tasks will take, with Google&apos;s Gemini API.</li>
           <li>To let the AI apps you connect look up your work when you ask them to.</li>
+          <li>To keep your work in step with the Multi app for Android on your phone, if you connect it.</li>
           <li>To recover from problems: a daily backup of the database.</li>
         </ul>
         <p>
@@ -235,6 +250,10 @@ export default function PrivacyPage() {
           </li>
           <li>AI assistant usage records: 90 days.</li>
           <li>Connected AI apps: until you disconnect them. The record of their lookups: 30 days.</li>
+          <li>
+            The Multi app for Android: until you disconnect it. The records of what changed, which let phones catch up: 91
+            days, and backups leave them out.
+          </li>
           <li>Database backups: the 30 most recent daily backups, so deleted data leaves the backups within 30 days.</li>
         </ul>
       </LegalSection>
@@ -369,6 +388,40 @@ export default function PrivacyPage() {
           <li>
             <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to the
             app. It loses access at once. Deleting your account disconnects every app.
+          </li>
+        </ul>
+      </LegalSection>
+
+      <LegalSection id="android" title="The Multi app for Android">
+        <p>
+          The Multi app for Android can keep a copy of your work on your phone, in step with AI Multi. You connect it from
+          the app&apos;s Settings, and it connects only after you approve it on the same AI Multi page as AI apps, where
+          it&apos;s named Multi for Android. Guest workspaces and accounts whose email address isn&apos;t confirmed
+          can&apos;t connect it.
+        </p>
+        <ul className={legalListClass}>
+          <li>
+            <strong>What it keeps on your phone:</strong> your projects, labels, tasks (not subtasks), notes and events,
+            including those in projects you share with other people and those in the Trash. It never gets your password or
+            anyone&apos;s email address.
+          </li>
+          <li>
+            <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
+            projects, labels, tasks, notes and events from your phone. Tasks, notes and events it deletes go to the Trash;
+            projects and labels are deleted for good, as they are in AI Multi. Its changes are made as you, and a
+            task&apos;s history names the app (&quot;via Multi for Android&quot;).
+          </li>
+          <li>
+            <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps
+            above. So that phones can catch up, it also records, whether or not you use the app, when an item is deleted
+            for good, moved out of a project or given other labels, and when someone&apos;s access to a project changes:
+            the kind of item, its ID, the IDs of the person and the project concerned, and the time, never what the item
+            says. These records are deleted after 91 days, and backups leave them out.
+          </li>
+          <li>
+            <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to Multi
+            for Android. It loses access at once, and your phone signs out the next time it syncs. Deleting your account
+            disconnects it too.
           </li>
         </ul>
       </LegalSection>
