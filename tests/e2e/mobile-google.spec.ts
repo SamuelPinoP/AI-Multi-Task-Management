@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { MOBILE_APP_IDS } from "../../src/lib/mobile/app";
+import { MOBILE_APP_DESCRIPTION, MOBILE_APP_IDS, MOBILE_APP_NAME } from "../../src/lib/mobile/app";
 import { GOOGLE_STUB_CLIENT_ID, googleStubUrl } from "./google-stub";
 import { queryDatabase, sessionUserId, signUpAndLogIn } from "./helpers";
 
@@ -21,7 +21,7 @@ const gmailAccount = () => {
 async function registerApp(request: APIRequestContext) {
   const response = await request.post("/api/oauth/register", {
     data: {
-      client_name: "Multi for Android",
+      client_name: MOBILE_APP_NAME,
       redirect_uris: [PHONE_REDIRECT],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -98,7 +98,7 @@ test("a new person signs in with Google in the app, with no browser and no Allow
     [user.id],
   );
   expect(links).toEqual([{ providerAccountId: account.sub }]);
-  expect(await grantsOf(user.id)).toEqual([{ clientId, clientName: "Multi for Android", scopes: ["read", "write"] }]);
+  expect(await grantsOf(user.id)).toEqual([{ clientId, clientName: MOBILE_APP_NAME, scopes: ["read", "write"] }]);
 
   // The app's API takes its token, as after the consent page.
   const sync = await request.post("/api/mobile/sync", {
@@ -119,14 +119,14 @@ test("someone with an account signs in to it, and Connected apps lists the phone
   const clientId = await registerApp(request);
   const response = await signIn(request, clientId, await idToken(request, { ...account, nonce: await newNonce(request) }));
   expect(response.status(), await response.text()).toBe(200);
-  expect(await grantsOf(userId)).toEqual([{ clientId, clientName: "Multi for Android", scopes: ["read", "write"] }]);
+  expect(await grantsOf(userId)).toEqual([{ clientId, clientName: MOBILE_APP_NAME, scopes: ["read", "write"] }]);
   // Google vouches for Gmail addresses, so the account is linked; its password still works.
   expect((await userFor(account.email)).passwordHash).not.toBeNull();
 
   await page.goto("/integrations");
-  const row = page.getByRole("region", { name: "Connected apps" }).getByRole("listitem").filter({ hasText: "Multi for Android" });
+  const row = page.getByRole("region", { name: "Connected apps" }).getByRole("listitem").filter({ hasText: MOBILE_APP_NAME });
   await expect(row).toBeVisible();
-  await expect(row.getByText("Syncs with the Multi app on your Android phone")).toBeVisible();
+  await expect(row.getByText(MOBILE_APP_DESCRIPTION)).toBeVisible();
 });
 
 test("a token for another app, with a bad signature, expired, or used twice is refused, each with its own answer", async ({ request }) => {
