@@ -608,8 +608,11 @@ also gives `typescript-eslint` minimatch 11, which fixes a denial-of-service
 advisory (GHSA-g3hv-75wg-m249) that has no 10.x fix; remove that entry once
 `typescript-eslint` depends on minimatch 11 itself. And it gives Prisma's
 config loader (`@prisma/config`) `effect` 3.22.5, which fixes a ReDoS advisory
-(GHSA-7589-6fvf-x4pw) in the 3.20.0 that Prisma 7.10.1 pins (#508); remove that
-entry once a Prisma release depends on a patched `effect`.
+(GHSA-7589-6fvf-x4pw) in the 3.20.0 that Prisma 7.10.1 pins (#508), and Prisma
+itself `mysql2` 3.25.0, which fixes a SQL injection advisory
+(GHSA-f763-mv98-7rv9) in the 3.24.4 it pins. The app never connects to MySQL,
+but CI's audit step fails on high advisories. Remove each entry once a Prisma
+release depends on a patched version.
 
 On the 1st of each month, `.github/workflows/maintenance-report.yml` opens a
 "Monthly maintenance check" issue assigned to the repository owner, so GitHub
