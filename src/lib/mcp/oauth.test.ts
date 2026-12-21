@@ -337,7 +337,8 @@ test("the metadata names every endpoint, PKCE S256 only, and the MCP endpoint's 
 });
 
 test("the Android app is the app whose addresses are all its own scheme, with tokens for /api/mobile (#687)", () => {
-  // Its release and debug builds (Multi#745), and builds from before Multi#745.
+  // Its release builds, its debug builds once it is on Google Play (Multi#745), and com.example.multi, which debug
+  // builds keep until then.
   assert.equal(appAudience(["io.github.samuelpinop.aimulti:/oauth2redirect"]), "mobile");
   assert.equal(appAudience(["io.github.samuelpinop.aimulti.debug:/oauth2redirect"]), "mobile");
   assert.equal(appAudience(["com.example.multi:/oauth2redirect"]), "mobile");

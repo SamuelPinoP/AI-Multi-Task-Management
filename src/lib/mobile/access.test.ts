@@ -156,7 +156,8 @@ test("once the person disconnects the app, its next request gets 401, though its
 });
 
 test("the app is the one whose addresses are its own scheme, and Connected apps knows its grants", () => {
-  // Release builds, debug builds (Multi#745), and builds from before Multi#745.
+  // Release builds, debug builds once the app is on Google Play (Multi#745), and com.example.multi, which debug builds
+  // keep until then.
   for (const id of ["io.github.samuelpinop.aimulti", "io.github.samuelpinop.aimulti.debug", "com.example.multi"]) {
     assert.equal(isMobileAppRedirect(`${id}:/oauth2redirect`), true, id);
   }

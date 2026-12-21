@@ -338,8 +338,9 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
 
 - **Which app it is:** the app registers (RFC 7591) with addresses of its own
   scheme only, its application ID (`io.github.samuelpinop.aimulti:/oauth2redirect`,
-  `MOBILE_APP_IDS` in `src/lib/mobile/app.ts`). Debug builds add `.debug` to
-  the ID, and builds from before SamuelPinoP/Multi#745 have `com.example.multi`.
+  `MOBILE_APP_IDS` in `src/lib/mobile/app.ts`). Debug builds keep
+  `com.example.multi`, every build's ID before SamuelPinoP/Multi#745, until the
+  app is on Google Play, and then add `.debug` to the ID.
   Sign-in treats such an app as the Android app, names it "AI Multi for Android"
   on the consent page and in Connected apps whatever name it registered with,
   and says what it can do: see tasks, projects, labels, notes and events and

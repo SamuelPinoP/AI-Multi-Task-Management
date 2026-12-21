@@ -18,11 +18,11 @@ export const MOBILE_APP_TILE = "Mu";
 export const MOBILE_APP_DESCRIPTION = "Syncs with the AI Multi app on your Android phone";
 
 /**
- * The app's IDs (its `applicationId`, Multi#745): release builds, then debug builds, then the ID
- * from before Multi#745, which builds of older code still have. Its sign-in sends the person back to
- * an address with that scheme, such as io.github.samuelpinop.aimulti:/oauth2redirect (RFC 8252,
- * section 7.1), so an app that registers only such addresses is this app, and anything it signs in
- * to comes back to it.
+ * The app's IDs (its `applicationId`, Multi#745): release builds; debug builds, once the app is on
+ * Google Play; and the ID from before Multi#745, which debug builds keep until then. Its sign-in
+ * sends the person back to an address with that scheme, such as
+ * io.github.samuelpinop.aimulti:/oauth2redirect (RFC 8252, section 7.1), so an app that registers
+ * only such addresses is this app, and anything it signs in to comes back to it.
  */
 export const MOBILE_APP_IDS: readonly string[] = ["io.github.samuelpinop.aimulti", "io.github.samuelpinop.aimulti.debug", "com.example.multi"];
 
