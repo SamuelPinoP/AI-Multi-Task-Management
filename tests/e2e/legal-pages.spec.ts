@@ -30,6 +30,10 @@ test("both documents open signed out, dated, with the contact address", async ({
   await expect(policy.getByRole("heading", { name: "Connected AI apps" })).toBeVisible();
   await expect(policy.getByText(/that company's terms and privacy policy apply, not this one/)).toBeVisible();
   await expect(policy.getByText(/on the Integrations page, under Connected apps, click Disconnect next to the app/)).toBeVisible();
+  // The Android app (#687, #688): what sync records and for how long (SYNC_RECORD_DAYS, and a day), and how to disconnect it.
+  await expect(policy.getByRole("heading", { name: "The Multi app for Android" })).toBeVisible();
+  await expect(policy.getByText(/These records are deleted after 91 days, and backups leave them out/)).toBeVisible();
+  await expect(policy.getByText(/click Disconnect next to Multi for Android/)).toBeVisible();
   await expect(page.getByRole("link", { name: CONTACT }).first()).toHaveAttribute("href", `mailto:${CONTACT}`);
 
   const terms = await page.goto("/terms");
