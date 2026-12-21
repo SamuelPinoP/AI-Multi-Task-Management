@@ -53,7 +53,7 @@ How the code does things, and the traps that cost time. Read what your change to
 - A window key listener whose effect depends on refreshed data re-registers on every refresh and drops half-typed shortcuts ("g then a letter"): read the data through a ref.
 - A `String.replace` replacement containing `` $` `` inserts the text before the match: pass a function.
 - Escaping by hand fails CodeQL unless `\` is escaped first; better, don't build a RegExp from data.
-- Next.js links a file-based `app/icon.svg` only without `metadata.icons`, and `/icon.svg` falls under the sign-in redirect in `src/proxy.ts`: hence `/icons/icon.svg`.
+- Don't link an SVG tab icon. Chrome and Firefox take one over `favicon.ico` and draw it at 16 to 64 px, where the logo's edges go soft and its hub runs into the arrows. `src/app/favicon.ico` holds an image fitted to each tab size's pixels, and the browser picks the exact size; `LogoMark` draws fitted sizes too on screens under 2x. Both come from `scripts/generate-app-icons.mjs` (#716).
 - Android draws a notification `badge` from its alpha channel: use a white mark on transparent.
 - The live-updates Worker's main module (`realtime/src/index.ts`) exports only its handler and its Durable Object class: workerd reads every export as an entry point and refused to start on a number, which neither the unit tests nor `npm run check` (wrangler's build) noticed. Put shared values in another module, as `realtime/src/limits.ts` does, and try a change under `npm run dev` in `realtime/` (#496).
 - dnd-kit's auto-scroll starts in the outer fifth of the view; the tree uses 10%. The React Compiler lint (`react-hooks/refs`) flags `drag.listeners`: destructure the hook's result.

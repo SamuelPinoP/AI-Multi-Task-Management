@@ -3,7 +3,8 @@
  * five white "dart" arrows that turn counterclockwise round a white hub, on
  * seafoam. One arrow is drawn on a 100 x 100 grid and turned five times
  * around (50, 50). scripts/generate-app-icons.mjs draws the favicon and app
- * icons from the same paths, and brand.test.ts checks that they still match.
+ * icons from the same paths, and fits the small sizes to their pixels
+ * (LogoMark's in logo-fits.json); brand.test.ts checks that they still match.
  */
 
 /** The tile's seafoam. It stays the same in both themes; white on it is 3.00:1. */

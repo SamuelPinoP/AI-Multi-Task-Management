@@ -58,7 +58,7 @@ export function GuestStart({ guests, signup }: { guests: boolean; signup: boolea
   return (
     <main className="grid flex-1 place-items-center px-4 py-16">
       <div className="grid w-full max-w-sm justify-items-center gap-4 text-center">
-        <LogoMark className="h-12 w-12" />
+        <LogoMark size={48} />
         <div className="grid gap-1.5">
           <h1 className="text-2xl font-semibold tracking-tight">AI Multi</h1>
           <p className="text-sm text-muted">

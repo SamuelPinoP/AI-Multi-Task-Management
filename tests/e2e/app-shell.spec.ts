@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { accountMenuButton, continueAsGuest, expectHome, openAccountMenu, openSection, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
-import { BRAND_SEAFOAM } from "../../src/lib/brand";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -199,18 +198,19 @@ test("Dragging the sidebar's edge resizes it, snaps it to the icon rail and reme
 test("The browser tab and the sidebar show the AI Multi logo", async ({ page, isMobile }) => {
   await continueAsGuest(page);
 
-  // Every page links the logo's icon.svg and the favicon.ico fallback (#716).
+  // Every page's tab icon is favicon.ico alone, with an image fitted to each tab size:
+  // an SVG icon would win over it and look soft (#716).
   const icons = await page.locator('link[rel="icon"]').evaluateAll((links) =>
     [...new Set(links.map((link) => `${link.getAttribute("href")} ${link.getAttribute("type") ?? ""}`))],
   );
-  const svg = icons.find((icon) => icon.includes("image/svg+xml"))?.split(" ")[0];
+  expect(icons.filter((icon) => icon.includes("image/svg+xml")), icons.join(", ")).toEqual([]);
   const ico = icons.find((icon) => icon.startsWith("/favicon.ico"))?.split(" ")[0];
-  expect(svg, icons.join(", ")).toBeTruthy();
   expect(ico, icons.join(", ")).toBeTruthy();
-  const svgResponse = await page.request.get(svg!);
-  expect(svgResponse.ok()).toBe(true);
-  expect(await svgResponse.text()).toContain(BRAND_SEAFOAM);
-  expect((await page.request.get(ico!)).ok()).toBe(true);
+  const icoResponse = await page.request.get(ico!);
+  expect(icoResponse.ok()).toBe(true);
+  // An icon file (type 1) with ten images, 16 to 64 px.
+  const icoFile = await icoResponse.body();
+  expect([icoFile.readUInt16LE(2), icoFile.readUInt16LE(4)]).toEqual([1, 10]);
 
   test.skip(isMobile, "The sidebar is a menu sheet on phones.");
   // The logo is decorative; screen readers hear the name once, even with the sidebar collapsed.
