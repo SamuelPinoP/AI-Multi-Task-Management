@@ -40,6 +40,8 @@ const e2eEnv = {
   // tokens with. A test value, not a secret.
   MCP_ENABLED: "true",
   MCP_TOKEN_SECRET: "e2e-mcp-token-secret-not-a-real-secret",
+  // The Android app's sign-in and API (#687, #688), with the same secret.
+  MOBILE_APP_ENABLED: "true",
   // Live updates (#496) through the Worker's stand-in from tests/e2e/realtime-stub.ts, with the secret
   // it checks. A test value, not a secret.
   REALTIME_URL: `http://127.0.0.1:${Number(e2ePort) + 1002}`,

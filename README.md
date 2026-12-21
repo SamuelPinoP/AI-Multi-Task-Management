@@ -195,7 +195,8 @@ AI apps such as Claude, ChatGPT, Codex and Cursor can read a person's workspace
 over the [Model Context Protocol](https://modelcontextprotocol.io) at `/api/mcp`
 (#478), and change it if the person allows that (#479), once they sign in with
 OAuth 2.1 and the person clicks Allow (#477).
-It's all off, a 404, unless `MCP_ENABLED` is `"true"`.
+It's all off, a 404, unless `MCP_ENABLED` is `"true"`. The Android app signs in
+the same way, with a switch of its own ([The Android app](#the-android-app)).
 
 - **Integrations page:** `/integrations` (#480), in the sidebar's Tools, gives
   the server's address with Copy and each app's steps: a custom connector in
@@ -325,6 +326,34 @@ next week, an event the next day and a goal for the week:
 | "How am I doing on this week's goals in AI Multi?", the third example, and three other wordings of it | 0 of 5 |
 | "Which projects in AI Multi are at risk?" | 1 of 2 |
 | "Use the ai-multi MCP server:" before the tasks, calendar or goals question, as Codex's own examples on the Integrations page do | 8 of 8 |
+
+## The Android app
+
+The Android app, [Multi](https://github.com/SamuelPinoP/Multi), signs in with
+the same OAuth 2.1 server and consent page as AI apps (#687), and syncs through
+its own API under `/api/mobile` (#688). It has a switch of its own,
+`MOBILE_APP_ENABLED`, so it can be on while MCP stays off; with it off, its
+sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
+
+- **Which app it is:** the app registers (RFC 7591) with addresses of its own
+  scheme only, its application ID (`com.example.multi:/oauth2redirect`,
+  `MOBILE_APP_IDS` in `src/lib/mobile/app.ts`). Sign-in treats such an app as
+  the Android app, names it "Multi for Android" on the consent page and in
+  Connected apps whatever name it registered with, and says what it can do: see
+  tasks, projects, labels, notes and events and keep a copy on the phone, and,
+  if the person allows, change them. A registration that mixes its addresses
+  with others is refused, and each kind of app gets 404 while its own switch is
+  off.
+- **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
+  `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
+  at `/api/mobile`.
+- **Disconnect:** every request to the app's API checks the grant
+  (`src/lib/mobile/access.ts`), so after Disconnect on Connected apps the phone
+  gets 401 on its next request, its refresh gets `invalid_grant`, and it signs
+  out.
+- **The emulator** opens the computer's dev server at `10.0.2.2:3000`, which
+  `allowedDevOrigins` in `next.config.ts` lets load its scripts. Logging in and
+  continuing as a guest redirect to the address the browser used.
 
 ## Project chat attachment storage
 

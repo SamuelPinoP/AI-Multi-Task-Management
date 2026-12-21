@@ -1125,7 +1125,7 @@ export function AppShell({
   initialProjectsOpen: SidebarProjectsOpen;
   /** Whether Sign in with Google is set up, for the guest's sign-up pop-up (#458). */
   googleSignIn: boolean;
-  /** Whether the MCP server is on (MCP_ENABLED), so the Integrations page exists and is linked (#480). */
+  /** Whether AI apps (MCP_ENABLED) or the Android app (MOBILE_APP_ENABLED, #687) can connect, so the Integrations page exists and is linked (#480). */
   integrations: boolean;
   /** Whether live updates are set up (REALTIME_URL and REALTIME_SECRET, #496). */
   liveUpdates: boolean;

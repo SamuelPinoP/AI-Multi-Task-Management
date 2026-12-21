@@ -89,7 +89,8 @@ test("the switch: only MCP_ENABLED=\"true\" turns the endpoint on, and it needs 
 });
 
 test("while the switch is off, every request is a 404, even with a valid token", async () => {
-  for (const env of [{}, { MCP_ENABLED: "false", MCP_TOKEN_SECRET: SECRET }]) {
+  // The Android app's switch (#687) doesn't turn it on.
+  for (const env of [{}, { MCP_ENABLED: "false", MCP_TOKEN_SECRET: SECRET }, { MOBILE_APP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET }]) {
     const { handle, queries } = endpoint(env);
     const response = await post(handle, { authorization: `Bearer ${token()}` });
     assert.equal(response.status, 404);
@@ -177,6 +178,14 @@ test("a token for another address, or without the read scope, gets nothing", asy
   const noRead = await post(handle, { authorization: `Bearer ${token({ scopes: ["write"] })}` });
   assert.equal(noRead.status, 403);
   assert.match(noRead.headers.get("www-authenticate") ?? "", /error="insufficient_scope".*scope="read"/);
+});
+
+test("the Android app's tokens, bound to its own API (#687), get 401 here and touch no database", async () => {
+  const { handle, queries } = endpoint({ ...ENABLED, MOBILE_APP_ENABLED: "true" });
+  const response = await post(handle, { authorization: `Bearer ${token({ resource: `${ORIGIN}/api/mobile` })}` });
+  assert.equal(response.status, 401);
+  assert.ok((response.headers.get("www-authenticate") ?? "").includes('error_description="The access token is for a different address."'));
+  assert.deepEqual(queries, []);
 });
 
 test("it's stateless: GET (a server-sent stream) and DELETE (ending a session) answer 405", async () => {

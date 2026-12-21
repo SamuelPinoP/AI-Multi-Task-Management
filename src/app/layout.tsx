@@ -16,6 +16,7 @@ import { isAppAdmin } from "@/lib/app-admin";
 import { getSessionUser, mustConfirmEmail } from "@/lib/auth";
 import { siteVerification } from "@/lib/legal";
 import { isMcpEnabled } from "@/lib/mcp/connect";
+import { isMobileAppEnabled } from "@/lib/mobile/app";
 import { parseWidth, SIDEBAR_LIMITS } from "@/lib/panel-resize";
 import { parseSidebarProjects, SIDEBAR_COLLAPSED_COOKIE, SIDEBAR_PROJECTS_COOKIE, SIDEBAR_WIDTH_COOKIE } from "@/lib/sidebar-state";
 import { getUserTimeZone } from "@/lib/user-time-server";
@@ -88,7 +89,7 @@ export default async function RootLayout({
                 initialSidebarWidth={sidebarWidth}
                 initialProjectsOpen={sidebarProjectsOpen}
                 googleSignIn={Boolean(currentUser?.isGuest) && isGoogleSignInEnabled()}
-                integrations={isMcpEnabled(process.env)}
+                integrations={isMcpEnabled(process.env) || isMobileAppEnabled(process.env)}
                 liveUpdates={realtimeSettings(process.env) !== null}
               >
                 {children}

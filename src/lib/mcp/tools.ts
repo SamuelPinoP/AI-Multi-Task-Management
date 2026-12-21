@@ -11,8 +11,8 @@ import { asData } from "@/lib/ai/prompt";
 import { MCP_TOOLS } from "@/lib/ai/tools";
 import type { AgentTool, ToolContext, ToolDb, ToolOutput } from "@/lib/ai/tools/define";
 import type { ToolWriter } from "@/lib/ai/tools/writer";
-import { isLastActiveStale, lastActiveStaleBefore } from "@/lib/sign-in-history-core";
-import { isValidTimeZone, toWallClock } from "@/lib/user-time";
+import { checkGrant } from "@/lib/mcp/grants";
+import { toWallClock } from "@/lib/user-time";
 import type { WriteActor } from "@/lib/writes";
 
 /** What the tools read, plus the grants they check and the log they write. */
@@ -98,39 +98,6 @@ function callerOf(authInfo: AuthInfo | undefined): (McpCaller & { appUrl: string
   const grantId = authInfo?.extra?.grantId;
   if (typeof userId !== "string" || typeof grantId !== "string" || !authInfo?.resource) return null;
   return { userId, grantId, appUrl: authInfo.resource.origin };
-}
-
-/**
- * Whether the token's grant still stands, and if it does, the person's time zone and who changes
- * are made as: the person, via the app's name as they approved it. A disconnected app, another
- * person's grant, a scope the grant lacks, a guest, or an account whose email isn't confirmed all
- * get null. Marks the grant used, at most once an hour, while the database is awake.
- */
-export async function checkGrant(db: McpDb, caller: McpCaller & { scopes: string[] }, now: Date) {
-  const grant = await db.mcpGrant.findUnique({
-    where: { id: caller.grantId },
-    select: {
-      userId: true,
-      clientName: true,
-      scopes: true,
-      revokedAt: true,
-      lastUsedAt: true,
-      user: { select: { isGuest: true, emailVerifiedAt: true, timeZone: true, name: true, email: true } },
-    },
-  });
-  if (!grant || grant.revokedAt || grant.userId !== caller.userId) return null;
-  // Sign-in (#477) refuses both; a grant that exists anyway gets nothing.
-  if (grant.user.isGuest || !grant.user.emailVerifiedAt) return null;
-  if (!caller.scopes.every((scope) => grant.scopes.includes(scope))) return null;
-
-  if (isLastActiveStale(grant.lastUsedAt, now)) {
-    await db.mcpGrant.updateMany({
-      where: { id: caller.grantId, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: lastActiveStaleBefore(now) } }] },
-      data: { lastUsedAt: now },
-    });
-  }
-  const actor: WriteActor = { id: grant.userId, name: grant.user.name, email: grant.user.email, via: grant.clientName };
-  return { timeZone: isValidTimeZone(grant.user.timeZone) ? grant.user.timeZone : "UTC", actor };
 }
 
 const errorName = (error: unknown) => (error instanceof Error ? error.name : "UnknownError");

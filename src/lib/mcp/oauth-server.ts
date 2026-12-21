@@ -7,13 +7,20 @@
 // - Token: trades a code (with PKCE) or a refresh token for an access token and a new refresh token.
 // - Register (RFC 7591) for apps without a metadata document, and revoke (RFC 7009).
 //
-// Everything answers 404 while MCP_ENABLED is off. Every request an app makes is rate-limited per
-// network. A code or refresh token that proves who's asking also counts against its device (for a
-// refresh), its account and its app, in that order.
+// The Android app (#687) signs in here too. Sign-in tells it from AI apps by the addresses it
+// returns to (its own scheme, appAudience), binds its tokens to /api/mobile instead of /api/mcp, and
+// names it MOBILE_APP_NAME, whatever name it registered with.
+//
+// Everything answers 404 while both MCP_ENABLED and MOBILE_APP_ENABLED are off, and each kind of app
+// gets 404 while its own switch is off: AI apps can't sign in while only the Android app may, and
+// the other way round. Every request an app makes is rate-limited per network. A code or refresh
+// token that proves who's asking also counts against its device (for a refresh), its account and its
+// app, in that order.
 import { ACCESS_TOKEN_PREFIX, ACCESS_TOKEN_SECONDS, mcpTokenSecret, mintAccessToken } from "@/lib/mcp/access-token";
 import { clientMetadataUrl, cleanAppName, type ClientMetadataResolver } from "@/lib/mcp/client-metadata";
 import { isMcpEnabled } from "@/lib/mcp/connect";
 import {
+  appAudience,
   AUTHORIZATION_CODE_SECONDS,
   authorizationResponse,
   authorizationServerMetadata,
@@ -23,9 +30,10 @@ import {
   grantedScope,
   hashSecret,
   isAllowedRedirectUri,
+  isAudienceEnabled,
   isLoopbackRedirect,
+  isSignInEnabled,
   isThisResource,
-  mcpResource,
   newAuthorizationCode,
   newClientId,
   newClientSecret,
@@ -36,6 +44,8 @@ import {
   readRefreshToken,
   redirectAddress,
   requestedScopes,
+  resourceAudience,
+  resourceFor,
   sameText,
   TOKEN_ENDPOINT_AUTH_METHODS,
   verifyCodeVerifier,
@@ -46,6 +56,7 @@ import {
 } from "@/lib/mcp/oauth";
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { mayConnectApps, type AccountCheck, type OAuthStore } from "@/lib/mcp/oauth-store";
+import { MOBILE_APP_NAME } from "@/lib/mobile/app";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { clientIpFrom, RATE_LIMITS, tooManyAttemptsMessage, type RateLimitRule } from "@/lib/rate-limit-core";
 import { fromThisSite } from "@/lib/same-site";
@@ -66,9 +77,9 @@ export type OAuthServerDeps = {
 /** Who is on the consent page: the session's user, or null when signed out. */
 export type ConsentUser = ({ id: string } & AccountCheck) | null;
 
-/** What the consent page shows, or why it can't. */
+/** What the consent page shows, or why it can't. `mobile` is the Android app (#687), which the page describes in its own words. */
 export type ConsentCheck =
-  | { kind: "consent"; request: AuthorizationRequest; app: { name: string; address: string; loopback: boolean } }
+  | { kind: "consent"; request: AuthorizationRequest; app: { name: string; address: string; loopback: boolean; mobile: boolean } }
   | { kind: "fatal"; message: string }
   | { kind: "redirect"; location: string };
 
@@ -213,6 +224,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     const codeHash = hashSecret(code);
     const stored = await store.findCode(codeHash);
     if (!stored || stored.clientId !== clientId) return oauthError("invalid_grant", "The code isn't valid.");
+    if (!isAudienceEnabled(env, resourceAudience(stored.resource))) return notFound();
     if (stored.usedAt) {
       // A second use means someone else may hold the code, so what the first use got stops working (OAuth 2.1, section 4.1.3).
       if (stored.grantId) await store.revokeGrant(stored.grantId, at);
@@ -260,6 +272,9 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     const parsed = readRefreshToken(presented);
     const stored = parsed ? await store.findRefreshToken(parsed.id) : null;
     if (!parsed || !stored || stored.grant.clientId !== clientId) return oauthError("invalid_grant", "The refresh token isn't valid.");
+    // Off for its kind of app: 404, which the Android app reads as "not here now" and keeps its
+    // connection, rather than invalid_grant, which would end it for good.
+    if (!isAudienceEnabled(env, resourceAudience(stored.resource))) return notFound();
 
     const presentedHash = hashSecret(parsed.secret);
     const reused = async () => {
@@ -329,21 +344,26 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     if (limited) return { kind: "fatal", message: FATAL_PROBLEMS.tooMany };
     const found = await findApp(id.clientId);
     if (!found.ok) return { kind: "fatal", message: found.message };
+    // An app's addresses say which kind it is. Registering refuses a mix; a metadata document can still have one.
+    const audience = appAudience(found.app.redirectUris);
+    if (!audience) return { kind: "fatal", message: FATAL_PROBLEMS.badRedirect };
+    if (!isAudienceEnabled(env, audience)) return { kind: "fatal", message: FATAL_PROBLEMS.appOff };
 
-    const check = checkAuthorizationRequest(params, found.app, { issuer: origin, resource: mcpResource(origin) });
+    const check = checkAuthorizationRequest(params, found.app, { issuer: origin, resource: resourceFor(audience, origin) });
     if (!check.ok) return "fatal" in check ? { kind: "fatal", message: check.fatal } : { kind: "redirect", location: check.redirect };
     const { redirectUri } = check.request;
+    const mobile = audience === "mobile";
     return {
       kind: "consent",
       request: check.request,
-      app: { name: found.app.name, address: redirectAddress(redirectUri), loopback: isLoopbackRedirect(redirectUri) },
+      app: { name: mobile ? MOBILE_APP_NAME : found.app.name, address: redirectAddress(redirectUri), loopback: isLoopbackRedirect(redirectUri), mobile },
     };
   }
 
   return {
-    /** RFC 8414 metadata. */
+    /** RFC 8414 metadata, which the Android app reads too. */
     authorizationServerMetadata(request: Request) {
-      if (!isMcpEnabled(env)) return notFound();
+      if (!isSignInEnabled(env)) return notFound();
       const origin = oauthOrigin(env, request.headers, request.url);
       return Response.json(authorizationServerMetadata(origin), { headers: { ...CORS_HEADERS, "Cache-Control": "public, max-age=3600" } });
     },
@@ -363,7 +383,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
      * person goes back to the app with 303, which a browser follows with GET.
      */
     async decide(request: Request, currentUser: () => Promise<ConsentUser>): Promise<Response> {
-      if (!isMcpEnabled(env)) return notFound();
+      if (!isSignInEnabled(env)) return notFound();
       // Only AI Multi's own page may post here, so another site can't click Allow for someone.
       if (!fromThisSite(request)) return oauthError("access_denied", "Allow and Cancel only work on AI Multi's own page.", 403);
       const form = await readForm(request);
@@ -428,7 +448,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
 
     /** The token endpoint: authorization_code (with PKCE) and refresh_token. */
     async token(request: Request): Promise<Response> {
-      if (!isMcpEnabled(env)) return notFound();
+      if (!isSignInEnabled(env)) return notFound();
       const secret = mcpTokenSecret(env);
       if (!secret) {
         console.error("mcp_misconfigured", { missing: "MCP_TOKEN_SECRET" });
@@ -451,9 +471,9 @@ export function createOAuthServer(deps: OAuthServerDeps) {
         : oauthError("invalid_request", "grant_type is required, once.");
     },
 
-    /** Dynamic Client Registration (RFC 7591), for apps without a metadata document. */
+    /** Dynamic Client Registration (RFC 7591), for apps without a metadata document, such as the Android app. */
     async register(request: Request): Promise<Response> {
-      if (!isMcpEnabled(env)) return notFound();
+      if (!isSignInEnabled(env)) return notFound();
       const limited = await overLimit([[RATE_LIMITS.oauthRegisterIp, clientIpFrom(request.headers)]]);
       if (limited) return limited;
       if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
@@ -479,6 +499,10 @@ export function createOAuthServer(deps: OAuthServerDeps) {
       ) {
         return oauthError("invalid_redirect_uri", "redirect_uris must list 1 to 10 https, loopback (http://127.0.0.1, http://localhost) or app addresses.");
       }
+      const audience = appAudience(redirectUris as string[]);
+      if (!audience) return oauthError("invalid_redirect_uri", `redirect_uris can't mix ${MOBILE_APP_NAME}'s addresses with other apps' addresses.`);
+      // Off for this kind of app: the same 404 as with sign-in off, which the Android app reads as "not here now".
+      if (!isAudienceEnabled(env, audience)) return notFound();
       // RFC 7591 makes client_secret_basic the default when an app doesn't say.
       const method = body.token_endpoint_auth_method ?? "client_secret_basic";
       if (typeof method !== "string" || !(TOKEN_ENDPOINT_AUTH_METHODS as readonly string[]).includes(method)) {
@@ -523,7 +547,8 @@ export function createOAuthServer(deps: OAuthServerDeps) {
      * by one: they last an hour, and disconnecting the app stops them at once.
      */
     async revoke(request: Request): Promise<Response> {
-      if (!isMcpEnabled(env)) return notFound();
+      // Ending a connection works for every kind of app while sign-in is on for any.
+      if (!isSignInEnabled(env)) return notFound();
       const form = await readForm(request);
       if (!form) return oauthError("invalid_request", "Send the request as application/x-www-form-urlencoded.");
       const credentials = readClientCredentials(request, form);

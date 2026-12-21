@@ -4,10 +4,11 @@ import { notFound, redirect } from "next/navigation";
 import { ConsentCard, ConsentProblem, GuestConsentCard } from "@/components/oauth/consent-card";
 import { requirePageUser } from "@/lib/auth";
 import { isGoogleSignInEnabled } from "@/lib/google-auth";
-import { appTile, isMcpEnabled, knownApp } from "@/lib/mcp/connect";
-import { oauthOrigin } from "@/lib/mcp/oauth";
+import { appTile, knownApp } from "@/lib/mcp/connect";
+import { isSignInEnabled, oauthOrigin } from "@/lib/mcp/oauth";
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { oauthServer } from "@/lib/mcp/oauth-routes";
+import { MOBILE_APP_TILE } from "@/lib/mobile/app";
 import { clientIpFrom } from "@/lib/rate-limit-core";
 
 export const metadata: Metadata = {
@@ -30,10 +31,12 @@ function toSearchParams(values: SearchParams) {
  * Where an AI app sends the person to connect (#477, design 3C): the OAuth 2.1 authorization
  * endpoint. Signed-out visitors log in first and come back (src/proxy.ts), and an unconfirmed email
  * is confirmed first (requirePageUser). A link that's wrong about the app itself shows why; any
- * other mistake goes back to the app as an OAuth error. Off unless MCP_ENABLED is "true".
+ * other mistake goes back to the app as an OAuth error. The Android app (#687) connects here too,
+ * described in its own words. Off unless MCP_ENABLED or MOBILE_APP_ENABLED is "true", and an app
+ * whose own switch is off is told so.
  */
 export default async function AuthorizePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  if (!isMcpEnabled(process.env)) notFound();
+  if (!isSignInEnabled(process.env)) notFound();
   const user = await requirePageUser();
   const params = toSearchParams(await searchParams);
   const requestHeaders = await headers();
@@ -44,7 +47,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   if (consent.kind === "redirect") redirect(consent.location);
   if (consent.kind === "fatal") return <ConsentProblem message={consent.message} />;
 
-  const app = { ...consent.app, tile: knownApp(consent.app)?.tile ?? appTile(consent.app.name) };
+  const app = { ...consent.app, tile: consent.app.mobile ? MOBILE_APP_TILE : (knownApp(consent.app)?.tile ?? appTile(consent.app.name)) };
   // Who the page was made for, so Allow from a copy left open after switching accounts in another tab acts for nobody (#611).
   const fields: Array<[string, string]> = [...[...params.entries()].filter(([name]) => name !== "pageUser"), ["pageUser", user.id]];
   if (user.isGuest) {

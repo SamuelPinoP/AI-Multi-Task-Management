@@ -18,6 +18,7 @@ import {
   type ConnectedAppView,
   type ConnectStep,
 } from "@/lib/mcp/connect";
+import { isMobileAppConnection, MOBILE_APP_DESCRIPTION, MOBILE_APP_TILE } from "@/lib/mobile/app";
 import { openGuestSignup } from "@/lib/workspace-events";
 
 /** The rows' small buttons (design 1A): 2rem tall. */
@@ -168,11 +169,19 @@ function AppRow({ app, open, onToggle, serverUrl }: { app: ConnectApp; open: boo
 /** A connected app's name in the list: the app's own name when it's one the list knows, else the name it gave. */
 const connectedName = (app: ConnectedAppView) => knownApp(app)?.name ?? app.name;
 
+/** What Disconnect's dialog says: the Android app (#687) signs out on the phone, and connects again from there. */
+function disconnectMessage(app: ConnectedAppView) {
+  const name = connectedName(app);
+  return isMobileAppConnection(app)
+    ? `${name} loses access to your AI Multi account right away, and your phone signs out the next time it syncs. To use it again, connect it in the Multi app.`
+    : `${name} loses access to your AI Multi account right away. To use it again, connect it here.`;
+}
+
 /** One connected app (design 4C): when it connected, when it was last used, and Disconnect. */
 function ConnectedAppRow({ app, onDisconnect }: { app: ConnectedAppView; onDisconnect: () => void }) {
   const timeZone = useUserTimeZone();
   const today = useTodayKey();
-  const known = knownApp(app);
+  const known = isMobileAppConnection(app) ? { tile: MOBILE_APP_TILE, description: MOBILE_APP_DESCRIPTION } : knownApp(app);
   const name = connectedName(app);
   const since = connectedAppDay(app.connectedAt, timeZone, today);
   const lastUsed = app.lastUsedAt ? connectedAppDay(app.lastUsedAt, timeZone, today) : "Not yet";
@@ -209,14 +218,18 @@ function ConnectedAppRow({ app, onDisconnect }: { app: ConnectedAppView; onDisco
  * The Integrations page (#480): the MCP server's address, the apps already connected with
  * Disconnect (design 4C, #477), then every other AI app with its steps (design 1A, with 2A's steps
  * in the row). Every app signs in with OAuth (#477), which guests can't grant, so their Copy and
- * Connect open the sign-up pop-up instead.
+ * Connect open the sign-up pop-up instead. Without `mcp`, only the Android app can connect (#687):
+ * the page lists the connected apps alone, and says how to connect a phone when there are none.
  */
 export function IntegrationsView({
   serverUrl,
+  mcp = true,
   guest,
   connected: connectedApps,
 }: {
   serverUrl: string;
+  /** Whether AI apps can connect (MCP_ENABLED). */
+  mcp?: boolean;
   guest: boolean;
   connected: ConnectedAppView[];
 }) {
@@ -252,20 +265,28 @@ export function IntegrationsView({
         <h1 className="text-title">Integrations</h1>
       </header>
 
-      <section
-        aria-labelledby="server-address"
-        className="grid gap-2 border-b border-line bg-surface px-4 pb-3.5 pt-3 max-sm:border-t sm:flex sm:items-center sm:gap-6 sm:px-6 sm:py-3.5"
-      >
-        <div className="min-w-0">
-          <h2 id="server-address" className="text-sm font-semibold">
-            Server address
-          </h2>
-          <p className="text-[0.8125rem] leading-[1.1875rem] text-muted">Paste it into any AI app that connects to MCP servers.</p>
-        </div>
-        <div className="min-w-0 sm:ml-auto sm:max-w-160 sm:flex-1">
-          <CodeBox text={serverUrl} what="the server address" copied="Server address copied" onCopy={askGuestToSignUp} />
-        </div>
-      </section>
+      {mcp ? (
+        <section
+          aria-labelledby="server-address"
+          className="grid gap-2 border-b border-line bg-surface px-4 pb-3.5 pt-3 max-sm:border-t sm:flex sm:items-center sm:gap-6 sm:px-6 sm:py-3.5"
+        >
+          <div className="min-w-0">
+            <h2 id="server-address" className="text-sm font-semibold">
+              Server address
+            </h2>
+            <p className="text-[0.8125rem] leading-[1.1875rem] text-muted">Paste it into any AI app that connects to MCP servers.</p>
+          </div>
+          <div className="min-w-0 sm:ml-auto sm:max-w-160 sm:flex-1">
+            <CodeBox text={serverUrl} what="the server address" copied="Server address copied" onCopy={askGuestToSignUp} />
+          </div>
+        </section>
+      ) : null}
+
+      {!mcp && connected.length === 0 ? (
+        <p className="border-b border-line bg-surface px-4 py-3.5 text-sm text-muted max-sm:border-t sm:px-6">
+          No apps are connected. To connect your Android phone, open Settings in the Multi app.
+        </p>
+      ) : null}
 
       {connected.length > 0 ? (
         <section aria-labelledby="connected-apps">
@@ -283,31 +304,33 @@ export function IntegrationsView({
         </section>
       ) : null}
 
-      <section aria-labelledby="ai-assistants">
-        <div className={groupBarClass}>
-          <h2 id="ai-assistants" className="text-[0.9375rem] font-semibold">
-            AI assistants
-          </h2>
-          <span className="font-mono text-2xs tabular-nums text-muted">{apps.length}</span>
-        </div>
-        <ul>
-          {apps.map((app) => (
-            <AppRow
-              key={app.id}
-              app={app}
-              serverUrl={serverUrl}
-              open={openId === app.id}
-              onToggle={askGuestToSignUp ?? (() => setOpenId((current) => (current === app.id ? null : app.id)))}
-            />
-          ))}
-        </ul>
-      </section>
+      {mcp ? (
+        <section aria-labelledby="ai-assistants">
+          <div className={groupBarClass}>
+            <h2 id="ai-assistants" className="text-[0.9375rem] font-semibold">
+              AI assistants
+            </h2>
+            <span className="font-mono text-2xs tabular-nums text-muted">{apps.length}</span>
+          </div>
+          <ul>
+            {apps.map((app) => (
+              <AppRow
+                key={app.id}
+                app={app}
+                serverUrl={serverUrl}
+                open={openId === app.id}
+                onToggle={askGuestToSignUp ?? (() => setOpenId((current) => (current === app.id ? null : app.id)))}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <ConfirmDialog
         open={asking !== null}
         kind="confirm"
         title={asking ? `Disconnect ${connectedName(asking)}?` : ""}
-        message={asking ? `${connectedName(asking)} loses access to your AI Multi account right away. To use it again, connect it here.` : ""}
+        message={asking ? disconnectMessage(asking) : ""}
         confirmLabel="Disconnect"
         loading={busy}
         onConfirm={() => asking && void disconnect(asking)}
