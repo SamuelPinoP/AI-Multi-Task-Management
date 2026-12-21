@@ -65,6 +65,7 @@
     "@axe-core/playwright": "^4.14.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@playwright/test": "^1.66.1",
+    "@radix-ui/react-toggle": "^1.2.5",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^24.19.5",
     "@types/nodemailer": "8.0.2",
@@ -82,13 +83,16 @@
       "effect": "3.22.5"
     },
     "@prisma/studio-core": {
-      "@radix-ui/react-toggle": "1.2.5"
+      "@radix-ui/react-toggle": "$@radix-ui/react-toggle"
     },
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.5"
     },
     "@vercel/cli-config": {
       "zod": "^4.6.6"
+    },
+    "prisma": {
+      "mysql2": "3.25.0"
     }
   }
 }
