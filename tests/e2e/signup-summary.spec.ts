@@ -1,6 +1,4 @@
 import { randomInt, randomUUID } from "node:crypto";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
 import { expect, test } from "@playwright/test";
 import { lastFullWeek, sendSignupSummary } from "../../src/lib/signup-summary";
 import { queryDatabase, signUpAndLogIn } from "./helpers";
@@ -17,6 +15,8 @@ test("calls at the same moment send each admin one summary, and a failed one is 
   const during = (day: number) => new Date(weekStart.getTime() + day * DAY_MS);
   const run = randomUUID().slice(0, 8);
   const [ada, bo] = ["ada", "bo"].map((name) => `${name}-${run}@example.test`);
+  // Imported here, not at the top: the smoke tests of a preview load every spec without a generated Prisma client.
+  const [{ PrismaClient }, { PrismaPg }] = await Promise.all([import("@prisma/client"), import("@prisma/adapter-pg")]);
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
   const account = (name: string, createdAt: Date, isGuest = false) => ({ email: `e2e-summary-${run}-${name}@example.test`, createdAt, isGuest });
 
