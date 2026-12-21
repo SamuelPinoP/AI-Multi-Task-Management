@@ -329,7 +329,7 @@ next week, an event the next day and a goal for the week:
 
 ## The Android app
 
-The Android app, [Multi](https://github.com/SamuelPinoP/Multi), signs in with
+The Android app, [AI Multi for Android](https://github.com/SamuelPinoP/Multi), signs in with
 the same OAuth 2.1 server and consent page as AI apps (#687), and syncs through
 its own API under `/api/mobile` (#688). It has a switch of its own,
 `MOBILE_APP_ENABLED`, so it can be on while MCP stays off; with it off, its
@@ -337,17 +337,22 @@ sign-in and API answer 404, the API's with no body, which the app reads as "this
 AI Multi doesn't sync" and "this AI Multi has no assistant".
 
 - **Which app it is:** the app registers (RFC 7591) with addresses of its own
-  scheme only, its application ID (`com.example.multi:/oauth2redirect`,
-  `MOBILE_APP_IDS` in `src/lib/mobile/app.ts`). Sign-in treats such an app as
-  the Android app, names it "Multi for Android" on the consent page and in
-  Connected apps whatever name it registered with, and says what it can do: see
-  tasks, projects, labels, notes and events and keep a copy on the phone, and,
-  if the person allows, change them. A registration that mixes its addresses
-  with others is refused, and each kind of app gets 404 while its own switch is
-  off.
+  scheme only, its application ID (`io.github.samuelpinop.aimulti:/oauth2redirect`,
+  `MOBILE_APP_IDS` in `src/lib/mobile/app.ts`). Debug builds keep
+  `com.example.multi`, every build's ID before SamuelPinoP/Multi#745, until the
+  app is on Google Play, and then add `.debug` to the ID.
+  Sign-in treats such an app as the Android app, names it "AI Multi for Android"
+  on the consent page and in Connected apps whatever name it registered with,
+  and says what it can do: see tasks, projects, labels, notes and events and
+  keep a copy on the phone, and, if the person allows, change them. A
+  registration that mixes its addresses with others is refused, and each kind
+  of app gets 404 while its own switch is off.
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
   `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
   at `/api/mobile`.
+- **Connected apps:** a grant keeps the name it was made under, so a phone
+  connected before SamuelPinoP/Multi#745 shows as "Multi for Android", still
+  as the app.
 - **Disconnect:** every request to the app's API checks the grant
   (`src/lib/mobile/access.ts`), so after Disconnect on Connected apps the phone
   gets 401 on its next request, its refresh gets `invalid_grant`, and it signs
@@ -374,7 +379,7 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
     everything again.
   - Members change a shared project's priority and its tasks; only its owner
     renames or deletes it. Changes from the phone show in a task's history,
-    named "via Multi for Android", but not in Activity, so a first upload of
+    named "via AI Multi for Android", but not in Activity, so a first upload of
     hundreds of items doesn't flood it.
   - Rate limits per person: 120 requests in 10 minutes and 1,000 a day.
 - **Push messages** (#689): after a change, the phones of the people it

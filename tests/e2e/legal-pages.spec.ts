@@ -33,7 +33,7 @@ test("both documents open signed out, dated, with the contact address", async ({
   // The Android app (#687, #688): what sync records and for how long (SYNC_RECORD_DAYS, and a day), and how to disconnect it.
   await expect(policy.getByRole("heading", { name: "The Multi app for Android" })).toBeVisible();
   await expect(policy.getByText(/These records are deleted after 91 days, and backups leave them out/)).toBeVisible();
-  await expect(policy.getByText(/click Disconnect next to Multi for Android/)).toBeVisible();
+  await expect(policy.getByText(/click Disconnect next to AI Multi for Android/)).toBeVisible();
   // Connecting GitHub (#487): what it reads, keeps and never stores, and how to disconnect it.
   await expect(policy.getByRole("heading", { name: "GitHub repositories" })).toBeVisible();
   await expect(policy.getByText(/numbers, titles and states, when they last changed, and the GitHub usernames of the people who opened them/)).toBeVisible();

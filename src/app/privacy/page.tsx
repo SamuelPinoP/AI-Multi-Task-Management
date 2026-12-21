@@ -416,7 +416,7 @@ export default function PrivacyPage() {
         <p>
           The Multi app for Android can keep a copy of your work on your phone, in step with AI Multi. You connect it from
           the app&apos;s Settings, and it connects only after you approve it on the same AI Multi page as AI apps, where
-          it&apos;s named Multi for Android. Guest workspaces and accounts whose email address isn&apos;t confirmed
+          it&apos;s named AI Multi for Android. Guest workspaces and accounts whose email address isn&apos;t confirmed
           can&apos;t connect it.
         </p>
         <ul className={legalListClass}>
@@ -429,7 +429,7 @@ export default function PrivacyPage() {
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
             projects, labels, tasks, notes and events from your phone. Tasks, notes and events it deletes go to the Trash;
             projects and labels are deleted for good, as they are in AI Multi. Its changes are made as you, and a
-            task&apos;s history names the app (&quot;via Multi for Android&quot;).
+            task&apos;s history names the app (&quot;via AI Multi for Android&quot;).
           </li>
           <li>
             <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps
@@ -446,9 +446,9 @@ export default function PrivacyPage() {
             no longer works, or when the same phone connects to another account, and backups leave it out.
           </li>
           <li>
-            <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to Multi
-            for Android. It loses access at once, and your phone signs out the next time it syncs. Deleting your account
-            disconnects it too.
+            <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to AI
+            Multi for Android. It loses access at once, and your phone signs out the next time it syncs. Deleting your
+            account disconnects it too.
           </li>
         </ul>
       </LegalSection>
