@@ -8,20 +8,23 @@ type Env = Record<string, string | undefined>;
 /** Where the app's API lives (#688). Its access tokens are bound to this address (RFC 8707), as AI apps' are to /api/mcp. */
 export const MOBILE_API_PATH = "/api/mobile";
 
-/** How the consent page and Connected apps name the app, whatever name it registers with. */
-export const MOBILE_APP_NAME = "Multi for Android";
+/** How the consent page and Connected apps name the app, whatever name it registers with (Multi#745). */
+export const MOBILE_APP_NAME = "AI Multi for Android";
+/** The names sign-in gave the app before. Grants keep the name they were made under. */
+const FORMER_MOBILE_APP_NAMES: readonly string[] = ["Multi for Android"];
 /** Letters on its tile, like the AI apps' tiles. */
 export const MOBILE_APP_TILE = "Mu";
 /** What Connected apps says beneath its name. */
-export const MOBILE_APP_DESCRIPTION = "Syncs with the Multi app on your Android phone";
+export const MOBILE_APP_DESCRIPTION = "Syncs with the AI Multi app on your Android phone";
 
 /**
- * The app's IDs (its `applicationId`). Its sign-in sends the person back to an address with that
- * scheme, com.example.multi:/oauth2redirect (RFC 8252, section 7.1), so an app that registers only
- * such addresses is this app, and anything it signs in to comes back to it. Multi#745 changes the ID
- * before the first release: add the new one here.
+ * The app's IDs (its `applicationId`, Multi#745): release builds, then debug builds, then the ID
+ * from before Multi#745, which builds of older code still have. Its sign-in sends the person back to
+ * an address with that scheme, such as io.github.samuelpinop.aimulti:/oauth2redirect (RFC 8252,
+ * section 7.1), so an app that registers only such addresses is this app, and anything it signs in
+ * to comes back to it.
  */
-export const MOBILE_APP_IDS: readonly string[] = ["com.example.multi"];
+export const MOBILE_APP_IDS: readonly string[] = ["io.github.samuelpinop.aimulti", "io.github.samuelpinop.aimulti.debug", "com.example.multi"];
 
 /** The switch: anything but "true" keeps the app's sign-in and its API off, as answers of 404. */
 export function isMobileAppEnabled(env: Env) {
@@ -40,9 +43,11 @@ export function isMobileAppRedirect(uri: string) {
 }
 
 /**
- * Whether a connected app is this one: sign-in names its grant MOBILE_APP_NAME, and the address it
- * returns to is its scheme alone, such as "com.example.multi". Only for how Connected apps shows it.
+ * Whether a connected app is this one: sign-in names its grant MOBILE_APP_NAME, or a name the app
+ * had when the grant was made, and the address it returns to is its scheme alone, such as
+ * "io.github.samuelpinop.aimulti". Only for how Connected apps shows it.
  */
 export function isMobileAppConnection(app: { name: string; address: string | null }) {
-  return app.name === MOBILE_APP_NAME && app.address !== null && MOBILE_APP_IDS.includes(app.address);
+  const named = app.name === MOBILE_APP_NAME || FORMER_MOBILE_APP_NAMES.includes(app.name);
+  return named && app.address !== null && MOBILE_APP_IDS.includes(app.address);
 }

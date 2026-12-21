@@ -24,7 +24,7 @@ type Grant = {
 
 const grant = (overrides: Partial<Grant> = {}): Grant => ({
   userId: "person",
-  clientName: "Multi for Android",
+  clientName: "AI Multi for Android",
   scopes: ["read", "write"],
   revokedAt: null,
   lastUsedAt: null,
@@ -106,7 +106,7 @@ test("a token for the app's API and a standing grant: the person, what the token
     clientId: "aim_ci_phone",
     scopes: ["read", "write"],
     timeZone: "Europe/Madrid",
-    actor: { id: "person", name: "Ana", email: "ana@example.com", via: "Multi for Android" },
+    actor: { id: "person", name: "Ana", email: "ana@example.com", via: "AI Multi for Android" },
   });
   // Connected apps' "Last used" is marked, at most once an hour.
   assert.deepEqual(queries, ["findUnique", "updateMany"]);
@@ -156,13 +156,22 @@ test("once the person disconnects the app, its next request gets 401, though its
 });
 
 test("the app is the one whose addresses are its own scheme, and Connected apps knows its grants", () => {
-  assert.equal(isMobileAppRedirect("com.example.multi:/oauth2redirect"), true);
-  assert.equal(isMobileAppRedirect("COM.EXAMPLE.MULTI:/oauth2redirect"), true);
+  // Release builds, debug builds (Multi#745), and builds from before Multi#745.
+  for (const id of ["io.github.samuelpinop.aimulti", "io.github.samuelpinop.aimulti.debug", "com.example.multi"]) {
+    assert.equal(isMobileAppRedirect(`${id}:/oauth2redirect`), true, id);
+  }
+  assert.equal(isMobileAppRedirect("IO.GITHUB.SAMUELPINOP.AIMULTI:/oauth2redirect"), true);
+  assert.equal(isMobileAppRedirect("io.github.samuelpinop.aimulti.evil:/oauth2redirect"), false);
+  assert.equal(isMobileAppRedirect("io.github.samuelpinop:/oauth2redirect"), false);
   assert.equal(isMobileAppRedirect("com.example.multi.evil:/oauth2redirect"), false);
-  assert.equal(isMobileAppRedirect("https://com.example.multi/oauth2redirect"), false);
+  assert.equal(isMobileAppRedirect("https://io.github.samuelpinop.aimulti/oauth2redirect"), false);
   assert.equal(isMobileAppRedirect("not an address"), false);
+  assert.equal(isMobileAppConnection({ name: "AI Multi for Android", address: "io.github.samuelpinop.aimulti" }), true);
+  assert.equal(isMobileAppConnection({ name: "AI Multi for Android", address: "io.github.samuelpinop.aimulti.debug" }), true);
+  // A grant keeps the name the app had when it was made, and is still the app.
   assert.equal(isMobileAppConnection({ name: "Multi for Android", address: "com.example.multi" }), true);
+  assert.equal(isMobileAppConnection({ name: "AI Multi for Android", address: "claude.ai" }), false);
   assert.equal(isMobileAppConnection({ name: "Multi for Android", address: "claude.ai" }), false);
-  assert.equal(isMobileAppConnection({ name: "Claude", address: "com.example.multi" }), false);
-  assert.equal(isMobileAppConnection({ name: "Multi for Android", address: null }), false);
+  assert.equal(isMobileAppConnection({ name: "Claude", address: "io.github.samuelpinop.aimulti" }), false);
+  assert.equal(isMobileAppConnection({ name: "AI Multi for Android", address: null }), false);
 });
