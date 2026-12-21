@@ -1,6 +1,6 @@
 // Draws the app's icons from the AI Multi logo (#716): the installable app's
-// icons in public/icons, the browser tab's src/app/favicon.ico, and the small
-// sizes of the logo in the app, src/components/brand/logo-fits.json.
+// icons in public/icons, the browser tab's src/app/favicon.ico, and the logo the
+// app shows (LogoMark), public/icons/logo-*.png and logo.svg.
 // Run `node scripts/generate-app-icons.mjs` after changing the artwork; the
 // files are committed. sharp comes with Next.js.
 //
@@ -8,16 +8,17 @@
 // src/lib/brand.ts, copied because a script can't import TypeScript;
 // src/lib/brand.test.ts checks that they still match.
 //
-// Small sizes. Scaled down to 16 to 64 pixels, the drawing falls between
+// Small sizes (#732). Scaled down to 16 to 84 pixels, the drawing falls between
 // pixels: its edges go soft and the hub runs into the arrows. Icon designers
-// draw each small size on its own pixel grid, as fonts are hinted, and this
-// script does the same from the one drawing (FITS below). For each size the
+// draw each small size on its own pixel grid, as fonts are hinted, and ship an
+// image for each, so the screen shows one pixel for pixel. This script does the
+// same from the one drawing (FITS below). For each size the
 // hub is snapped to whole pixels with a ring of seafoam cleared round it, thin
 // strokes get a fraction of a pixel thicker, and each arrow moves by less than
 // half a pixel to where it looks most like the drawing seen at that size
 // (compared after a slight blur, as the eye sees it) with the fewest half-lit
-// pixels, in one piece and touching neither its neighbours nor the hub. The
-// tab icon's images also get a contrast curve, which SVG can't do.
+// pixels, in one piece and touching neither its neighbours nor the hub. A
+// contrast curve then firms up the edges.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -76,30 +77,39 @@ function ico(images) {
 }
 
 // Each small size, in its own pixels: the hub's radius, the ring cleared round
-// it, and how much thicker the strokes get. The hub's radius is a whole or half
-// pixel, close to the drawing's, and the ring ends a whole number of pixels
-// from the middle, so a full pixel of seafoam parts the hub from the arrows. At
-// 16 px the hub is a 2 x 2 block in a one-pixel ring. Chosen by eye against the
-// drawing.
+// it, and how much thicker the strokes get. The hub stays close to the
+// drawing's, its edge on a pixel's edge where that's close enough, and the ring
+// ends on a pixel's edge, so a full pixel of seafoam parts the hub from the
+// arrows. (The middle is a pixel's corner at even sizes, a pixel's middle at odd
+// ones.) At 16 px the hub is a 2 x 2 block in a one-pixel ring. Chosen by eye
+// against the drawing.
 const FITS = {
   16: { hub: 1, ring: 1, thicken: 0.2, block: true },
   20: { hub: 2, ring: 1, thicken: 0.2 },
   24: { hub: 2, ring: 1, thicken: 0.15 },
   28: { hub: 2.5, ring: 1.5, thicken: 0.1 },
   32: { hub: 3, ring: 1, thicken: 0.1 },
+  35: { hub: 3.5, ring: 1, thicken: 0 },
   36: { hub: 3, ring: 1, thicken: 0 },
   40: { hub: 3.5, ring: 1.5, thicken: 0 },
+  42: { hub: 4, ring: 1, thicken: 0 },
   48: { hub: 4, ring: 1, thicken: 0 },
+  49: { hub: 4.5, ring: 1, thicken: 0 },
   56: { hub: 5, ring: 1, thicken: 0 },
+  60: { hub: 5, ring: 1, thicken: 0 },
   64: { hub: 6, ring: 1, thicken: 0 },
+  72: { hub: 6.5, ring: 1.5, thicken: 0 },
+  84: { hub: 7.5, ring: 1.5, thicken: 0 },
 };
 // The tab icon: 16 px at each display scale from 100% to 400%. Browsers take
 // the image of the exact size when there is one.
 const TAB_SIZES = [16, 20, 24, 28, 32, 36, 40, 48, 56, 64];
-// The logo's sizes in the app, in CSS pixels; LogoMark draws them fitted on
-// screens under 2x.
+// The logo in the app: LogoMark's sizes in CSS pixels, and the display scales
+// under 2x, each with an image (its srcset). From 2x up it shows logo.svg.
 const APP_SIZES = [28, 32, 48];
-// The tab icon's contrast curve: under 15% coverage goes to none, over 85% to full.
+const APP_SCALES = [1, 1.25, 1.5, 1.75];
+const APP_PIXELS = [...new Set(APP_SIZES.flatMap((size) => APP_SCALES.map((scale) => size * scale)))].sort((a, b) => a - b);
+// The contrast curve: under 15% coverage goes to none, over 85% to full.
 const CURVE = [0.15, 0.85];
 
 const SAMPLES = 8; // Each pixel is measured from 8 x 8 samples.
@@ -229,13 +239,10 @@ function shapeCount(mask, size) {
   return count;
 }
 
-/**
- * The logo fitted to `size` px: each pixel's coverage, and how far each arrow
- * moved, in pixels. `curve` is the contrast curve; SVG has none.
- */
-async function fit(size, curve = [0, 1]) {
+/** The logo fitted to `size` px: each pixel's coverage. */
+async function fit(size) {
   const { hub: hubRadius, ring, thicken, block } = FITS[size];
-  const [low, high] = curve;
+  const [low, high] = CURVE;
   const contrast = (coverage) => coverage.map((value) => Math.min(1, Math.max(0, (value - low) / (high - low))));
   const unit = (size * 0.3877) / 48; // pixels per unit of the logo's grid
   const units = (px) => (px / unit).toFixed(4);
@@ -299,12 +306,12 @@ async function fit(size, curve = [0, 1]) {
   for (const pick of picks) pick.coverage.forEach((value, pixel) => (coverage[pixel] = Math.max(coverage[pixel], value)));
   const shapes = shapeCount(lit(coverage), size);
   if (shapes !== 6) throw new Error(`${shapes} shapes at ${size} px, not the hub and five arrows`);
-  return { coverage, moves: picks.map(({ dx, dy }) => [dx / SAMPLES, dy / SAMPLES]) };
+  return coverage;
 }
 
-/** A tab icon image: the seafoam tile with the fitted logo in white. */
-async function tabImage(size) {
-  const { coverage } = await fit(size, CURVE);
+/** The seafoam tile with the logo in white, fitted to `size` px: a tab icon's image, or the app's at one scale. */
+async function fittedImage(size) {
+  const coverage = await fit(size);
   const tile = pixels(await samples(size, `<rect width="48" height="48" rx="12" fill="${ink}" />`), size);
   const color = [1, 3, 5].map((start) => parseInt(seafoam.slice(start, start + 2), 16));
   const rgba = Buffer.alloc(size * size * 4);
@@ -312,22 +319,11 @@ async function tabImage(size) {
     color.forEach((channel, index) => (rgba[pixel * 4 + index] = Math.round(channel + (255 - channel) * coverage[pixel])));
     rgba[pixel * 4 + 3] = Math.round(255 * tile[pixel]);
   }
-  return { size, data: await sharp(rgba, { raw: { width: size, height: size, channels: 4 } }).png({ compressionLevel: 9 }).toBuffer() };
+  return sharp(rgba, { raw: { width: size, height: size, channels: 4 } }).png({ compressionLevel: 9 }).toBuffer();
 }
 
-/** LogoMark's fitted sizes, in units of the logo's grid: the hub, the ring's outer edge, the stroke and each arrow's move. */
-async function appFits() {
-  const lines = [];
-  for (const size of APP_SIZES) {
-    const { moves } = await fit(size);
-    const unit = (size * 0.3877) / 48;
-    const units = (px) => Math.round((px / unit) * 100) / 100;
-    const { hub: hubRadius, ring, thicken } = FITS[size];
-    const entry = { hub: units(hubRadius), clear: units(hubRadius + ring), stroke: units(thicken), moves: moves.map(([x, y]) => [units(x), units(y)]) };
-    lines.push(`  "${size}": ${JSON.stringify(entry).replaceAll(",", ", ").replaceAll(":", ": ")}`);
-  }
-  return `{\n${lines.join(",\n")}\n}\n`;
-}
+const fitted = new Map();
+for (const size of [...new Set([...TAB_SIZES, ...APP_PIXELS])]) fitted.set(size, await fittedImage(size));
 
 const outputs = [
   ["public/icons/icon-192.png", await png(rounded, 192)],
@@ -340,8 +336,10 @@ const outputs = [
   ["public/icons/badge-96.png", await png(badge, 96)],
   // Next.js links app/favicon.ico from every page. (The sign-in redirect in
   // src/proxy.ts skips /favicon.ico, so it loads when signed out.)
-  ["src/app/favicon.ico", ico(await Promise.all(TAB_SIZES.map(tabImage)))],
-  ["src/components/brand/logo-fits.json", await appFits()],
+  ["src/app/favicon.ico", ico(TAB_SIZES.map((size) => ({ size, data: fitted.get(size) })))],
+  // LogoMark's images: each size at each scale under 2x, then the drawing.
+  ...APP_PIXELS.map((size) => [`public/icons/logo-${size}.png`, fitted.get(size)]),
+  ["public/icons/logo.svg", `${rounded}\n`],
 ];
 
 await mkdir(path.join(root, "public", "icons"), { recursive: true });

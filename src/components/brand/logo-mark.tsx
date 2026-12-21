@@ -1,45 +1,53 @@
-import { BRAND_SEAFOAM, LOGO_ARROW_PATH, LOGO_HUB_PATH, LOGO_INK, LOGO_TILE_TRANSFORM, LOGO_TURNS } from "@/lib/brand";
 import { cn } from "@/lib/cn";
-import fits from "./logo-fits.json";
 
 /** The logo's sizes in the app, in CSS pixels at the default text size. */
-export type LogoSize = keyof typeof fits extends `${infer Size extends number}` ? Size : never;
+export const LOGO_SIZES = [28, 32, 48] as const;
+export type LogoSize = (typeof LOGO_SIZES)[number];
+/** The display scales under 2x, each with an image of the logo fitted to its pixels. */
+export const LOGO_SCALES = [1, 1.25, 1.5, 1.75] as const;
 
 const SIZE_CLASSES: Record<LogoSize, string> = { 28: "h-7 w-7", 32: "h-8 w-8", 48: "h-12 w-12" };
+
+/** The logo's image for each display scale, as `srcset` lists them: fitted under 2x, then the drawing. */
+export function logoSrcSet(size: LogoSize) {
+  return [...LOGO_SCALES.map((scale) => `/icons/logo-${size * scale}.png ${scale}x`), "/icons/logo.svg 2x"].join(", ");
+}
 
 /**
  * The AI Multi logo (#716): five arrows round a hub, on a seafoam tile. It's
  * decorative: put the name next to it as text, so screen readers hear "AI Multi" once.
  *
- * Under 2 device pixels per CSS pixel it spans 28 to 48 pixels, where the drawing
- * falls between pixels and the hub runs into the arrows. There it's drawn fitted to
- * its size's pixels (logo-fits.json, from scripts/generate-app-icons.mjs): the hub
- * snapped to whole pixels with a ring of seafoam round it, and each arrow moved by
- * under half a pixel. Sharper screens show the drawing itself.
+ * Under 2 device pixels per CSS pixel it spans 28 to 84 pixels, where the drawing
+ * falls between pixels and the hub runs into the arrows (#732). As app icons come
+ * for each screen density, each size has an image for each display scale from 100%
+ * to 175%, fitted to its pixels by scripts/generate-app-icons.mjs, and the browser
+ * draws the one for the screen pixel for pixel. From 2x up it's the drawing itself,
+ * logo.svg, and so it is at the other text sizes, which make the logo a size no
+ * image is made for.
  */
 export function LogoMark({ size, className }: { size: LogoSize; className?: string }) {
-  const fit = fits[size];
   return (
-    <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false" className={cn(SIZE_CLASSES[size], className)}>
-      <rect width="48" height="48" rx="12" fill={BRAND_SEAFOAM} />
-      <g transform={LOGO_TILE_TRANSFORM} fill={LOGO_INK} className="[@media(min-resolution:2dppx)]:hidden">
-        {LOGO_TURNS.map((turn, index) => (
-          <path
-            key={turn}
-            d={LOGO_ARROW_PATH}
-            transform={`translate(${fit.moves[index].join(" ")}) rotate(${turn} 50 50)`}
-            {...(fit.stroke ? { stroke: LOGO_INK, strokeWidth: fit.stroke } : {})}
-          />
-        ))}
-        <circle cx="50" cy="50" r={fit.clear} fill={BRAND_SEAFOAM} />
-        <circle cx="50" cy="50" r={fit.hub} />
-      </g>
-      <g transform={LOGO_TILE_TRANSFORM} fill={LOGO_INK} className="hidden [@media(min-resolution:2dppx)]:inline">
-        {LOGO_TURNS.map((turn) => (
-          <path key={turn} d={LOGO_ARROW_PATH} transform={`rotate(${turn} 50 50)`} />
-        ))}
-        <path d={LOGO_HUB_PATH} />
-      </g>
-    </svg>
+    <span className={cn("block", SIZE_CLASSES[size], className)}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- next/image resizes one image; these are made for each scale. */}
+      <img
+        src={`/icons/logo-${size}.png`}
+        srcSet={logoSrcSet(size)}
+        width={size}
+        height={size}
+        alt=""
+        draggable={false}
+        className="h-full w-full text-scaled:hidden"
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element -- the drawing, loaded only when shown. */}
+      <img
+        src="/icons/logo.svg"
+        width={size}
+        height={size}
+        alt=""
+        draggable={false}
+        loading="lazy"
+        className="hidden h-full w-full text-scaled:block"
+      />
+    </span>
   );
 }

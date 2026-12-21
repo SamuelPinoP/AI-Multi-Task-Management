@@ -2,9 +2,10 @@
  * The AI Multi logo (#716), shared with Multi, the Android app (Multi#848):
  * five white "dart" arrows that turn counterclockwise round a white hub, on
  * seafoam. One arrow is drawn on a 100 x 100 grid and turned five times
- * around (50, 50). scripts/generate-app-icons.mjs draws the favicon and app
- * icons from the same paths, and fits the small sizes to their pixels
- * (LogoMark's in logo-fits.json); brand.test.ts checks that they still match.
+ * around (50, 50). scripts/generate-app-icons.mjs draws every image of it from
+ * the same paths: the favicon, the app icons, and the logo LogoMark shows, an
+ * image fitted to the pixels of each size and display scale under 2x and the
+ * drawing from 2x up (#732). brand.test.ts checks that they still match.
  */
 
 /** The tile's seafoam. It stays the same in both themes; white on it is 3.00:1. */

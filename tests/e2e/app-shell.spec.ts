@@ -218,7 +218,10 @@ test("The browser tab and the sidebar show the AI Multi logo", async ({ page, is
   await expect(sidebar.getByText("AI Multi", { exact: true })).toBeVisible();
   // No "Guest workspace" or "<name>'s workspace" under it any more (#415).
   await expect(sidebar.getByText(/workspace$/)).toHaveCount(0);
-  await expect(sidebar.locator('svg[aria-hidden="true"]').first()).toBeVisible();
+  // At 1x the sidebar's logo is the image fitted to its 32 px, loaded (#732).
+  const logo = sidebar.locator('img[alt=""]').first();
+  await expect(logo).toBeVisible();
+  expect(await logo.evaluate((image: HTMLImageElement) => [new URL(image.currentSrc).pathname, image.naturalWidth])).toEqual(["/icons/logo-32.png", 32]);
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(sidebar.getByText("AI Multi", { exact: true })).toHaveClass(/sr-only/);
 });
