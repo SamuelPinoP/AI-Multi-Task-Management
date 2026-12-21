@@ -123,12 +123,12 @@ Changing `MCP_TOKEN_SECRET` ends every access token at once, the Android app's t
 
 ### The Android app (optional, free)
 
-The Android app ([Multi](https://github.com/SamuelPinoP/Multi)) signs in on the same consent page (#687) and syncs through `/api/mobile` (#688). Its tokens work only there, and AI apps' only on `/api/mcp`, so it can be on while `MCP_ENABLED` stays off. Until `MOBILE_APP_ENABLED` is `"true"`, its sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
+The Android app ([AI Multi for Android](https://github.com/SamuelPinoP/Multi)) signs in on the same consent page (#687) and syncs through `/api/mobile` (#688). Its tokens work only there, and AI apps' only on `/api/mcp`, so it can be on while `MCP_ENABLED` stays off. Until `MOBILE_APP_ENABLED` is `"true"`, its sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
 
 1. If `MCP_TOKEN_SECRET` isn't set yet, add it as in step 1 above: it signs the app's tokens too. The deploy check refuses `MOBILE_APP_ENABLED="true"` without it.
 2. Run `npx -y vercel@latest env add MOBILE_APP_ENABLED production` and enter `true`. It takes effect with the next deploy.
 
-Connected apps on the Integrations page lists each phone's connection as "Multi for Android"; Disconnect signs the phone out on its next request. With only this switch on, the page lists the connected apps and nothing about AI apps.
+Connected apps on the Integrations page lists each phone's connection as "AI Multi for Android"; Disconnect signs the phone out on its next request. With only this switch on, the page lists the connected apps and nothing about AI apps.
 
 ## Deployment environment validation
 
