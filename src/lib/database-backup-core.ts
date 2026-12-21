@@ -12,7 +12,8 @@ export const BACKUP_MIN_INTERVAL_MS = 20 * 60 * 60 * 1000;
  * `prisma migrate deploy`), short-lived secrets that are useless after a
  * restore (login sessions, password reset tokens, pending upload slots), and the
  * Android app's records of what changed (#688): the database's triggers write
- * them as the restore adds rows, and the phones read everything again anyway.
+ * some as the restore adds rows, and the restore makes every phone read
+ * everything again.
  */
 export const BACKUP_EXCLUDED_TABLES = new Set([
   "_prisma_migrations",

@@ -661,9 +661,12 @@ Every day at about 07:00 UTC, Vercel Cron calls `/api/cron/backup`
 (`vercel.json`). It exports every table to one gzipped JSON file in the private
 R2 bucket under `backups/database/` and keeps the newest 30. Login sessions,
 password reset tokens and pending upload slots are left out; they're
-short-lived and useless after a restore. A second call within 20 hours does
-nothing, so the route is safe to leave public; set `CRON_SECRET` in Vercel to
-require it anyway. Locally the backups go to `./backups/` (ignored by git).
+short-lived and useless after a restore. So are the Android app's records of
+what changed (#688): a restore makes every phone read everything again at its
+next sync, and drop what the backup doesn't have. A second call within 20
+hours does nothing, so the route is safe to leave public; set `CRON_SECRET` in
+Vercel to require it anyway. Locally the backups go to `./backups/` (ignored by
+git).
 
 To restore: create an empty database (for example a new Neon branch), run
 `npx prisma migrate deploy` against it, then
@@ -703,7 +706,9 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
   app registrations older than 30 days that no connection uses (see "AI apps
   over MCP" above);
 - stored calendar feeds that no link points to any more (see "Calendar feeds"
-  below; replacing or turning off a link normally deletes its feed at once).
+  below; replacing or turning off a link normally deletes its feed at once);
+- the Android app's records of what changed, after 91 days, a day after no
+  cursor can need them (see "The Android app" above).
 
 It answers with the counts. A repeat call finds nothing new, so the route is
 safe to leave public; with `CRON_SECRET` set it is required, as for backups.
