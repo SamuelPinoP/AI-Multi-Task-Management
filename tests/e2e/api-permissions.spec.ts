@@ -6,7 +6,7 @@ import {
   type APIResponse,
   type BrowserContext,
 } from "@playwright/test";
-import { signUpAndLogIn, uniqueName } from "./helpers";
+import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Every project route checked as the project's Owner, an Admin, an Editor and
 // a signed-in outsider (#385: everyone in a project edits; the owner and admins
@@ -644,6 +644,27 @@ test("only the owner links GitHub", async () => {
   await expectStatuses("DELETE GitHub repository", (client) => client.delete(github), { admin: 403, editor: 403, outsider: 404, owner: 200 });
 });
 
+test("the owner and admins connect and disconnect GitHub through the app (#487)", async () => {
+  const github = `/api/projects/${projectId}/github`;
+  await expectStatuses("POST GitHub connect", (client) => client.post(`${github}/connect`, { data: {} }), {
+    editor: 403,
+    outsider: 404,
+    admin: 200,
+    owner: 200,
+  });
+  // Nobody here has been to GitHub, so nobody has repositories to choose from.
+  await expectStatuses("PUT a repository from the picker", (client) => client.put(github, { data: { repositoryId: "2" } }), {
+    editor: 403,
+    outsider: 404,
+    admin: 409,
+    owner: 409,
+  });
+  for (const role of ["admin", "owner"]) {
+    await queryDatabase(`UPDATE "Project" SET "githubRepo" = 'acme/plans', "githubInstallationId" = '1', "githubRepositoryId" = '2' WHERE id = $1`, [projectId]);
+    await expectStatuses("DELETE a connected repository", (client) => client.delete(github), { editor: 403, outsider: 404, [role]: 200 });
+  }
+});
+
 test("signed-out requests are rejected", async ({ baseURL }) => {
   const anonymous = await playwrightRequest.newContext({ baseURL });
   const calls: [string, () => Promise<APIResponse>][] = [
@@ -658,6 +679,8 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["PATCH member", () => anonymous.patch(`/api/projects/${projectId}/members/${editorMemberId}`, { data: { role: "ADMIN" } })],
     ["DELETE member", () => anonymous.delete(`/api/projects/${projectId}/members/${editorMemberId}`)],
     ["PUT GitHub repository", () => anonymous.put(`/api/projects/${projectId}/github`, { data: { repo: "a/b" } })],
+    ["POST GitHub connect", () => anonymous.post(`/api/projects/${projectId}/github/connect`, { data: {} })],
+    ["GET my GitHub repositories", () => anonymous.get("/api/github/repositories")],
     ["POST section", () => anonymous.post(`/api/projects/${projectId}/sections`, { data: { name: "x" } })],
     ["GET tasks", () => anonymous.get("/api/tasks")],
     ["PATCH task", () => anonymous.patch(`/api/tasks/${projectTaskId}`, { data: { title: "x" } })],

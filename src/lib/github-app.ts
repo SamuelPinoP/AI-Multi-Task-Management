@@ -145,8 +145,12 @@ export function githubInstallations(
     return asking;
   }
 
-  /** GETs `path` with the repository's token. A token GitHub stopped taking, as it does when the App is uninstalled, is replaced. */
+  /**
+   * GETs `path` with the repository's token. GitHub stops taking a token when the App is uninstalled or suspended: asking
+   * for a new one says which, so a refused token is replaced, after a second try when it's new.
+   */
   async function get(connection: GithubConnection, path: string): Promise<Answer<{ data: unknown }>> {
+    let waited = false;
     try {
       for (let tries = 1; ; tries += 1) {
         const token = await tokenFor(connection);
@@ -157,13 +161,17 @@ export function githubInstallations(
           cache: "no-store",
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        if (response.status === 401 && tries < 3) {
-          if (now() - token.mintedAt < NEW_TOKEN_MS) await wait(1_000);
-          else for (const [key, kept] of tokens) if (kept === token) tokens.delete(key);
-          continue;
-        }
         if (response.ok) return { data: await response.json() };
         if (isRateLimited(response)) return { problem: "rate-limited" };
+        if ((response.status === 401 || response.status === 403) && tries < 3) {
+          if (!waited && now() - token.mintedAt < NEW_TOKEN_MS) {
+            waited = true;
+            await wait(1_000);
+          } else {
+            for (const [key, kept] of tokens) if (kept === token) tokens.delete(key);
+          }
+          continue;
+        }
         // 410: the repository has its issues turned off.
         if (response.status !== 404 && response.status !== 410) logFailure("installation-read", response.status);
         return { problem: response.status === 404 ? "not-included" : "unavailable" };

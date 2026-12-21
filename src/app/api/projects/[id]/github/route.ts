@@ -132,7 +132,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if (!canConnectGithub(access.accessLevel)) return ownerOnly();
     const { count } = await prisma.project.updateMany({
       // An admin's request takes nothing but a connection, even if the owner links a public repository meanwhile.
-      where: { id: projectId, ...(isProjectOwner(access) ? {} : { OR: [{ githubInstallationId: { not: null } }, { githubRepo: null }] }) },
+      where: { id: projectId, ...(isProjectOwner(access) ? {} : { githubInstallationId: { not: null } }) },
       data: { githubRepo: null, githubInstallationId: null, githubRepositoryId: null },
     });
     if (count === 0) return ownerOnly();

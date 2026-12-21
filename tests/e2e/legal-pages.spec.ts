@@ -34,6 +34,11 @@ test("both documents open signed out, dated, with the contact address", async ({
   await expect(policy.getByRole("heading", { name: "The Multi app for Android" })).toBeVisible();
   await expect(policy.getByText(/These records are deleted after 91 days, and backups leave them out/)).toBeVisible();
   await expect(policy.getByText(/click Disconnect next to Multi for Android/)).toBeVisible();
+  // Connecting GitHub (#487): what it reads, keeps and never stores, and how to disconnect it.
+  await expect(policy.getByRole("heading", { name: "GitHub repositories" })).toBeVisible();
+  await expect(policy.getByText(/numbers, titles and states, when they last changed, and the GitHub usernames of the people who opened them/)).toBeVisible();
+  await expect(policy.getByText(/It doesn't store pull requests and issues/)).toBeVisible();
+  await expect(policy.getByText(/in the project's GitHub section, click Disconnect/)).toBeVisible();
   await expect(page.getByRole("link", { name: CONTACT }).first()).toHaveAttribute("href", `mailto:${CONTACT}`);
 
   const terms = await page.goto("/terms");

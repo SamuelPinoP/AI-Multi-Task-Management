@@ -166,6 +166,27 @@ test("a token GitHub stopped taking is replaced, which finds out that the app wa
   assert.deepEqual(await installations.summary(CONNECTION), { problem: "uninstalled" });
 });
 
+test("an app uninstalled or suspended seconds after a token was given shows at once", async (t) => {
+  const log = watchLog(t);
+  for (const { read, mint, problem } of [
+    { read: 401, mint: 404, problem: "uninstalled" },
+    { read: 403, mint: 403, problem: "suspended" },
+  ]) {
+    let stopped = false;
+    const waits: number[] = [];
+    const github = installedGithub(
+      () => NOON,
+      (call) => (stopped ? { status: new URL(call.url).pathname === MINT ? mint : read } : undefined),
+    );
+    const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON, wait: async (ms) => waits.push(ms) });
+    assert.ok("repository" in (await installations.repository(CONNECTION)));
+    stopped = true;
+    assert.deepEqual(await installations.summary(CONNECTION), { problem });
+    assert.deepEqual(waits, [1000], "a new token gets a second try before it's replaced");
+  }
+  assert.deepEqual(log(), []);
+});
+
 test("a token some of GitHub's servers don't know yet is tried again a moment later", async (t) => {
   const log = watchLog(t);
   let refusals = 1;

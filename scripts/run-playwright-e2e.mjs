@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
 import { firebaseTestEnv } from "./e2e-firebase.mjs";
+import { githubAppTestEnv } from "./e2e-github-app.mjs";
 import { nodeConnectCrashWarning } from "./node-connect-crash.mjs";
 
 const root = process.cwd();
@@ -28,6 +29,8 @@ const e2eEnv = {
   // The GitHub stand-in from tests/e2e/github-stub.ts (Playwright's global setup).
   GITHUB_API_URL: `http://127.0.0.1:${Number(e2ePort) + 1000}`,
   GITHUB_TOKEN: "",
+  // The AI Multi app on GitHub (#487), with a key made for this run; tests/e2e/github-app-stub.ts plays its side.
+  ...githubAppTestEnv(),
   // The Google sign-in stand-in from tests/e2e/google-stub.ts, and the OAuth client
   // it accepts (#356). Test values, not secrets.
   GOOGLE_CLIENT_ID: "e2e-client.apps.googleusercontent.com",

@@ -1,0 +1,21 @@
+{
+  "name": "AI Multi",
+  "description": "Shows a repository's open pull requests and issues in its AI Multi project.",
+  "url": "https://ai-multi-task-management-vercel.vercel.app",
+  "public": true,
+  "callback_urls": ["https://ai-multi-task-management-vercel.vercel.app/api/github/callback"],
+  "setup_url": "https://ai-multi-task-management-vercel.vercel.app/api/github/setup",
+  "setup_on_update": true,
+  "request_oauth_on_install": false,
+  "hook_attributes": {
+    "url": "https://ai-multi-task-management-vercel.vercel.app/api/github/webhook",
+    "active": false
+  },
+  "default_permissions": {
+    "metadata": "read",
+    "issues": "write",
+    "pull_requests": "read",
+    "actions": "read"
+  },
+  "default_events": []
+}
