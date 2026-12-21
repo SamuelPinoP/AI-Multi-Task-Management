@@ -58,6 +58,7 @@ export const STAMP_SKIPPED: Record<string, string> = {
   ProjectChatAttachmentUpload: "Uploads still in progress.",
   RateLimit: "Never shown.",
   EmailHourlyCount: "Never shown.",
+  SignupSummary: "Which weeks' sign-up summaries were emailed to the admins (#699), never shown.",
   RecentShortcut: "Fetched each time the search opens.",
   SyncRecord: "Read only by the Android app's sync (#688), never by a page.",
   PhonePush: "Where the Android app's push messages go (#689), read only to send them; no page shows it.",

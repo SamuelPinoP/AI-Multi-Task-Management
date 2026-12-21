@@ -902,10 +902,13 @@ counts only, never titles or messages.
 - `User.lastActiveAt` is set at sign-in, then refreshed by requests that
   already read the session once it's an hour old: at most one write an hour
   per person, never a request of its own.
-- Each new password or Google account emails the addresses in `ADMIN_EMAILS`
-  (`src/lib/new-account-alert.ts`): name, username, email, how they signed up
-  and a link to their page. It runs in `after()`, once the response is on its
-  way, so it never slows down or breaks a sign-up. No digest, no cron job.
+- Once a week, each address in `ADMIN_EMAILS` gets an email with how many
+  people signed up in the last full week, Monday to Sunday in UTC, and a link to
+  `/users` (`src/lib/signup-summary.ts`): the number only, no names. Guests
+  don't count, and a week without sign-ups sends nothing. The daily reminders
+  job (`/api/cron/reminders`, 13:00 UTC) sends it on Monday, and tries again the
+  next day if that didn't work. A `SignupSummary` row for each week and address
+  keeps a repeat call from sending it twice.
 
 ## Feedback
 
