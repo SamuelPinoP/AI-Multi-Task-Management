@@ -23,6 +23,9 @@ export const LABEL_NAME_MAX = 40;
 /** How many labels one task can carry. */
 export const LABELS_PER_TASK_MAX = 20;
 
+/** How many labels one person, or one project, can have. */
+export const LABELS_PER_OWNER_MAX = 100;
+
 export type Label = { id: string; name: string; color: string; projectId: string | null };
 
 /** The trimmed name with inner spaces collapsed, or null when it's empty or too long. */

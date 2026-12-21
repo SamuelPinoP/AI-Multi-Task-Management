@@ -1,14 +1,11 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
-import { cleanLabelName, isLabelColor, LABEL_NAME_MAX, nextLabelColor } from "@/lib/labels";
+import { cleanLabelName, isLabelColor, LABEL_NAME_MAX, LABELS_PER_OWNER_MAX, nextLabelColor } from "@/lib/labels";
 import { LABEL_SELECT, labelScopeWhere, visibleLabelWhere, type LabelScope } from "@/lib/labels-server";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { notifyLive } from "@/lib/realtime-server";
-
-/** How many labels one person, or one project, can have. */
-const LABELS_PER_OWNER_MAX = 100;
 
 /**
  * Labels the user can see (#276): their personal labels and those of every

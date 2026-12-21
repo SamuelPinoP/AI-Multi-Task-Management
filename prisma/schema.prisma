@@ -527,6 +527,9 @@ model Note {
 
   @@index([eventId])
   @@index([deletedById])
+  // What changed since the Android app last synced (#688).
+  @@index([userId, updatedAt])
+  @@index([projectId, updatedAt])
 }
 
 model Task {
@@ -581,6 +584,9 @@ model Task {
   @@index([parentId])
   @@index([deletedById])
   @@index([sectionId])
+  // What changed since the Android app last synced (#688).
+  @@index([userId, updatedAt])
+  @@index([projectId, updatedAt])
 }
 
 /// A named part of a project's task list (#650), such as Security or Design. The Tasks page lists a project's tasks
@@ -773,6 +779,9 @@ model Event {
   notes     Note[]
 
   @@index([deletedById])
+  // What changed since the Android app last synced (#688).
+  @@index([userId, updatedAt])
+  @@index([projectId, updatedAt])
 }
 
 model Project {
@@ -951,6 +960,27 @@ model RateLimit {
   expiresAt     DateTime @db.Timestamptz(3)
 
   @@index([expiresAt])
+}
+
+/// What the Android app's sync (#688) can't tell from a row's updatedAt: an item deleted for good, moved out of a
+/// project or given other labels, and someone's access to a project changing. Database triggers write the rows
+/// (prisma/migrations/20261220120000_add_sync_records), so every way a change happens is caught, cascades too;
+/// the app only reads them (src/lib/mobile/sync-server.ts) and deletes them after SYNC_RECORD_DAYS (daily-cleanup.ts).
+model SyncRecord {
+  id        BigInt   @id @default(autoincrement())
+  /// "project", "label", "task", "note" or "event"; "access" when the access of `userId` to project `itemId` changed.
+  kind      String
+  itemId    String
+  /// The person it concerns: the item's owner, or whose access changed.
+  userId    String?
+  /// Everyone who can see this project hears of it too.
+  projectId String?
+  /// When it happened, in UTC.
+  at        DateTime
+
+  @@index([userId, at])
+  @@index([projectId, at])
+  @@index([at])
 }
 
 /// How many emails the app sent, or failed to send, in each hour, for the free-tier usage page (#286):

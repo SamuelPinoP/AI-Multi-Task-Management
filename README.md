@@ -354,6 +354,29 @@ sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
 - **The emulator** opens the computer's dev server at `10.0.2.2:3000`, which
   `allowedDevOrigins` in `next.config.ts` lets load its scripts. Logging in and
   continuing as a guest redirect to the address the browser used.
+- **Sync** (#688): one request, `POST /api/mobile/sync`, sends the phone's
+  changes (at most 100) and reads the next page (at most 500 items, about 1 MB)
+  of what changed since the phone's cursor: projects, labels, tasks (not
+  subtasks), notes and events the person can see, the trash included. The
+  contract is the app's (its `ARCHITECTURE.md`, "The API"). The rules are in
+  `src/lib/mobile/sync-core.ts`, the database's part in `sync-server.ts`.
+  - An item's `version` is a hash of what the phone sees of it, so a change made
+    any way, a cascade too, changes it. A change is saved only on the version it
+    was made to, or answered `conflict` with the item, so a request sent twice
+    makes nothing twice. A new item takes the phone's UUID as its ID.
+  - What a row's `updatedAt` can't show (an item deleted for good, moved out of a
+    project or given other labels, someone joining or leaving a project) the
+    database's triggers record in `SyncRecord`, kept 90 days. A cursor reads the
+    last 30 seconds again, for changes still being saved, so an item can come
+    twice but never goes missing. When what the person can open changes, or the
+    cursor is older than 90 days, the answer is 410 and the phone reads
+    everything again.
+  - Members change a shared project's priority and its tasks; only its owner
+    renames or deletes it. Changes from the phone show in a task's history,
+    named "via Multi for Android", but not in Activity, so a first upload of
+    hundreds of items doesn't flood it.
+  - Rate limits per person: 120 requests in 10 minutes and 1,000 a day. `push`
+    is always false until #689.
 
 ## Project chat attachment storage
 

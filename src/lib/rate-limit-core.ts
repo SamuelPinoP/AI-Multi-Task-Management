@@ -71,6 +71,13 @@ export const RATE_LIMITS = {
   oauthAccount: { name: "oauth-account", limit: 20, windowMs: 60 * MINUTE },
   /** App registrations (RFC 7591) per network: each adds a row. */
   oauthRegisterIp: { name: "oauth-register-ip", limit: 20, windowMs: 60 * MINUTE },
+  /**
+   * The Android app's syncs (#688) per person, all their phones together. A phone syncs about 30 times a day; its
+   * first sync sends what it has 100 items at a time and reads pages of everything, about 20 requests in a row.
+   */
+  mobileSyncUser: { name: "mobile-sync-user", limit: 120, windowMs: 10 * MINUTE },
+  /** And per day, so a phone stuck in a loop can't use up the free plan's server time. */
+  mobileSyncDay: { name: "mobile-sync-day", limit: 1000, windowMs: 24 * 60 * MINUTE },
 } as const satisfies Record<string, RateLimitRule>;
 
 /** Start of the fixed window that `nowMs` falls in. */

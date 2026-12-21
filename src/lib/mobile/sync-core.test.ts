@@ -1,0 +1,352 @@
+// Sync with the Android app (#688) without the database: the request, the cursor and its pages, the items as
+// the phone sees them, and the rules a change has to meet. The database's part is in tests/e2e/mobile-sync.spec.ts.
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  RECORDS,
+  SYNC_LAG_MS,
+  SYNC_MAX_CHANGES,
+  SYNC_RECORD_DAYS,
+  UNREADABLE,
+  changesOwnerFields,
+  createdAtFrom,
+  decodeCursor,
+  encodeCursor,
+  eventFields,
+  eventValues,
+  isCursorExpired,
+  labelFields,
+  labelValues,
+  mergeStreams,
+  nextCursor,
+  noteFields,
+  noteValues,
+  parseDay,
+  parseSyncRequest,
+  projectFields,
+  projectValues,
+  savedDifferently,
+  startCursor,
+  syncItem,
+  taskFields,
+  taskLabelIds,
+  taskValues,
+  trashedAt,
+  versionOf,
+  type StreamEntry,
+  type StreamKey,
+  type SyncCursor,
+} from "./sync-core";
+
+const NOW = new Date("2026-12-20T12:00:00.000Z");
+const UUID = "0b7e9a52-3c1d-4f6e-8a9b-1c2d3e4f5a6b";
+const DAY = 86_400_000;
+
+// ---- The request
+
+test("a request has an account, a cursor and changes, each checked on its own", () => {
+  const parsed = parseSyncRequest({
+    account: "person",
+    cursor: null,
+    push: "phone-address",
+    changes: [
+      { kind: "task", id: UUID, version: null, deletedAt: null, fields: { title: "Call Ana" } },
+      { kind: "note", id: "cjld2cjxh0000qzrmn831i7rn", version: "abc", deletedAt: "2026-12-19T08:00:00.000Z", fields: {} },
+      { kind: "goal", id: UUID, version: null, deletedAt: null, fields: {} },
+      { kind: "task", id: "not a uuid", version: null, deletedAt: null, fields: {} },
+      { kind: "task", id: "cjld2cjxh0000qzrmn831i7rn", version: null, deletedAt: null, fields: {} },
+      { kind: "event", id: UUID, version: null, deletedAt: "yesterday", fields: {} },
+    ],
+  });
+  assert.ok(parsed.ok);
+  const { account, cursor, changes } = parsed.request;
+  assert.equal(account, "person");
+  assert.equal(cursor, null);
+  assert.deepEqual(changes[0], { ok: true, change: { kind: "task", id: UUID, version: null, deletedAt: null, fields: { title: "Call Ana" } } });
+  assert.ok(changes[1].ok && changes[1].change.deletedAt?.toISOString() === "2026-12-19T08:00:00.000Z");
+  assert.deepEqual(changes[2], { ok: false, kind: "goal", id: UUID, reason: "AI Multi doesn't sync this kind of item." });
+  // A new item's ID is the phone's UUID; any other ID is one AI Multi gave out, so a change to it has a version.
+  assert.deepEqual(changes.slice(3).map((change) => change.ok || change.reason), [UNREADABLE, UNREADABLE, UNREADABLE]);
+});
+
+test("a request that isn't one is refused whole", () => {
+  assert.ok(parseSyncRequest({}).ok, "everything may be left out");
+  for (const body of [null, [], "sync", { account: 7 }, { cursor: {} }, { changes: {} }, { changes: [{ id: "x" }] }, { push: true }]) {
+    assert.equal(parseSyncRequest(body).ok, false, JSON.stringify(body));
+  }
+  const tooMany = Array.from({ length: SYNC_MAX_CHANGES + 1 }, () => ({ kind: "task", id: UUID, version: null, fields: {} }));
+  assert.deepEqual(parseSyncRequest({ changes: tooMany }), { ok: false, error: "A request has at most 100 changes." });
+});
+
+test("days are yyyy-MM-dd and real", () => {
+  assert.equal(parseDay("2026-02-28")?.toISOString(), "2026-02-28T00:00:00.000Z");
+  for (const value of ["2026-02-30", "2026-2-3", "28/02/2026", "", null, 20260228]) assert.equal(parseDay(value), null, String(value));
+});
+
+// ---- The cursor
+
+const cursor = (overrides: Partial<SyncCursor> = {}): SyncCursor => ({ p: { t: NOW.getTime() - 60_000, k: 2, i: "task-a" }, b: NOW.getTime() - DAY, a: 1, r: null, ...overrides });
+
+test("a cursor comes back as it went out, and anything else is no cursor", () => {
+  for (const value of [cursor(), cursor({ r: NOW.getTime() - 5_000 }), cursor({ p: { t: 5, k: RECORDS, i: "123" } }), startCursor(NOW.getTime(), 0)]) {
+    assert.deepEqual(decodeCursor(encodeCursor(value)), value);
+  }
+  const forged = (parts: unknown[]) => `1.${Buffer.from(JSON.stringify(parts)).toString("base64url")}`;
+  for (const value of ["", "1.", "2.W10", "1.not-base64!", forged([1, 2, "a", 3, 4]), forged([-1, 2, "a", 3, 4, null]), forged([1, 9, "a", 3, 4, null]), forged([1, RECORDS, "x", 3, 4, null]), "1." + "A".repeat(600)]) {
+    assert.equal(decodeCursor(value), null, value);
+  }
+});
+
+test("a cursor expires once the records it needs may be gone", () => {
+  const now = NOW.getTime();
+  assert.equal(isCursorExpired(cursor({ b: now - (SYNC_RECORD_DAYS - 1) * DAY }), now), false);
+  assert.equal(isCursorExpired(cursor({ b: now - (SYNC_RECORD_DAYS + 1) * DAY }), now), true);
+  // One from a clock far ahead of this one can't be trusted either.
+  assert.equal(isCursorExpired(cursor({ p: { t: now + 2 * DAY, k: 0, i: "" } }), now), true);
+});
+
+test("a page with more after it goes on from its last entry, and the last page goes back to what may still come", () => {
+  const now = NOW.getTime();
+  const safe = now - SYNC_LAG_MS;
+  const from = cursor({ p: { t: safe - 120_000, k: 1, i: "label" }, b: safe - 120_000 });
+
+  // Everything on the page is settled: nothing can still turn up behind it.
+  const settled = nextCursor(from, { t: safe - 60_000, k: 2, i: "task-b" }, true, now, []);
+  assert.deepEqual(settled, { ...from, p: { t: safe - 60_000, k: 2, i: "task-b" } });
+
+  // A page that reaches into the last SYNC_LAG_MS remembers from when a change may still turn up.
+  const recent = nextCursor(from, { t: now - 1_000, k: 3, i: "note" }, true, now, []);
+  assert.equal(recent.r, safe);
+  const later = nextCursor(recent, { t: now, k: 4, i: "event" }, true, now + 10_000, []);
+  assert.equal(later.r, safe, "it keeps the earliest");
+
+  // Read to the end, it starts again from there, and counts the changes of access it has seen.
+  const end = nextCursor(later, { t: now, k: 4, i: "event-2" }, false, now + 10_000, [safe - 1, safe + 1, now]);
+  assert.deepEqual(end, { p: { t: safe, k: -1, i: "" }, b: safe, a: 2, r: null });
+
+  // An empty page moves the cursor up to what is settled.
+  const idle = nextCursor(end, null, false, now + 3_600_000, []);
+  assert.deepEqual(idle.p, { t: now + 3_600_000 - SYNC_LAG_MS, k: -1, i: "" });
+});
+
+test("sources are merged by time, then kind, and say when more is left", () => {
+  const entry = (t: number, k: number, i: string): StreamEntry<string> => ({ key: { t, k, i }, value: `${t}/${k}/${i}` });
+  const sources = [[entry(1, 0, "p"), entry(5, 0, "q")], [entry(1, 2, "a"), entry(2, 2, "b"), entry(5, 2, "c")], [entry(1, RECORDS, "9")]];
+  assert.deepEqual(mergeStreams(sources, 10), { entries: sources.flat().sort((x, y) => x.key.t - y.key.t || x.key.k - y.key.k), more: false });
+  const page = mergeStreams(sources, 4);
+  assert.deepEqual(page.entries.map((e) => e.value), ["1/0/p", "1/2/a", "1/5/9", "2/2/b"]);
+  assert.equal(page.more, true);
+});
+
+/** A stand-in for the database: entries become visible when their transaction commits, up to SYNC_LAG_MS after their time. */
+function simulate(seed: number) {
+  let state = seed;
+  const random = () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+  const start = NOW.getTime();
+  const all: { key: StreamKey; commit: number }[] = [];
+  for (let n = 0; n < 400; n += 1) {
+    const t = start - 600_000 + Math.floor(random() * 1_200_000);
+    // Some share a time, as a statement that changes many rows does.
+    const time = random() < 0.2 && all.length ? all[all.length - 1].key.t : t;
+    const k = random() < 0.3 ? RECORDS : Math.floor(random() * 5);
+    all.push({ key: { t: time, k, i: k === RECORDS ? String(1000 + n) : `id-${String(n).padStart(4, "0")}` }, commit: time + Math.floor(random() * SYNC_LAG_MS) });
+  }
+  const after = (a: StreamKey, b: StreamKey) => a.t !== b.t ? a.t > b.t : a.k !== b.k ? a.k > b.k : a.k === RECORDS ? Number(a.i) > Number(b.i) : a.i > b.i;
+  const byKey = (a: StreamKey, b: StreamKey) => (after(a, b) ? 1 : after(b, a) ? -1 : 0);
+
+  const delivered = new Map<string, number>();
+  const firstSeen = new Map<string, number>();
+  let cursorNow: SyncCursor | null = null;
+  const pageSize = 7;
+  // The phone syncs every 20 seconds, reading pages until there are no more.
+  const syncs: number[] = [];
+  for (let readAt = start - 600_000; readAt <= start + 700_000; readAt += 20_000) {
+    syncs.push(readAt);
+    let from: SyncCursor = cursorNow ?? startCursor(readAt, 0);
+    for (let guard = 0; guard < 500; guard += 1) {
+      const sources = [0, 1, 2, 3, 4, RECORDS].map((k) =>
+        all
+          .filter((entry) => entry.key.k === k && entry.commit <= readAt && after(entry.key, from.p) && (k !== RECORDS || entry.key.t >= from.b))
+          .map((entry) => ({ key: entry.key, value: entry }))
+          .sort((a, b) => byKey(a.key, b.key))
+          .slice(0, pageSize + 1),
+      );
+      const { entries, more } = mergeStreams(sources, pageSize);
+      for (const entry of entries) {
+        const id = `${entry.key.k}/${entry.key.i}`;
+        delivered.set(id, (delivered.get(id) ?? 0) + 1);
+        if (!firstSeen.has(id)) firstSeen.set(id, readAt);
+      }
+      from = nextCursor(from, entries.at(-1)?.key ?? null, more, readAt, []);
+      assert.deepEqual(decodeCursor(encodeCursor(from)), from);
+      if (!more) break;
+    }
+    cursorNow = from;
+  }
+  return { all, delivered, firstSeen, syncs };
+}
+
+test("the cursor never skips a change, even one that commits late or shares its time with others", () => {
+  for (const seed of [1, 7, 42, 2026, 99_991]) {
+    const { all, delivered, firstSeen, syncs } = simulate(seed);
+    // Rows from before the phone's first sync come with the first read; records from before it aren't needed.
+    const needed = all.filter((entry) => entry.key.k !== RECORDS || entry.key.t >= NOW.getTime() - 600_000 - SYNC_LAG_MS);
+    // Each comes with the first sync after its transaction committed, never later.
+    const late = needed.filter((entry) => firstSeen.get(`${entry.key.k}/${entry.key.i}`) !== syncs.find((readAt) => readAt >= entry.commit));
+    assert.deepEqual(late, [], `seed ${seed}`);
+    const repeats = [...delivered.values()].filter((count) => count > 3).length;
+    assert.ok(repeats < needed.length / 4, `seed ${seed}: most changes come once or twice (${repeats} came more often)`);
+  }
+});
+
+// ---- Items as the phone sees them
+
+test("each kind's fields are the phone's names, with days as yyyy-MM-dd and empty texts as null", () => {
+  const createdAt = new Date("2026-11-01T09:30:00.000Z");
+  assert.deepEqual(projectFields({ name: "Launch", description: "", color: null, status: "ACTIVE", priority: "HIGH", createdAt }), {
+    name: "Launch",
+    description: null,
+    color: null,
+    status: "ACTIVE",
+    priority: "HIGH",
+    createdAt: "2026-11-01T09:30:00.000Z",
+  });
+  assert.deepEqual(labelFields({ name: "Bug", color: "#e11d48", projectId: "p1", createdAt }), { name: "Bug", color: "#e11d48", projectId: "p1", createdAt: "2026-11-01T09:30:00.000Z" });
+  const task = taskFields(
+    {
+      title: "Ship it",
+      description: null,
+      status: "DONE",
+      completedAt: new Date("2026-12-01T10:00:00.000Z"),
+      priority: "NONE",
+      // Stored at midnight UTC, as on Vercel, and at local midnight elsewhere: the same day either way.
+      dueDate: new Date("2026-12-24T00:00:00.000Z"),
+      projectId: null,
+      createdAt,
+    },
+    ["l2", "l1"],
+  );
+  assert.equal(task.dueDate, "2026-12-24");
+  assert.deepEqual(task.labelIds, ["l1", "l2"]);
+  assert.equal(task.completedAt, "2026-12-01T10:00:00.000Z");
+  assert.deepEqual(noteFields({ title: "", content: "Milk", createdAt }), { title: null, content: "Milk", createdAt: "2026-11-01T09:30:00.000Z" });
+});
+
+test("an event shows its day, its start time and its last day in wall-clock time", () => {
+  const allDay = eventFields({ title: "Trip", description: null, location: null, startTime: new Date("2026-12-24T00:00:00.000Z"), endTime: new Date("2026-12-27T00:00:00.000Z"), hasStartTime: false, recurrence: "NONE" });
+  assert.deepEqual(allDay, { title: "Trip", description: null, location: null, date: "2026-12-24", startTime: null, endDate: "2026-12-27", repeats: "NONE" });
+  const meeting = eventFields({ title: "Standup", description: "Daily", location: "Room 2", startTime: new Date("2026-12-21T09:15:00.000Z"), endTime: new Date("2026-12-21T09:30:00.000Z"), hasStartTime: true, recurrence: "WEEKLY" });
+  assert.deepEqual(meeting, { title: "Standup", description: "Daily", location: "Room 2", date: "2026-12-21", startTime: "09:15", endDate: null, repeats: "WEEKLY" });
+});
+
+test("a version changes with what the phone sees, and with nothing else", () => {
+  const fields = { title: "A", labelIds: ["l1", "l2"], projectId: null };
+  const version = versionOf(fields, null);
+  assert.equal(versionOf({ projectId: null, labelIds: ["l1", "l2"], title: "A" }, null), version, "the order of fields doesn't count");
+  assert.notEqual(versionOf({ ...fields, title: "B" }, null), version);
+  assert.notEqual(versionOf({ ...fields, labelIds: ["l1"] }, null), version, "a label deleted elsewhere changes it");
+  assert.notEqual(versionOf(fields, NOW), version, "so does the trash");
+  assert.match(version, /^[A-Za-z0-9_-]{22}$/);
+  const gone = syncItem("task", "t1", null, NOW, NOW);
+  assert.deepEqual(gone, { kind: "task", id: "t1", version: null, updatedAt: NOW.toISOString(), deletedAt: null, fields: null });
+});
+
+test("saved returns only what AI Multi saved differently, sets compared as sets", () => {
+  const saved = { title: "Call Ana", description: null, labelIds: ["l1", "l2"], projectId: null, status: "TODO" };
+  assert.deepEqual(savedDifferently({ title: "Call Ana", labelIds: ["l2", "l1"], unknown: "x" }, saved), {});
+  assert.deepEqual(savedDifferently({ title: " Call Ana ", description: "", labelIds: ["l1", "l3"], projectId: "gone" }, saved), {
+    title: "Call Ana",
+    description: null,
+    labelIds: ["l1", "l2"],
+    projectId: null,
+  });
+});
+
+test("a new item keeps the phone's time unless it can't be right", () => {
+  assert.equal(createdAtFrom({ createdAt: "2026-03-01T08:00:00Z" }, NOW).toISOString(), "2026-03-01T08:00:00.000Z");
+  for (const createdAt of [undefined, "2027-01-01T00:00:00Z", "1970-01-01T00:00:00Z", "March"]) assert.equal(createdAtFrom({ createdAt }, NOW), NOW);
+  assert.equal(trashedAt(new Date(NOW.getTime() + 1_000), NOW), NOW);
+});
+
+// ---- The rules a change has to meet
+
+test("only a project's owner changes more than its priority", () => {
+  const current = { name: "Launch", description: null, color: "#2563eb", status: "ACTIVE" as const, priority: "NONE" as const };
+  const priority = projectValues({ priority: "HIGH" }, current);
+  assert.ok(!("refused" in priority) && priority.priority === "HIGH" && !changesOwnerFields(priority, current));
+  const renamed = projectValues({ name: "  Launch 2  ", status: "PAUSED", color: "blue" }, current);
+  assert.deepEqual(renamed, { ...current, name: "Launch 2" }, "an unknown status or color stays as it was");
+  assert.ok(!("refused" in renamed) && changesOwnerFields(renamed, current));
+  assert.deepEqual(projectValues({ name: " " }, current), { refused: "A project needs a name." });
+  assert.deepEqual(projectValues({ name: "New", color: "#ABCDEF" }, null), { name: "New", description: null, color: "#abcdef", status: "ACTIVE", priority: "NONE" });
+});
+
+test("a label needs a short name, and gets a palette color", () => {
+  assert.deepEqual(labelValues({ name: "  Needs   review " }, null, "#2563eb"), { name: "Needs review", color: "#2563eb" });
+  assert.deepEqual(labelValues({ name: "Bug", color: "#E11D48" }, null), { name: "Bug", color: "#e11d48" });
+  assert.deepEqual(labelValues({ name: "x".repeat(41) }, null), { refused: "A label's name can have 40 characters." });
+  assert.deepEqual(labelValues({ name: "" }, null), { refused: "A label needs a name." });
+  assert.deepEqual(labelValues({ color: "pink" }, { name: "Bug", color: "#e11d48" }), { name: "Bug", color: "#e11d48" });
+});
+
+test("a task's values: a title, AI Multi's statuses, its completion time and a project the person has", () => {
+  const projects = new Set(["p1"]);
+  const created = taskValues({ title: " Call Ana ", status: "DONE", completedAt: "2026-12-20T11:00:00Z", dueDate: "2026-12-24", projectId: "p1", priority: "LOW" }, null, projects, NOW);
+  assert.ok(!("refused" in created));
+  assert.equal(created.title, "Call Ana");
+  assert.equal(created.completedAt?.toISOString(), "2026-12-20T11:00:00.000Z");
+  assert.equal(taskFields({ ...created, createdAt: NOW }, []).dueDate, "2026-12-24");
+  assert.equal(created.projectId, "p1");
+
+  const current = { title: "Call Ana", description: null, status: "DONE" as const, completedAt: new Date("2026-12-19T00:00:00Z"), priority: "NONE" as const, dueDate: null, projectId: "p1" };
+  const edited = taskValues({ projectId: "elsewhere", dueDate: "someday", status: "WAITING" }, current, projects, NOW);
+  assert.deepEqual(edited, current, "what AI Multi can't use stays as it was");
+  const reopened = taskValues({ status: "TODO" }, current, projects, NOW);
+  assert.ok(!("refused" in reopened) && reopened.completedAt === null);
+  const doneAgain = taskValues({ status: "DONE", completedAt: "2030-01-01T00:00:00Z" }, { ...current, status: "TODO", completedAt: null }, projects, NOW);
+  assert.ok(!("refused" in doneAgain) && doneAgain.completedAt === NOW, "never done in the future");
+  assert.ok(!("refused" in taskValues({ dueDate: null, projectId: null }, current, projects, NOW)));
+
+  assert.deepEqual(taskValues({ title: "" }, null, projects, NOW), { refused: "A task needs a title." });
+  assert.match((taskValues({ title: "x".repeat(2001) }, null, projects, NOW) as { refused: string }).refused, /under 2000 characters/);
+});
+
+test("a task's labels are its project's (or the person's own), at most 20", () => {
+  const scope = new Set(Array.from({ length: 30 }, (_, n) => `l${n}`));
+  assert.deepEqual(taskLabelIds(["l1", "other", "l1", 7], ["l9"], scope), ["l1"]);
+  assert.deepEqual(taskLabelIds(undefined, ["l9", "old-project"], scope), ["l9"], "left out, it keeps those that still fit");
+  assert.equal(taskLabelIds([...scope], [], scope).length, 20);
+});
+
+test("a note needs a title or text", () => {
+  assert.deepEqual(noteValues({ title: " ", content: " " }, null), { refused: "A note needs a title or some text." });
+  assert.deepEqual(noteValues({ content: "Milk " }, null), { title: "", content: "Milk" });
+  assert.deepEqual(noteValues({ title: "List" }, { title: "Old", content: "Milk" }), { title: "List", content: "Milk" });
+});
+
+test("an event moves by whole days, keeping its times on the wall, and keeps the rest", () => {
+  const created = eventValues({ title: "Trip", date: "2026-12-24", startTime: "09:00" }, null);
+  assert.deepEqual(created, { title: "Trip", description: null, location: null, startTime: new Date("2026-12-24T00:00:00.000Z"), endTime: null, hasStartTime: false });
+  assert.deepEqual(eventValues({ title: "Trip" }, null), { refused: "An event needs a day." });
+
+  const current = {
+    title: "Conference",
+    description: "Talks",
+    location: "Lisbon",
+    startTime: new Date("2026-12-21T09:00:00.000Z"),
+    endTime: new Date("2026-12-23T17:00:00.000Z"),
+    hasStartTime: true,
+    recurrence: "NONE",
+    repeatUntil: null,
+  };
+  const moved = eventValues({ date: "2026-12-28", endDate: "2027-01-05", repeats: "DAILY" }, current);
+  assert.deepEqual(moved, { title: "Conference", description: "Talks", location: "Lisbon", startTime: new Date("2026-12-28T09:00:00.000Z"), endTime: new Date("2026-12-30T17:00:00.000Z"), hasStartTime: true });
+  assert.deepEqual(eventValues({ location: "" }, current), { title: "Conference", description: "Talks", location: null, startTime: current.startTime, endTime: current.endTime, hasStartTime: true });
+
+  const weekly = { ...current, recurrence: "WEEKLY", repeatUntil: new Date("2027-01-31T00:00:00.000Z") };
+  assert.ok(!("refused" in eventValues({ date: "2027-01-30" }, weekly)));
+  assert.deepEqual(eventValues({ date: "2027-02-01" }, weekly), { refused: "It repeats until 2027-01-31, so it can't start after that." });
+});

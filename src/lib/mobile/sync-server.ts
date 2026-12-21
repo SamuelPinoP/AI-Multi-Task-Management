@@ -1,0 +1,915 @@
+// Sync with the Android app (#688), against the database: saves the changes a phone sends, then reads what
+// changed for the person since the phone's cursor. The rules without the database are in sync-core.ts; the
+// route (src/app/api/mobile/sync/route.ts) checks the token, the rate limits and the request's shape first.
+import "server-only";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { calendarFeedUserIds } from "@/lib/calendar-feed-store";
+import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
+import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
+import type { MobileCaller } from "@/lib/mobile/access";
+import {
+  RECORDS,
+  SYNC_KINDS,
+  SYNC_PAGE_BYTES,
+  SYNC_PAGE_ITEMS,
+  UNREADABLE,
+  changesOwnerFields,
+  createdAtFrom,
+  decodeCursor,
+  encodeCursor,
+  eventFields,
+  eventValues,
+  isCursorExpired,
+  isRefusal,
+  itemSize,
+  labelFields,
+  labelValues,
+  mergeStreams,
+  nextCursor,
+  noteFields,
+  noteValues,
+  projectFields,
+  projectValues,
+  savedDifferently,
+  startCursor,
+  syncItem,
+  taskFields,
+  taskLabelIds,
+  taskValues,
+  trashedAt,
+  versionOf,
+  type Fields,
+  type ParsedChange,
+  type StreamEntry,
+  type StreamKey,
+  type SyncAnswer,
+  type SyncChange,
+  type SyncCursor,
+  type SyncItem,
+  type SyncKind,
+  type SyncRequest,
+  type SyncResult,
+  type SyncStatus,
+} from "@/lib/mobile/sync-core";
+import { prisma } from "@/lib/prisma";
+import { projectAccessWhere } from "@/lib/project-access";
+import { deleteProjectChatAttachments } from "@/lib/project-chat-storage";
+import { liveAudience } from "@/lib/realtime-server";
+import { loadHistoryStates, recordTaskChanges } from "@/lib/task-history-server";
+
+type Db = PrismaClient;
+
+/** A deleted project's or label's `version` in its `saved` result: there is nothing left to have a version. */
+export const DELETED_VERSION = "gone";
+const READ_ONLY = "AI Multi lets this app only read. Disconnect it on AI Multi and connect it again to make changes here.";
+const TWICE = "This change came twice in one sync.";
+
+const PROJECT_SELECT = {
+  id: true,
+  name: true,
+  description: true,
+  color: true,
+  status: true,
+  priority: true,
+  createdAt: true,
+  updatedAt: true,
+  userId: true,
+} satisfies Prisma.ProjectSelect;
+const LABEL_SELECT = { id: true, name: true, color: true, projectId: true, userId: true, createdAt: true, updatedAt: true } satisfies Prisma.LabelSelect;
+const TASK_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  status: true,
+  completedAt: true,
+  priority: true,
+  dueDate: true,
+  projectId: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  deletedById: true,
+  userId: true,
+  parentId: true,
+  labels: { select: { labelId: true } },
+} satisfies Prisma.TaskSelect;
+const NOTE_SELECT = {
+  id: true,
+  title: true,
+  content: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  deletedById: true,
+  userId: true,
+  projectId: true,
+} satisfies Prisma.NoteSelect;
+const EVENT_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  location: true,
+  startTime: true,
+  endTime: true,
+  hasStartTime: true,
+  recurrence: true,
+  repeatUntil: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+  deletedById: true,
+  userId: true,
+  projectId: true,
+} satisfies Prisma.EventSelect;
+
+type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof PROJECT_SELECT }>;
+type LabelRow = Prisma.LabelGetPayload<{ select: typeof LABEL_SELECT }>;
+type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }>;
+type NoteRow = Prisma.NoteGetPayload<{ select: typeof NOTE_SELECT }>;
+type EventRow = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
+type Rows = { project: ProjectRow; label: LabelRow; task: TaskRow; note: NoteRow; event: EventRow };
+type AnyRow = Rows[SyncKind];
+
+/** Whom the request is for, and the projects they can open: their own and those they're a member of. */
+type View = { userId: string; projects: Set<string> };
+
+async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly string[]): Promise<Map<string, Rows[K]>> {
+  if (!ids.length) return new Map();
+  const where = { id: { in: [...new Set(ids)] } };
+  let rows: AnyRow[];
+  if (kind === "project") rows = await db.project.findMany({ where, select: PROJECT_SELECT });
+  else if (kind === "label") rows = await db.label.findMany({ where, select: LABEL_SELECT });
+  else if (kind === "task") rows = await db.task.findMany({ where, select: TASK_SELECT });
+  else if (kind === "note") rows = await db.note.findMany({ where, select: NOTE_SELECT });
+  else rows = await db.event.findMany({ where, select: EVENT_SELECT });
+  return new Map(rows.map((row) => [row.id, row as Rows[K]]));
+}
+
+function fieldsOf(kind: SyncKind, row: AnyRow): Fields {
+  if (kind === "project") return projectFields(row as ProjectRow);
+  if (kind === "label") return labelFields(row as LabelRow);
+  if (kind === "task") return taskFields(row as TaskRow, (row as TaskRow).labels.map((label) => label.labelId));
+  if (kind === "note") return noteFields(row as NoteRow);
+  return eventFields(row as EventRow);
+}
+
+const deletedAtOf = (row: AnyRow) => ("deletedAt" in row ? row.deletedAt : null);
+
+/** What the person sees on AI Multi: projects they can open, their own labels and their projects', and items of either. */
+function canSee(kind: SyncKind, row: AnyRow, view: View) {
+  if (kind === "project") return view.projects.has(row.id);
+  if (kind === "label") {
+    const label = row as LabelRow;
+    return label.projectId ? view.projects.has(label.projectId) : label.userId === view.userId;
+  }
+  // A subtask doesn't sync.
+  if (kind === "task" && (row as TaskRow).parentId) return false;
+  const item = row as TaskRow | NoteRow | EventRow;
+  return item.userId === view.userId || (item.projectId !== null && view.projects.has(item.projectId));
+}
+
+/** The item as the phone gets it; `changedAt` is a later change its row doesn't show, such as its labels. */
+function itemOf(kind: SyncKind, id: string, row: AnyRow | undefined, view: View, changedAt?: Date): SyncItem {
+  if (!row || !canSee(kind, row, view)) return syncItem(kind, id, null, changedAt ?? row?.updatedAt ?? new Date(), null);
+  const updatedAt = changedAt && changedAt > row.updatedAt ? changedAt : row.updatedAt;
+  return syncItem(kind, id, fieldsOf(kind, row), updatedAt, deletedAtOf(row));
+}
+
+/** Runs `work` on every value, a few at a time, so one sync doesn't take all of the database's connections. */
+async function inChunks<T>(values: readonly T[], work: (value: T) => Promise<void>, size = 8) {
+  for (let start = 0; start < values.length; start += size) await Promise.all(values.slice(start, start + size).map(work));
+}
+
+const sameTime = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
+
+type Pending = { index: number; change: SyncChange };
+
+/** Saves one request's changes. Each change gets its own result; one AI Multi can't have doesn't stop the others. */
+class ChangeWriter {
+  readonly results: SyncResult[];
+  /** The version each item saved has now, so the page doesn't send it back. */
+  readonly saved = new Map<string, string>();
+  readonly feeds = { userIds: new Set<string>(), projectIds: new Set<string>() };
+  readonly live = { userIds: new Set<string>(), projectIds: new Set<string>() };
+  /** The labels the person sees, kept up to date as this request changes them; loaded when needed. */
+  private labels: Map<string, LabelRow> | null = null;
+
+  constructor(
+    private readonly db: Db,
+    private readonly caller: MobileCaller,
+    private readonly view: View,
+    private readonly now: Date,
+    count: number,
+  ) {
+    this.results = new Array<SyncResult>(count);
+  }
+
+  async apply(parsed: readonly ParsedChange[]) {
+    const byKind = new Map<SyncKind, Pending[]>();
+    const seen = new Set<string>();
+    parsed.forEach((entry, index) => {
+      if (!entry.ok) {
+        this.results[index] = { kind: entry.kind, id: entry.id, status: "refused", reason: entry.reason };
+        return;
+      }
+      const { change } = entry;
+      const key = `${change.kind}:${change.id}`;
+      if (seen.has(key)) return this.answer({ index, change }, "refused", { reason: TWICE });
+      seen.add(key);
+      if (!this.caller.scopes.includes("write")) return this.answer({ index, change }, "refused", { reason: READ_ONLY });
+      byKind.set(change.kind, [...(byKind.get(change.kind) ?? []), { index, change }]);
+    });
+    // In this order, so a new task can be in a project and have labels that are new in the same request.
+    for (const kind of SYNC_KINDS) {
+      const pending = byKind.get(kind);
+      if (!pending) continue;
+      if (kind === "project") await this.projects(pending);
+      else if (kind === "label") await this.labelChanges(pending);
+      else if (kind === "task") await this.tasks(pending);
+      else if (kind === "note") await this.notes(pending);
+      else await this.events(pending);
+    }
+    // Every change gets an answer: the phone can't read a list with a gap, and would send the same request forever.
+    parsed.forEach((entry, index) => {
+      if (this.results[index]) return;
+      const { kind, id } = entry.ok ? entry.change : entry;
+      console.error("mobile_sync_unanswered", { kind });
+      this.results[index] = { kind, id, status: "refused", reason: "AI Multi couldn't save this change." };
+    });
+  }
+
+  private answer(entry: Pending, status: SyncStatus, extra: Partial<SyncResult> = {}) {
+    this.results[entry.index] = { kind: entry.change.kind, id: entry.change.id, status, ...extra };
+  }
+
+  private savedAs(entry: Pending, row: AnyRow) {
+    const { kind, id, fields: sent } = entry.change;
+    const fields = fieldsOf(kind, row);
+    const version = versionOf(fields, deletedAtOf(row));
+    this.saved.set(`${kind}:${id}`, version);
+    const different = savedDifferently(sent, fields);
+    this.answer(entry, "saved", { version, ...(Object.keys(different).length ? { fields: different } : {}) });
+  }
+
+  private deleted(entry: Pending) {
+    this.saved.set(`${entry.change.kind}:${entry.change.id}`, DELETED_VERSION);
+    this.answer(entry, "saved", { version: DELETED_VERSION });
+  }
+
+  private touch(userIds: (string | null)[], projectIds: (string | null)[], feeds = true) {
+    for (const scope of feeds ? [this.feeds, this.live] : [this.live]) {
+      userIds.forEach((id) => id && scope.userIds.add(id));
+      projectIds.forEach((id) => id && scope.projectIds.add(id));
+    }
+  }
+
+  /**
+   * Splits changes into new items and changes to items the person sees, answering the rest: `gone` for a change
+   * to an item AI Multi doesn't have (or they can't see), `conflict` when the item has another version, which a
+   * new item already here has too (the phone sent it again), so nothing is ever made twice.
+   */
+  private sort<K extends SyncKind>(kind: K, pending: readonly Pending[], rows: Map<string, Rows[K]>, newMayBeDeleted: boolean) {
+    const creates: Pending[] = [];
+    const updates: { entry: Pending; row: Rows[K] }[] = [];
+    for (const entry of pending) {
+      const { change } = entry;
+      const row = rows.get(change.id);
+      if (!row || !canSee(kind, row, this.view)) {
+        if (change.version !== null || (change.deletedAt && !newMayBeDeleted)) this.answer(entry, "gone");
+        // Someone else's item has this ID.
+        else if (row) this.answer(entry, "refused", { reason: UNREADABLE });
+        else creates.push(entry);
+        continue;
+      }
+      const item = itemOf(kind, change.id, row, this.view);
+      if (change.version !== item.version) this.answer(entry, "conflict", { item });
+      else updates.push({ entry, row });
+    }
+    return { creates, updates };
+  }
+
+  /** Answers a change whose write found the item changed (or made) by someone else meanwhile. */
+  private async lost(entry: Pending) {
+    const { kind, id } = entry.change;
+    const row = (await loadRows(this.db, kind, [id])).get(id);
+    if (row && canSee(kind, row, this.view)) this.answer(entry, "conflict", { item: itemOf(kind, id, row, this.view) });
+    else if (row && entry.change.version === null) this.answer(entry, "refused", { reason: UNREADABLE });
+    else this.answer(entry, "gone");
+  }
+
+  /** Answers the changes that were saved, from their rows as they are now. */
+  private async reread(kind: SyncKind, entries: readonly Pending[]) {
+    const rows = await loadRows(this.db, kind, entries.map((entry) => entry.change.id));
+    for (const entry of entries) {
+      const row = rows.get(entry.change.id);
+      if (row) this.savedAs(entry, row);
+      else await this.lost(entry);
+    }
+  }
+
+  // ---- Projects
+
+  private async projects(pending: readonly Pending[]) {
+    const { userId } = this.view;
+    const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id));
+    const { creates, updates } = this.sort("project", pending, rows, false);
+
+    const made: { entry: Pending; data: Prisma.ProjectCreateManyInput }[] = [];
+    for (const entry of creates) {
+      const values = projectValues(entry.change.fields, null);
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      made.push({ entry, data: { id: entry.change.id, ...values, userId, createdAt: createdAtFrom(entry.change.fields, this.now) } });
+    }
+    if (made.length) {
+      const created = await this.db.project.createManyAndReturn({ data: made.map(({ data }) => data), skipDuplicates: true, select: PROJECT_SELECT });
+      const byId = new Map(created.map((row) => [row.id, row]));
+      for (const { entry } of made) {
+        const row = byId.get(entry.change.id);
+        if (!row) {
+          await this.lost(entry);
+          continue;
+        }
+        this.view.projects.add(row.id);
+        this.savedAs(entry, row);
+      }
+    }
+
+    const changed: Pending[] = [];
+    await inChunks(updates, async ({ entry, row }) => {
+      const isOwner = row.userId === userId;
+      if (entry.change.deletedAt) {
+        if (!isOwner) return this.answer(entry, "refused", { reason: "Only the project's owner can delete it." });
+        return this.deleteProject(entry, row);
+      }
+      const current = { name: row.name, description: row.description, color: row.color, status: row.status, priority: row.priority };
+      const values = projectValues(entry.change.fields, current);
+      if (isRefusal(values)) return this.answer(entry, "refused", { reason: values.refused });
+      if (!isOwner && changesOwnerFields(values, current)) {
+        return this.answer(entry, "refused", { reason: "Only the project's owner can change its name, description, color or status." });
+      }
+      if (!changesOwnerFields(values, current) && values.priority === current.priority) return this.savedAs(entry, row);
+      const updated = await this.db.project.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: values });
+      if (!updated.count) return this.lost(entry);
+      this.touch([], [row.id]);
+      changed.push(entry);
+    });
+    await this.reread("project", changed);
+  }
+
+  /** As the Projects page deletes one (src/app/api/projects/[id]/route.ts): its chat's files first. */
+  private async deleteProject(entry: Pending, row: ProjectRow) {
+    const project = await this.db.project.findFirst({
+      where: { id: row.id, userId: this.view.userId },
+      select: { comments: { select: { attachments: { select: { storageProvider: true, storageKey: true, fileType: true, url: true } } } } },
+    });
+    if (!project) return this.lost(entry);
+    await deleteProjectChatAttachments(project.comments.flatMap((comment) => comment.attachments));
+    // Found before the project and its member list go: members lose its items, and the owner's lose its name.
+    const feedUserIds = await calendarFeedUserIds({ projectIds: [row.id] });
+    const liveUserIds = await liveAudience({ projectIds: [row.id] });
+    const deleted = await this.db.project.deleteMany({ where: { id: row.id, userId: this.view.userId, updatedAt: row.updatedAt } });
+    if (!deleted.count) return this.lost(entry);
+    this.view.projects.delete(row.id);
+    feedUserIds.forEach((id) => this.feeds.userIds.add(id));
+    liveUserIds.forEach((id) => this.live.userIds.add(id));
+    this.deleted(entry);
+  }
+
+  // ---- Labels
+
+  /** The labels the person sees: their own and those of the projects they can open. */
+  private async visibleLabels() {
+    if (!this.labels) {
+      const rows = await this.db.label.findMany({
+        where: { OR: [{ userId: this.view.userId, projectId: null }, { projectId: { in: [...this.view.projects] } }] },
+        select: LABEL_SELECT,
+      });
+      this.labels = new Map(rows.map((row) => [row.id, row]));
+    }
+    return this.labels;
+  }
+
+  /** The labels of a project, or the person's own without one. */
+  private labelsIn(labels: Map<string, LabelRow>, projectId: string | null) {
+    return [...labels.values()].filter((label) => (projectId ? label.projectId === projectId : label.projectId === null && label.userId === this.view.userId));
+  }
+
+  private taken(labels: Map<string, LabelRow>, projectId: string | null, name: string, id: string) {
+    return this.labelsIn(labels, projectId).find((label) => label.id !== id && labelNameKey(label.name) === labelNameKey(name));
+  }
+
+  private nameTaken(entry: Pending, taken: LabelRow) {
+    this.answer(entry, "refused", { reason: `“${taken.name}” already exists.`, item: itemOf("label", taken.id, taken, this.view) });
+  }
+
+  /** The label with this name in the database now: one made meanwhile, which the labels loaded before don't have. */
+  private takenNow(projectId: string | null, name: string, id: string) {
+    return this.db.label.findFirst({
+      where: { ...(projectId ? { projectId } : { userId: this.view.userId, projectId: null }), name: { equals: name, mode: "insensitive" }, id: { not: id } },
+      select: LABEL_SELECT,
+    });
+  }
+
+  private async labelChanges(pending: readonly Pending[]) {
+    const labels = await this.visibleLabels();
+    const ids = pending.map((entry) => entry.change.id);
+    const others = await loadRows(this.db, "label", ids.filter((id) => !labels.has(id)));
+    const rows = new Map<string, LabelRow>(ids.flatMap((id) => {
+      const row = labels.get(id) ?? others.get(id);
+      return row ? [[id, row] as const] : [];
+    }));
+    const { creates, updates } = this.sort("label", pending, rows, false);
+
+    // One at a time, so two new labels with one name, or the hundredth, are told apart.
+    const made: { entry: Pending; data: Prisma.LabelCreateManyInput }[] = [];
+    for (const entry of creates) {
+      const { fields } = entry.change;
+      const projectId = typeof fields.projectId === "string" ? fields.projectId : null;
+      if (projectId && !this.view.projects.has(projectId)) {
+        this.answer(entry, "refused", { reason: "Its project isn't on AI Multi." });
+        continue;
+      }
+      const siblings = this.labelsIn(labels, projectId);
+      const values = labelValues(fields, null, nextLabelColor(siblings.map((label) => label.color)));
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const taken = this.taken(labels, projectId, values.name, entry.change.id);
+      if (taken) {
+        this.nameTaken(entry, taken);
+        continue;
+      }
+      if (siblings.length >= LABELS_PER_OWNER_MAX) {
+        this.answer(entry, "refused", { reason: `There are already ${LABELS_PER_OWNER_MAX} labels here. Delete one first.` });
+        continue;
+      }
+      const createdAt = createdAtFrom(fields, this.now);
+      const data = { id: entry.change.id, ...values, projectId, userId: projectId ? null : this.view.userId, createdAt };
+      made.push({ entry, data });
+      labels.set(data.id, { ...data, updatedAt: this.now });
+    }
+    if (made.length) {
+      // A label made meanwhile with the same name is skipped as well (unique per owner), and told apart below.
+      const created = await this.db.label.createManyAndReturn({ data: made.map(({ data }) => data), skipDuplicates: true, select: LABEL_SELECT });
+      const byId = new Map(created.map((row) => [row.id, row]));
+      for (const { entry, data } of made) {
+        const row = byId.get(entry.change.id);
+        if (row) {
+          labels.set(row.id, row);
+          this.savedAs(entry, row);
+          this.touch([], [row.projectId], false);
+          continue;
+        }
+        labels.delete(entry.change.id);
+        const taken = await this.takenNow(data.projectId ?? null, data.name, entry.change.id);
+        if (taken) this.nameTaken(entry, taken);
+        else await this.lost(entry);
+      }
+    }
+
+    const changed: Pending[] = [];
+    for (const { entry, row } of updates) {
+      if (entry.change.deletedAt) {
+        const deleted = await this.db.label.deleteMany({ where: { id: row.id, updatedAt: row.updatedAt } });
+        if (!deleted.count) {
+          await this.lost(entry);
+          continue;
+        }
+        labels.delete(row.id);
+        // Its tasks lose it; the database records them for everyone's next sync.
+        this.touch([], [row.projectId], false);
+        this.deleted(entry);
+        continue;
+      }
+      const values = labelValues(entry.change.fields, { name: row.name, color: row.color });
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const taken = this.taken(labels, row.projectId, values.name, row.id);
+      if (taken) {
+        this.nameTaken(entry, taken);
+        continue;
+      }
+      if (values.name === row.name && values.color === row.color) {
+        this.savedAs(entry, row);
+        continue;
+      }
+      try {
+        const updated = await this.db.label.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: values });
+        if (!updated.count) {
+          await this.lost(entry);
+          continue;
+        }
+      } catch (error) {
+        // Another label got the name meanwhile.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+          const taken = await this.takenNow(row.projectId, values.name, row.id);
+          if (taken) this.nameTaken(entry, taken);
+          else this.answer(entry, "refused", { reason: `“${values.name}” already exists.` });
+          continue;
+        }
+        throw error;
+      }
+      labels.set(row.id, { ...row, ...values });
+      this.touch([], [row.projectId], false);
+      changed.push(entry);
+    }
+    await this.reread("label", changed);
+  }
+
+  /** The labels a task can have: its project's, or its owner's own without one (only the person's are known here). */
+  private labelIdsFor(labels: Map<string, LabelRow>, projectId: string | null, ownerId: string) {
+    if (!projectId && ownerId !== this.view.userId) return new Set<string>();
+    return new Set(this.labelsIn(labels, projectId).map((label) => label.id));
+  }
+
+  // ---- Tasks
+
+  private async tasks(pending: readonly Pending[]) {
+    const { userId } = this.view;
+    const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id));
+    const { creates, updates } = this.sort("task", pending, rows, true);
+    const labels = await this.visibleLabels();
+
+    const made: { entry: Pending; data: Prisma.TaskCreateManyInput; labelIds: string[] }[] = [];
+    for (const entry of creates) {
+      const { fields, deletedAt } = entry.change;
+      const values = taskValues(fields, null, this.view.projects, this.now);
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const labelIds = taskLabelIds(fields.labelIds, [], this.labelIdsFor(labels, values.projectId, userId));
+      const trashed = deletedAt ? trashedAt(deletedAt, this.now) : null;
+      made.push({
+        entry,
+        labelIds,
+        data: { id: entry.change.id, ...values, userId, deletedAt: trashed, deletedById: trashed ? userId : null, createdAt: createdAtFrom(fields, this.now) },
+      });
+    }
+    if (made.length) {
+      const created = new Set(
+        (await this.db.task.createManyAndReturn({ data: made.map(({ data }) => data), skipDuplicates: true, select: { id: true } })).map((row) => row.id),
+      );
+      const mine = made.filter(({ entry }) => created.has(entry.change.id));
+      const taskLabels = mine.flatMap(({ entry, labelIds }) => labelIds.map((labelId) => ({ taskId: entry.change.id, labelId })));
+      if (taskLabels.length) await this.db.taskLabel.createMany({ data: taskLabels, skipDuplicates: true });
+      if (mine.length) {
+        await this.db.taskEvent.createMany({
+          data: mine.map(({ entry }) => ({ taskId: entry.change.id, actorId: userId, via: this.caller.actor.via ?? null, kind: "CREATED" as const })),
+        });
+      }
+      for (const { data } of mine) this.touch([userId], [data.projectId ?? null]);
+      for (const { entry } of made) if (!created.has(entry.change.id)) await this.lost(entry);
+      await this.reread("task", mine.map(({ entry }) => entry));
+    }
+
+    type Plan = { entry: Pending; row: TaskRow; data: Prisma.TaskUncheckedUpdateManyInput; labelIds: string[]; labelsChanged: boolean; moved: boolean };
+    const plans: Plan[] = [];
+    for (const { entry, row } of updates) {
+      const { fields, deletedAt } = entry.change;
+      const current = {
+        title: row.title,
+        description: row.description,
+        status: row.status,
+        completedAt: row.completedAt,
+        priority: row.priority,
+        dueDate: row.dueDate,
+        projectId: row.projectId,
+      };
+      const values = taskValues(fields, current, this.view.projects, this.now);
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const moved = values.projectId !== row.projectId;
+      const currentLabels = row.labels.map((label) => label.labelId);
+      const labelIds = taskLabelIds(Object.hasOwn(fields, "labelIds") ? fields.labelIds : undefined, currentLabels, this.labelIdsFor(labels, values.projectId, row.userId));
+      const trashed = deletedAt ? (row.deletedAt ?? trashedAt(deletedAt, this.now)) : null;
+      const labelsChanged = !sameSet(labelIds, currentLabels);
+      const same =
+        values.title === current.title &&
+        values.description === current.description &&
+        values.status === current.status &&
+        sameTime(values.completedAt, current.completedAt) &&
+        values.priority === current.priority &&
+        sameTime(values.dueDate, current.dueDate) &&
+        !moved &&
+        !labelsChanged &&
+        sameTime(trashed, row.deletedAt);
+      if (same) {
+        this.savedAs(entry, row);
+        continue;
+      }
+      plans.push({
+        entry,
+        row,
+        labelIds,
+        labelsChanged,
+        moved,
+        data: {
+          ...values,
+          deletedAt: trashed,
+          deletedById: trashed ? (row.deletedAt ? row.deletedById : userId) : null,
+          // Its assignee and section were the old project's, as when the task's page moves it (task-writes.ts).
+          ...(moved ? { assigneeId: null, sectionId: null } : {}),
+        },
+      });
+    }
+    if (!plans.length) return;
+
+    // The task's history (#279) compares it before and after, as edits in the app do.
+    const before = await loadHistoryStates(plans.map(({ row }) => row.id), this.db);
+    const written: Plan[] = [];
+    await inChunks(plans, async (plan) => {
+      const { row, data, labelIds } = plan;
+      const updated = await this.db.task.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data });
+      if (!updated.count) return this.lost(plan.entry);
+      if (plan.moved) {
+        // Its subtasks go with it, without what belonged to the old project.
+        const projectId = data.projectId as string | null;
+        await this.db.task.updateMany({ where: { parentId: row.id }, data: { projectId, assigneeId: null, sectionId: null } });
+        const subtasks = await this.db.task.findMany({ where: { parentId: row.id }, select: { id: true } });
+        if (subtasks.length) await dropLabelsOutsideScope(subtasks.map((subtask) => subtask.id), labelScopeFor({ projectId, userId: row.userId }), this.db);
+      }
+      if (plan.labelsChanged) {
+        await this.db.taskLabel.deleteMany({ where: { taskId: row.id, labelId: { notIn: labelIds } } });
+        if (labelIds.length) await this.db.taskLabel.createMany({ data: labelIds.map((labelId) => ({ taskId: row.id, labelId })), skipDuplicates: true });
+      }
+      this.touch([row.userId], [row.projectId, (data.projectId as string | null) ?? null]);
+      written.push(plan);
+    });
+    const writtenIds = new Set(written.map(({ row }) => row.id));
+    await recordTaskChanges(new Map([...before].filter(([id]) => writtenIds.has(id))), this.caller.actor, this.db);
+    await this.reread("task", written.map(({ entry }) => entry));
+  }
+
+  // ---- Notes
+
+  private async notes(pending: readonly Pending[]) {
+    const { userId } = this.view;
+    const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id));
+    const { creates, updates } = this.sort("note", pending, rows, true);
+
+    const made: { entry: Pending; data: Prisma.NoteCreateManyInput }[] = [];
+    for (const entry of creates) {
+      const values = noteValues(entry.change.fields, null);
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const trashed = entry.change.deletedAt ? trashedAt(entry.change.deletedAt, this.now) : null;
+      made.push({ entry, data: { id: entry.change.id, ...values, userId, deletedAt: trashed, deletedById: trashed ? userId : null, createdAt: createdAtFrom(entry.change.fields, this.now) } });
+    }
+    await this.createAll("note", made, (data) => this.db.note.createManyAndReturn({ data, skipDuplicates: true, select: { id: true } }));
+
+    const changed: Pending[] = [];
+    await inChunks(updates, async ({ entry, row }) => {
+      const values = noteValues(entry.change.fields, { title: row.title, content: row.content });
+      if (isRefusal(values)) return this.answer(entry, "refused", { reason: values.refused });
+      const trashed = entry.change.deletedAt ? (row.deletedAt ?? trashedAt(entry.change.deletedAt, this.now)) : null;
+      if (values.title === row.title && values.content === row.content && sameTime(trashed, row.deletedAt)) return this.savedAs(entry, row);
+      const deletedById = trashed ? (row.deletedAt ? row.deletedById : userId) : null;
+      const updated = await this.db.note.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data: { ...values, deletedAt: trashed, deletedById } });
+      if (!updated.count) return this.lost(entry);
+      this.touch([row.userId], [row.projectId], false);
+      changed.push(entry);
+    });
+    await this.reread("note", changed);
+  }
+
+  // ---- Events
+
+  private async events(pending: readonly Pending[]) {
+    const { userId } = this.view;
+    const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id));
+    const { creates, updates } = this.sort("event", pending, rows, true);
+
+    const made: { entry: Pending; data: Prisma.EventCreateManyInput }[] = [];
+    for (const entry of creates) {
+      const values = eventValues(entry.change.fields, null);
+      if (isRefusal(values)) {
+        this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      const trashed = entry.change.deletedAt ? trashedAt(entry.change.deletedAt, this.now) : null;
+      made.push({ entry, data: { id: entry.change.id, ...values, hasEndTime: false, userId, deletedAt: trashed, deletedById: trashed ? userId : null } });
+    }
+    await this.createAll("event", made, (data) => this.db.event.createManyAndReturn({ data, skipDuplicates: true, select: { id: true } }));
+
+    const changed: Pending[] = [];
+    await inChunks(updates, async ({ entry, row }) => {
+      const values = eventValues(entry.change.fields, row);
+      if (isRefusal(values)) return this.answer(entry, "refused", { reason: values.refused });
+      const trashed = entry.change.deletedAt ? (row.deletedAt ?? trashedAt(entry.change.deletedAt, this.now)) : null;
+      const same =
+        values.title === row.title &&
+        values.description === row.description &&
+        values.location === row.location &&
+        sameTime(values.startTime, row.startTime) &&
+        sameTime(values.endTime, row.endTime) &&
+        sameTime(trashed, row.deletedAt);
+      if (same) return this.savedAs(entry, row);
+      const deletedById = trashed ? (row.deletedAt ? row.deletedById : userId) : null;
+      const { title, description, location, startTime, endTime } = values;
+      const updated = await this.db.event.updateMany({
+        where: { id: row.id, updatedAt: row.updatedAt },
+        data: { title, description, location, startTime, endTime, deletedAt: trashed, deletedById },
+      });
+      if (!updated.count) return this.lost(entry);
+      this.touch([row.userId], [row.projectId]);
+      changed.push(entry);
+    });
+    await this.reread("event", changed);
+  }
+
+  /** Makes new notes or events in one statement; an ID that turned up meanwhile is answered as `lost`. */
+  private async createAll<Data>(kind: "note" | "event", made: { entry: Pending; data: Data }[], create: (data: Data[]) => Promise<{ id: string }[]>) {
+    if (!made.length) return;
+    const created = new Set((await create(made.map(({ data }) => data))).map((row) => row.id));
+    for (const { entry } of made) if (!created.has(entry.change.id)) await this.lost(entry);
+    const mine = made.filter(({ entry }) => created.has(entry.change.id)).map(({ entry }) => entry);
+    if (mine.length) this.touch([this.view.userId], [], kind === "event");
+    await this.reread(kind, mine);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Reading what changed
+
+/** Rows of a kind whose place in the stream is after the cursor's. */
+function rowsAfter(k: number, p: StreamKey) {
+  const t = new Date(p.t);
+  if (k > p.k) return { updatedAt: { gte: t } };
+  if (k < p.k) return { updatedAt: { gt: t } };
+  return { OR: [{ updatedAt: { gt: t } }, { updatedAt: t, id: { gt: p.i } }] };
+}
+
+function recordsAfter(p: StreamKey): Prisma.SyncRecordWhereInput {
+  const t = new Date(p.t);
+  if (p.k < RECORDS) return { at: { gte: t } };
+  return { OR: [{ at: { gt: t } }, { at: t, id: { gt: BigInt(p.i) } }] };
+}
+
+type Entry = { kind: string; id: string; at: Date };
+type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
+
+/**
+ * The next page after the cursor: the rows of each kind by their updatedAt and the database's records by their
+ * time, at most SYNC_PAGE_ITEMS of them and about SYNC_PAGE_BYTES, each item once, as it is now. What this
+ * request saved is left out unless it changed again since.
+ */
+async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<string, string>): Promise<Page> {
+  const { p } = cursor;
+  const projectIds = [...view.projects];
+  const mine = { OR: [{ userId: view.userId }, { projectId: { in: projectIds } }] };
+  const take = SYNC_PAGE_ITEMS + 1;
+  const order = [{ updatedAt: "asc" as const }, { id: "asc" as const }];
+  const select = { id: true, updatedAt: true };
+  const [projects, labels, tasks, notes, events, records] = await Promise.all([
+    db.project.findMany({ where: { id: { in: projectIds }, ...rowsAfter(0, p) }, select, orderBy: order, take }),
+    db.label.findMany({
+      where: { AND: [{ OR: [{ userId: view.userId, projectId: null }, { projectId: { in: projectIds } }] }, rowsAfter(1, p)] },
+      select,
+      orderBy: order,
+      take,
+    }),
+    db.task.findMany({ where: { parentId: null, AND: [mine, rowsAfter(2, p)] }, select, orderBy: order, take }),
+    db.note.findMany({ where: { AND: [mine, rowsAfter(3, p)] }, select, orderBy: order, take }),
+    db.event.findMany({ where: { AND: [mine, rowsAfter(4, p)] }, select, orderBy: order, take }),
+    db.syncRecord.findMany({
+      where: { kind: { not: "access" }, at: { gte: new Date(cursor.b) }, AND: [mine, recordsAfter(p)] },
+      select: { id: true, kind: true, itemId: true, at: true },
+      orderBy: [{ at: "asc" }, { id: "asc" }],
+      take,
+    }),
+  ]);
+  const rowEntries = (kind: SyncKind, rows: { id: string; updatedAt: Date }[]): StreamEntry<Entry>[] =>
+    rows.map((row) => ({ key: { t: row.updatedAt.getTime(), k: SYNC_KINDS.indexOf(kind), i: row.id }, value: { kind, id: row.id, at: row.updatedAt } }));
+  const { entries, more } = mergeStreams(
+    [
+      rowEntries("project", projects),
+      rowEntries("label", labels),
+      rowEntries("task", tasks),
+      rowEntries("note", notes),
+      rowEntries("event", events),
+      records.map((record) => ({ key: { t: record.at.getTime(), k: RECORDS, i: record.id.toString() }, value: { kind: record.kind, id: record.itemId, at: record.at } })),
+    ],
+    SYNC_PAGE_ITEMS,
+  );
+
+  const known = (kind: string): kind is SyncKind => (SYNC_KINDS as readonly string[]).includes(kind);
+  const loaded = await Promise.all(
+    SYNC_KINDS.map((kind) => loadRows(db, kind, entries.filter((entry) => entry.value.kind === kind).map((entry) => entry.value.id))),
+  );
+  const rows = new Map(SYNC_KINDS.map((kind, index) => [kind, loaded[index] as Map<string, AnyRow>]));
+
+  const items = new Map<string, SyncItem>();
+  let bytes = 0;
+  let last: StreamKey | null = null;
+  let cut = false;
+  for (const entry of entries) {
+    const { kind, id, at } = entry.value;
+    if (known(kind)) {
+      const key = `${kind}:${id}`;
+      const item = items.get(key);
+      if (item) {
+        // Changed again later in the page, such as its labels: the phone compares changes by this time.
+        if (at.getTime() > Date.parse(item.updatedAt)) item.updatedAt = at.toISOString();
+      } else {
+        const next = itemOf(kind, id, rows.get(kind)?.get(id), view, at);
+        const size = itemSize(next);
+        if (items.size > 0 && bytes + size > SYNC_PAGE_BYTES) {
+          cut = true;
+          break;
+        }
+        bytes += size;
+        items.set(key, next);
+      }
+    }
+    last = entry.key;
+  }
+
+  const answer = [...items.entries()]
+    .filter(([key, item]) => {
+      const version = saved.get(key);
+      return version === undefined || (item.fields ? item.version !== version : version !== DELETED_VERSION);
+    })
+    .map(([, item]) => item)
+    .sort((a, b) => SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind));
+  return { items: answer, last, more: more || cut };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// One request
+
+export type SyncScope = { userIds: string[]; projectIds: string[] };
+
+export type SyncOutcome =
+  | { ok: true; answer: SyncAnswer; feeds: SyncScope; live: SyncScope }
+  | { ok: false; status: 409; error: "other_account" }
+  | { ok: false; status: 410; error: "cursor_expired" };
+
+const EXPIRED = { ok: false, status: 410, error: "cursor_expired" } as const;
+
+/**
+ * One sync: the phone's changes, then the next page of what changed since its cursor. Answers 409 when the phone
+ * synced another account before, and 410 when the cursor can't say what changed since: it's too old, or what the
+ * person can open changed (they joined or left a project, or one was deleted), so the phone reads everything again.
+ */
+export async function runSync({
+  db = prisma,
+  caller,
+  request,
+  now = new Date(),
+}: {
+  db?: Db;
+  caller: MobileCaller;
+  request: SyncRequest;
+  now?: Date;
+}): Promise<SyncOutcome> {
+  const { userId } = caller;
+  if (request.account !== null && request.account !== userId) return { ok: false, status: 409, error: "other_account" };
+
+  let cursor: SyncCursor | null = null;
+  if (request.cursor !== null) {
+    cursor = decodeCursor(request.cursor);
+    if (!cursor || isCursorExpired(cursor, now.getTime())) return EXPIRED;
+  }
+  // Read before the projects: a change of access that the list below doesn't show yet makes the next request a 410.
+  const accessFrom = cursor ? cursor.b : startCursor(now.getTime(), 0).b;
+  const access = await db.syncRecord.findMany({ where: { kind: "access", userId, at: { gt: new Date(accessFrom) } }, select: { at: true } });
+  const accessTimes = access.map((record) => record.at.getTime());
+  if (cursor && accessTimes.length !== cursor.a) return EXPIRED;
+  const from = cursor ?? startCursor(now.getTime(), accessTimes.length);
+
+  const projects = await db.project.findMany({ where: projectAccessWhere(userId), select: { id: true } });
+  const view: View = { userId, projects: new Set(projects.map((project) => project.id)) };
+
+  const writer = new ChangeWriter(db, caller, view, now, request.changes.length);
+  if (request.changes.length) await writer.apply(request.changes);
+
+  const page = await readPage(db, view, from, writer.saved);
+  const cursorAfter = nextCursor(from, page.last, page.more, now.getTime(), accessTimes);
+  return {
+    ok: true,
+    answer: {
+      account: userId,
+      time: now.toISOString(),
+      results: writer.results,
+      items: page.items,
+      cursor: encodeCursor(cursorAfter),
+      more: page.more,
+      // Push messages come with #689.
+      push: false,
+    },
+    feeds: { userIds: [...writer.feeds.userIds], projectIds: [...writer.feeds.projectIds] },
+    live: { userIds: [...writer.live.userIds], projectIds: [...writer.live.projectIds] },
+  };
+}
