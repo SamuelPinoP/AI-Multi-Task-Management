@@ -3,9 +3,9 @@ import test from "node:test";
 import {
   emailVerificationEmail,
   feedbackEmail,
-  newAccountEmail,
   passwordResetEmail,
   projectInvitationEmail,
+  signupSummaryEmail,
   type EmailContent,
 } from "./email-templates";
 
@@ -22,10 +22,7 @@ const emails: [string, EmailContent][] = [
     "invitation, existing account",
     projectInvitationEmail({ to: "old@example.com", inviterName: null, inviterEmail: "dana@example.com", projectName: "Capstone", hasAccount: true, baseUrl }),
   ],
-  [
-    "new account",
-    newAccountEmail({ name: "Dana Reyes", username: "dana", email: "dana@example.com", method: "password", userUrl: `${baseUrl}/users/cm123` }),
-  ],
+  ["sign-up summary", signupSummaryEmail({ signups: 3, weekStart: new Date("2026-12-14T00:00:00Z"), usersUrl: `${baseUrl}/users` })],
   [
     "feedback",
     feedbackEmail({
@@ -97,27 +94,18 @@ test("names from users are escaped in the HTML", () => {
   assert.ok(email.html.includes("<title>AI Multi: invitation to &lt;script&gt;alert(1)&lt;/script&gt;</title>"));
 });
 
-test("a new account email says who signed up, how, and links to their page (#429)", () => {
+test("a sign-up summary says how many people signed up and in which week, and links to the Users page (#699)", () => {
   const [, email] = emails[4];
-  assert.equal(email.subject, "AI Multi: new account, Dana Reyes");
-  assert.ok(email.text.startsWith("Dana Reyes signed up with a password.\n"));
-  for (const line of ["Name: Dana Reyes", "Username: @dana", "Email: dana@example.com"]) {
+  assert.equal(email.subject, "AI Multi: 3 people signed up, Dec 14 to Dec 20");
+  for (const line of ["3 people signed up last week", "From Monday, December 14 to Sunday, December 20 (UTC)."]) {
     assert.ok(email.text.includes(line), line);
     assert.ok(email.html.includes(line), `HTML: ${line}`);
   }
-  assert.deepEqual(hrefs(email.html), [`${baseUrl}/users/cm123`]);
+  assert.deepEqual(hrefs(email.html), [`${baseUrl}/users`]);
 
-  const google = newAccountEmail({ name: null, username: null, email: "pat@example.org", method: "google", userUrl: `${baseUrl}/users/cm456` });
-  assert.equal(google.subject, "AI Multi: new account, pat@example.org");
-  assert.ok(google.text.includes("pat@example.org signed up with Google."));
-  assert.ok(google.text.includes("Name: (none)"));
-  assert.ok(google.text.includes("Username: (none yet)"));
-
-  // A name is free text: one line in the subject, escaped in the HTML.
-  const odd = newAccountEmail({ name: "<b>Eve</b>\r\nBcc: x@example.com", username: "eve", email: "eve@example.com", method: "password", userUrl: `${baseUrl}/users/cm789` });
-  assert.equal(odd.subject, "AI Multi: new account, <b>Eve</b> Bcc: x@example.com");
-  assert.ok(!odd.html.includes("<b>Eve</b>"));
-  assert.ok(odd.html.includes("&lt;b&gt;Eve&lt;/b&gt;"));
+  const one = signupSummaryEmail({ signups: 1, weekStart: new Date("2026-12-28T00:00:00Z"), usersUrl: `${baseUrl}/users` });
+  assert.equal(one.subject, "AI Multi: 1 person signed up, Dec 28 to Jan 3");
+  assert.ok(one.text.startsWith("1 person signed up last week\n"));
 });
 
 test("a feedback email carries the message, whether a reply is welcome, and who sent it (#430)", () => {

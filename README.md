@@ -637,13 +637,17 @@ than with the built-in token, so `main`'s checks run after the merge
 CI also fails if any `@radix-ui` package is installed in more than one version
 (`scripts/check-single-radix.mjs`). Duplicate Radix copies can break a menu
 inside a dialog. The `overrides` entry in `package.json` keeps Prisma Studio on
-the app's Radix release; update it when Radix is updated. It also gives
-`typescript-eslint` minimatch 11, which fixes a denial-of-service advisory
-(GHSA-g3hv-75wg-m249) that has no 10.x fix; remove that entry once
+the app's Radix release: it follows the dev dependency `@radix-ui/react-toggle`,
+which no code imports, so Dependabot moves it with the app's Radix packages. It
+also gives `typescript-eslint` minimatch 11, which fixes a denial-of-service
+advisory (GHSA-g3hv-75wg-m249) that has no 10.x fix; remove that entry once
 `typescript-eslint` depends on minimatch 11 itself. And it gives Prisma's
 config loader (`@prisma/config`) `effect` 3.22.5, which fixes a ReDoS advisory
-(GHSA-7589-6fvf-x4pw) in the 3.20.0 that Prisma 7.10.1 pins (#508); remove that
-entry once a Prisma release depends on a patched `effect`.
+(GHSA-7589-6fvf-x4pw) in the 3.20.0 that Prisma 7.10.1 pins (#508), and Prisma
+itself `mysql2` 3.25.0, which fixes a SQL injection advisory
+(GHSA-f763-mv98-7rv9) in the 3.24.4 it pins. The app never connects to MySQL,
+but CI's audit step fails on high advisories. Remove each entry once a Prisma
+release depends on a patched version.
 
 On the 1st of each month, `.github/workflows/maintenance-report.yml` opens a
 "Monthly maintenance check" issue assigned to the repository owner, so GitHub
@@ -933,10 +937,13 @@ counts only, never titles or messages.
 - `User.lastActiveAt` is set at sign-in, then refreshed by requests that
   already read the session once it's an hour old: at most one write an hour
   per person, never a request of its own.
-- Each new password or Google account emails the addresses in `ADMIN_EMAILS`
-  (`src/lib/new-account-alert.ts`): name, username, email, how they signed up
-  and a link to their page. It runs in `after()`, once the response is on its
-  way, so it never slows down or breaks a sign-up. No digest, no cron job.
+- Once a week, each address in `ADMIN_EMAILS` gets an email with how many
+  people signed up in the last full week, Monday to Sunday in UTC, and a link to
+  `/users` (`src/lib/signup-summary.ts`): the number only, no names. Guests
+  don't count, and a week without sign-ups sends nothing. The daily reminders
+  job (`/api/cron/reminders`, 13:00 UTC) sends it on Monday, and tries again the
+  next day if that didn't work. A `SignupSummary` row for each week and address
+  keeps a repeat call from sending it twice.
 
 ## Feedback
 

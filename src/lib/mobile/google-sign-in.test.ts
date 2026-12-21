@@ -67,7 +67,7 @@ function setup({ env = ENV as Record<string, string | undefined> } = {}) {
     },
   };
   // What web sign-in's account lookup answers; tests change it.
-  const lookups: Array<{ identity: GoogleIdentity; ip: string | null; origin: string }> = [];
+  const lookups: Array<{ identity: GoogleIdentity; ip: string | null }> = [];
   let answer: Awaited<ReturnType<GoogleAccountFinder>> = { userId: "person", created: false };
   const limited = new Set<string>();
   const counted: Array<[string, string | null]> = [];
@@ -246,9 +246,9 @@ test("Google's ID token signs the app in with no consent page: the consent page'
   );
   assert.equal(check.claims.grantId, grant.id);
 
-  // Web sign-in's lookup got Google's identity, the network and the site's address.
+  // Web sign-in's lookup got Google's identity and the network.
   assert.deepEqual(site.lookups, [
-    { identity: { sub: "google-123", email: "someone@gmail.com", name: "Someone", hostedDomain: null }, ip: IP, origin: ORIGIN },
+    { identity: { sub: "google-123", email: "someone@gmail.com", name: "Someone", hostedDomain: null }, ip: IP },
   ]);
   // After registering and the nonce, it counted against the network as a log-in does, then as a new device of the account and the app.
   assert.deepEqual(site.counted.slice(2), [

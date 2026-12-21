@@ -1024,6 +1024,19 @@ model EmailHourlyCount {
   failed Int      @default(0)
 }
 
+/// The weekly sign-up summary (#699): one row for each week and admin address it was emailed to. It's written just
+/// before the email goes out, so a repeat call or two servers at once never send it twice, and deleted when the email
+/// fails, so the next day's call tries again (src/lib/signup-summary.ts).
+model SignupSummary {
+  /// The Monday the week started on, 00:00 UTC.
+  weekStart DateTime
+  /// The address, one of ADMIN_EMAILS.
+  recipient String
+  sentAt    DateTime @default(now())
+
+  @@id([weekStart, recipient])
+}
+
 enum ProjectChatStorageProvider {
   LOCAL
   VERCEL_BLOB

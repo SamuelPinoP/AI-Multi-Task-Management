@@ -7,6 +7,8 @@
 // and `withFooter` to get those right.
 import { invitationHref } from "./auth-links";
 import { APP_NAME } from "./email-config";
+import { formatInstant } from "./user-time";
+import { plural } from "./users-admin-core";
 
 export type EmailContent = { subject: string; text: string; html: string };
 
@@ -149,43 +151,27 @@ ${button("Reset password", resetUrl)}
   return { subject, text, html };
 }
 
-export type NewAccountMethod = "password" | "google";
-
 /**
- * Tells the app's admins (ADMIN_EMAILS) that someone made an account (#429),
- * with a link to their page on the owner-only Users page. Sent only when an
- * account is created, never as a digest.
+ * How many people signed up in the week that starts on `weekStart` (a Monday, 00:00 UTC), for the
+ * app's admins (ADMIN_EMAILS), with a link to the owner-only Users page, which says who they are
+ * (#699). src/lib/signup-summary.ts sends it once a week, and never for a week without sign-ups.
  */
-export function newAccountEmail({
-  name,
-  username,
-  email,
-  method,
-  userUrl,
-}: {
-  name: string | null;
-  username: string | null;
-  email: string;
-  method: NewAccountMethod;
-  userUrl: string;
-}): EmailContent {
-  const who = oneLine(name ?? "") || email;
-  const subject = `${APP_NAME}: new account, ${who}`;
-  const reason = "You're getting this because your address is in ADMIN_EMAILS.";
-  const how = method === "google" ? "signed up with Google" : "signed up with a password";
-  const details = [
-    `Name: ${oneLine(name ?? "") || "(none)"}`,
-    `Username: ${username ? `@${username}` : "(none yet)"}`,
-    `Email: ${email}`,
-  ];
-  const text = withFooter([`${who} ${how}.`, "", ...details, "", "Their sign-ins and what they make are on the Users page:", userUrl], reason);
+export function signupSummaryEmail({ signups, weekStart, usersUrl }: { signups: number; weekStart: Date; usersUrl: string }): EmailContent {
+  const sunday = new Date(weekStart.getTime() + 6 * 24 * 60 * 60 * 1000);
+  const people = plural(signups, "person", "people");
+  const day = (date: Date) => formatInstant(date, "UTC", { month: "short", day: "numeric" });
+  const fullDay = (date: Date) => formatInstant(date, "UTC", { weekday: "long", month: "long", day: "numeric" });
+  const subject = `${APP_NAME}: ${people} signed up, ${day(weekStart)} to ${day(sunday)}`;
+  const heading = `${people} signed up last week`;
+  const dates = `From ${fullDay(weekStart)} to ${fullDay(sunday)} (UTC).`;
+  const reason = "You're getting this because your address is in ADMIN_EMAILS. It comes once a week, only when someone signed up.";
+  const text = withFooter([heading, "", dates, "", "See who they are on the Users page:", usersUrl], reason);
   const html = htmlDocument(
     subject,
     `
-<h1 style="font-size: 20px; margin: 0 0 16px;">New account: ${escapeHtml(who)}</h1>
-<p>${escapeHtml(who)} ${how}.</p>
-<p style="margin: 0 0 16px;">${details.map(escapeHtml).join("<br>")}</p>
-${button("Open the Users page", userUrl)}
+<h1 style="font-size: 20px; margin: 0 0 16px;">${escapeHtml(heading)}</h1>
+<p>${escapeHtml(dates)}</p>
+${button("Open the Users page", usersUrl)}
 `,
     reason,
   );

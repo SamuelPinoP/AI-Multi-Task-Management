@@ -58,7 +58,7 @@ export function prismaNonceStore(db: Pick<PrismaClient, "googleSignInNonce">): N
 /** The account for a Google identity, as web sign-in finds, links or makes it (accountForGoogleIdentity in src/lib/google-auth.ts). */
 export type GoogleAccountFinder = (
   identity: GoogleIdentity,
-  request: { ip: string | null; origin: string },
+  request: { ip: string | null },
 ) => Promise<{ userId: string; created: boolean } | { error: GoogleSignInError } | { retryAfterSeconds: number }>;
 
 export type MobileGoogleSignInDeps = {
@@ -157,8 +157,7 @@ export function createMobileGoogleSignIn(deps: MobileGoogleSignInDeps) {
       // Used once: a copied token can't sign in again, even within its hour.
       if (!(await nonces.consume(hashSecret(nonce), at))) return refuse("invalid_nonce");
 
-      const origin = oauthOrigin(env, request.headers, request.url);
-      const account = await deps.accountFor(checked.identity, { ip, origin });
+      const account = await deps.accountFor(checked.identity, { ip });
       // Too many new accounts from this network, as with sign-up.
       if ("retryAfterSeconds" in account) return tooManyRequests(account.retryAfterSeconds);
       if ("error" in account) return refuse(ACCOUNT_ERRORS[account.error] ?? "invalid_grant");
@@ -179,7 +178,7 @@ export function createMobileGoogleSignIn(deps: MobileGoogleSignInDeps) {
         clientName: MOBILE_APP_NAME,
         clientAddress: redirectAddress(client.redirectUris[0]),
         scopes,
-        resource: mobileResource(origin),
+        resource: mobileResource(oauthOrigin(env, request.headers, request.url)),
       });
     },
   };

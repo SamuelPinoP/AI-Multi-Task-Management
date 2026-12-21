@@ -1,12 +1,10 @@
 import "server-only";
 
-import { after } from "next/server";
 import { accountForGoogleIdentity } from "@/lib/google-auth";
 import { createGoogleKeys, verifyGoogleIdToken, type GoogleKeys } from "@/lib/google-id-token";
 import { prismaOAuthStore } from "@/lib/mcp/oauth-store";
 import { createMobileGoogleSignIn, prismaNonceStore } from "@/lib/mobile/google-sign-in";
 import { mobileGoogleSignIn } from "@/lib/mobile/google-sign-in-core";
-import { alertAdminsOfNewAccount } from "@/lib/new-account-alert";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit } from "@/lib/rate-limit";
 
@@ -29,13 +27,7 @@ export const mobileGoogleSignInServer = createMobileGoogleSignIn({
   store: prismaOAuthStore(prisma),
   nonces: prismaNonceStore(prisma),
   verifyIdToken: (idToken) => verifyGoogleIdToken(idToken, googleKeys()),
-  async accountFor(identity, { ip, origin }) {
-    const account = await accountForGoogleIdentity(identity, ip);
-    if ("created" in account && account.created) {
-      // The owner hears about it once the response is on its way (#429), as with web sign-in.
-      after(() => alertAdminsOfNewAccount({ id: account.userId, name: identity.name, username: null, email: identity.email }, "google", origin));
-    }
-    return account;
-  },
+  // A new account counts in the admins’ weekly sign-up summary (#699), as one made on the web does.
+  accountFor: (identity, { ip }) => accountForGoogleIdentity(identity, ip),
   rateLimit: consumeRateLimit,
 });
