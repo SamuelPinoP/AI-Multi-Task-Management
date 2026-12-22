@@ -493,7 +493,13 @@ test("on a phone a video waits for Wi-Fi, or for a tap", async ({ page, browser,
   await member.goto("/goals");
   await expect.poll(async () => Object.values(await kept(member))).toEqual([Math.min(...Object.values(files))]);
   await member.goto(address);
-  await expect(attachments(member).getByText("Downloads on Wi-Fi. Tap to get it now")).toBeVisible();
+  const words = attachments(member).getByText("Downloads on Wi-Fi. Tap to get it now");
+  await expect(words).toBeVisible();
+  const covered = await words.evaluate((element) => {
+    const { top } = element.getBoundingClientRect();
+    return [...element.parentElement!.querySelectorAll("svg")].filter((mark) => mark.parentElement!.getBoundingClientRect().bottom > top).length;
+  });
+  expect(covered, "buttons and marks under the words, on a tile this small").toBe(0);
   await file(member, "Get", "sample-clip.webm").click();
   // It plays as soon as it's here.
   const video = member.getByRole("dialog", { name: "sample-clip.webm" }).locator("video[controls]");

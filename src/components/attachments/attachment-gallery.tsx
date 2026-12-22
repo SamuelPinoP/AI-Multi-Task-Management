@@ -384,15 +384,22 @@ function MediaTile({
       {isVideo ? (
         <>
           <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-black/0 to-black/10" />
-          <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span
-              className={`flex items-center justify-center rounded-full bg-white/95 text-zinc-950 shadow-xl ring-1 ring-black/10 transition duration-200 group-hover:scale-110 ${
-                layout.colSpan === 2 ? "h-11 w-11" : "h-14 w-14"
-              }`}
-            >
-              <PlayGlyph className={layout.colSpan === 2 ? "ml-0.5 h-5 w-5" : "ml-1 h-6 w-6"} />
+          {item.state === "ready" || adding ? (
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span
+                className={`flex items-center justify-center rounded-full bg-white/95 text-zinc-950 shadow-xl ring-1 ring-black/10 transition duration-200 group-hover:scale-110 ${
+                  layout.colSpan === 2 ? "h-11 w-11" : "h-14 w-14"
+                }`}
+              >
+                <PlayGlyph className={layout.colSpan === 2 ? "ml-0.5 h-5 w-5" : "ml-1 h-6 w-6"} />
+              </span>
             </span>
-          </span>
+          ) : (
+            // It can't play before it's here. A mark in the corner says it's a video, clear of the words and the menu.
+            <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-black/65 p-1 text-white">
+              <PlayGlyph className="h-4 w-4" />
+            </span>
+          )}
           {detail ? null : (
             <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 text-xs font-medium text-white">
               <span className="truncate drop-shadow">{name}</span>
