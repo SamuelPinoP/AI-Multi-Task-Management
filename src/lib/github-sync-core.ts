@@ -132,7 +132,8 @@ const sameLink = (a: GithubLinkFields, b: GithubLinkFields) =>
 
 /**
  * What GitHub's `records` change in a project: `tasks` are its own tasks that they name or are linked to, and `links` the
- * ones it has to them. Nothing outside `tasks` can change, whatever a pull request says.
+ * ones it has to them. Nothing outside `tasks` can change, whatever a pull request says. `pastedTo` is the task someone
+ * pasted the records' address on.
  *
  * - A task's links are what the pull requests say now, plus the pasted ones.
  * - A task moves only when a pull request opens or merges between two runs, so whoever moves it back afterwards has the
@@ -143,16 +144,19 @@ export function planGithubSync({
   tasks,
   links,
   rules,
+  pastedTo,
 }: {
   records: readonly GithubRecord[];
   tasks: readonly LinkableTask[];
   links: readonly GithubLink[];
   rules: GithubSyncRules;
+  pastedTo?: string;
 }): GithubSyncPlan {
   const plan: GithubSyncPlan = { create: [], update: [], remove: [], moves: [] };
   const byNumber = new Map(tasks.map((task) => [task.number, task]));
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const statuses = new Map(tasks.map((task) => [task.id, task.status]));
+  const pastedOn = pastedTo ? byId.get(pastedTo) : undefined;
 
   // In the order things happened, so a task that one pull request starts and another finishes ends up done.
   for (const record of [...records].sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime() || a.number - b.number)) {
@@ -168,6 +172,7 @@ export function planGithubSync({
       if (task && link.pasted) wanted.set(task, null);
       else plan.remove.push(link.id);
     }
+    if (pastedOn && !wanted.has(pastedOn)) wanted.set(pastedOn, null);
 
     for (const [task, says] of wanted) {
       const link = held.get(task.id);
@@ -191,7 +196,40 @@ export function planGithubSync({
   return plan;
 }
 
+/** What came of a run, for whoever clicked Sync now: how many links it changed, and how many tasks it moved. */
+export function describeGithubSync({ links, moved }: { links: number; moved: number }) {
+  const parts = [
+    ...(moved > 0 ? [`${moved} ${moved === 1 ? "task" : "tasks"} moved`] : []),
+    ...(links > 0 ? [`${links} ${links === 1 ? "link" : "links"} updated`] : []),
+  ];
+  return parts.length > 0 ? `${parts.join(", ")}.` : "Nothing new on GitHub.";
+}
+
+/** The same when the last run set out too recently for another one, such as when opening the page set it off. */
+export function describeGithubWait(seconds: number) {
+  return `GitHub was asked less than 2 minutes ago. You can sync again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`;
+}
+
 /** What the task's history says a pull request's move came through: "marked it done via GitHub (PR #12)". */
 export function githubVia(pull: number) {
   return `GitHub (PR #${pull})`;
+}
+
+export function isGithubVia(via: string | null) {
+  return via !== null && /^GitHub \(PR #\d+\)$/.test(via);
+}
+
+// ---- When a run sets out ---------------------------------------------------------------------------------------------
+
+/**
+ * Which projects' tasks the page at `pathname` shows, for someone who comes back to it: one project's, the project's of
+ * one task, all of the reader's, or null for a page without tasks. Opening these pages sets off a run too.
+ */
+export function githubSyncScopeOf(pathname: string): { projectId?: string; taskId?: string } | null {
+  if (["/", "/tasks", "/board", "/today"].includes(pathname)) return {};
+  const [, area, id, view, ...rest] = pathname.split("/");
+  if (!id || rest.length > 0) return null;
+  if (area === "tasks" && view === undefined) return { taskId: id };
+  if (area === "projects" && (view === undefined || view === "board")) return { projectId: id };
+  return null;
 }

@@ -22,9 +22,11 @@ import { getAddableTeammates } from "@/lib/project-people";
 import { canConnectGithub, canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { readGithubArrival } from "@/lib/github-connect-core";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { markProjectOpened } from "@/lib/recent-shortcuts";
 import { describeRepeat, firstOccurrenceEnd } from "@/lib/recurrence";
 import { projectInsights } from "@/lib/project-insights";
+import { githubLinksFor } from "@/lib/task-include";
 import { toWallClock } from "@/lib/user-time";
 import { getUserTimeZone } from "@/lib/user-time-server";
 
@@ -65,6 +67,7 @@ export default async function ProjectDetailPage({
           updatedAt: true,
           completedAt: true,
           assignee: { select: { id: true, name: true, role: true } },
+          links: githubLinksFor(user.id),
         },
       },
       members: {
@@ -107,6 +110,9 @@ export default async function ProjectDetailPage({
   const isOwner = role === "OWNER";
   const canEdit = canEditProjectContent(access);
   const githubApp = getGithubApp() !== null;
+  // Without the app's settings, a connected repository works as a public link (#487).
+  const githubConnected = githubApp && githubConnection(project) !== null;
+  if (githubConnected) await syncGithubAfter({ userId: user.id, projectId: project.id });
   // People the owner or an admin could add from their other projects (#393).
   const candidates = canManageMembers(role) ? await getAddableTeammates(project.id, user.id) : [];
   const timeZone = await getUserTimeZone();
@@ -225,8 +231,9 @@ export default async function ProjectDetailPage({
         <GithubPanel
           projectId={project.id}
           repo={project.githubRepo}
-          // Without the app's settings, a connected repository works as a public link (#487).
-          connected={githubApp && githubConnection(project) !== null}
+          connected={githubConnected}
+          rules={{ startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}
+          syncedAt={project.githubSyncedAt?.toISOString() ?? null}
           canLink={isOwner}
           canConnect={githubApp && canConnectGithub(role)}
           arrival={readGithubArrival((await searchParams).github)}

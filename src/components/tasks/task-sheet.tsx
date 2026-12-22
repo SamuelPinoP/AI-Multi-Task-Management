@@ -59,7 +59,8 @@ function inputFromTask(task: Task): TaskInput {
 }
 
 /** The body the task API takes from the form: no due date is null, and an assignee needs a project. */
-export function taskRequestBody(input: TaskInput) {
+/** `statusSeen` is the status shown when something else is saved, so the save leaves the task's own as it is by now (#283). */
+export function taskRequestBody(input: TaskInput, statusSeen?: TaskInput["status"]) {
   return {
     title: input.title,
     description: input.description,
@@ -71,6 +72,7 @@ export function taskRequestBody(input: TaskInput) {
     assigneeId: input.projectId ? input.assigneeId : "",
     ...(input.labelIds ? { labelIds: input.labelIds } : {}),
     ...(input.sectionId !== undefined ? { sectionId: input.sectionId || null } : {}),
+    ...(statusSeen ? { statusSeen } : {}),
   };
 }
 

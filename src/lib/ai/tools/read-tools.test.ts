@@ -572,6 +572,7 @@ test("get_task: one task the person can see, with its details and what it's link
       number: "AM-142",
       title: "Write the launch post",
       branch: "am-142-write-the-launch-post",
+      closingLine: "Fixes AM-142",
       status: "IN_PROGRESS",
       priority: "HIGH",
       due: "2026-11-18",
@@ -654,7 +655,7 @@ test("get_task: a bare task, and a description cut at its limit", async () => {
     blocking: [],
   };
   const { data } = await getTaskWith({ task: bare }, { id: "t1" }, null);
-  assert.deepEqual(Object.keys(data.task!), ["id", "number", "title", "branch", "status", "description", "descriptionCut", "created", "updated"]);
+  assert.deepEqual(Object.keys(data.task!), ["id", "number", "title", "branch", "closingLine", "status", "description", "descriptionCut", "created", "updated"]);
   assert.equal((data.task!.description as string).length, DESCRIPTION_CHARS);
   assert.match(data.task!.descriptionCut as string, /first 10000 characters/);
   // Without a time zone, dates are UTC's.

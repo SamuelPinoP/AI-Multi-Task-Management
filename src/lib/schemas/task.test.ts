@@ -94,6 +94,15 @@ test("the first problem is reported in the order the routes checked: title, stat
   assert.equal(errorOf(create({ title: "T", recurrence: "YEARLY", dueDate: "soon" })), "Invalid recurrence");
 });
 
+test("an edit that leaves the status alone says which one it shows", () => {
+  const result = update({ ...FULL_UPDATE, statusSeen: "TODO" });
+  assert.ok("data" in result);
+  assert.deepEqual([result.data.status, result.data.statusSeen], ["TODO", "TODO"]);
+  const older = update(FULL_UPDATE);
+  assert.ok("data" in older && older.data.statusSeen === undefined);
+  assert.equal(errorOf(update({ ...FULL_UPDATE, statusSeen: "LATER" })), "Invalid status");
+});
+
 test("an edit sends every field: status, priority and repeat are required", () => {
   const result = update({ ...FULL_UPDATE, description: "  Due Friday  ", dueDate: "2026-11-23", projectId: "p1", assigneeId: " m1 " });
   assert.ok("data" in result);

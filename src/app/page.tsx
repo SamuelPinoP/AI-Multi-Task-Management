@@ -16,6 +16,7 @@ import { getSessionUser, isGuestLoginEnabled, isPublicSignupEnabled, mustConfirm
 import { confirmEmailHref } from "@/lib/auth-links";
 import { getChatSummaries } from "@/lib/chats-data";
 import { cn } from "@/lib/cn";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { eventWallTime, formatEventTime } from "@/lib/event-time";
 import { getHomeData, type HomeEvent, type HomeProjectHealth } from "@/lib/home-data";
 import { activityAction, daysFrom, dueLabel, greetingFor, relativeTime, taskSummary } from "@/lib/home-summary";
@@ -170,6 +171,7 @@ export default async function HomePage() {
   const [now, timeZone] = await Promise.all([getUserNow(), getUserTimeZone()]);
   // Team chat reads the Chats page's summaries: one more query on load, no polling (DES-11).
   const [home, chats] = await Promise.all([getHomeData(user.id, now, timeZone), getChatSummaries(user)]);
+  await syncGithubAfter({ userId: user.id });
   const teamChats = chats.filter((chat) => chat.teammates > 0).slice(0, TEAM_CHAT_LIMIT);
   const realNow = new Date();
   const { stats } = home;

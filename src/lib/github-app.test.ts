@@ -260,6 +260,99 @@ test("a connected repository's summary follows its name on GitHub, and says that
   assert.equal(github.to("/repos/acme/renamed%20plans/issues").length, 1);
 });
 
+/** `count` pull requests, #1 the first opened; each changed a minute after the one before it, the last at noon. */
+const changedPulls = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    number: count - index,
+    title: `Pull ${count - index}`,
+    html_url: `https://github.com/acme/secret-plans/pull/${count - index}`,
+    user: { login: "mona" },
+    state: "open",
+    updated_at: new Date(NOON - index * MINUTE).toISOString(),
+    head: { ref: `am-${count - index}-work` },
+  }));
+
+/** GitHub's lists of them, a page at a time with an ETag, as the API gives them. */
+const pagesOf = (items: ReturnType<typeof changedPulls>, etag = 'W/"1"') => (call: Call) => {
+  const url = new URL(call.url);
+  if (url.pathname !== `${READ}/pulls`) return undefined;
+  if (call.headers.get("if-none-match") === etag) return { status: 304, headers: { etag } };
+  const page = Number(url.searchParams.get("page"));
+  const size = Number(url.searchParams.get("per_page"));
+  return { body: items.slice((page - 1) * size, page * size), headers: { etag: page === 1 ? etag : `W/"page-${page}"` } };
+};
+
+test("what changed is read back to the last run, and asked for again with the first page's ETag (#283)", async () => {
+  const github = installedGithub(() => NOON, pagesOf(changedPulls(100)));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const read = (options: { etag?: string | null; since?: Date | null; pages?: number }) =>
+    installations.changes(CONNECTION, "PULL_REQUEST", { repo: "acme/secret-plans", etag: null, since: null, pages: 10, ...options });
+  const asked = () => github.to(`${READ}/pulls`).map((call) => [new URL(call.url).searchParams.get("page"), call.headers.get("if-none-match")]);
+
+  const recent = await read({ since: new Date(NOON - 40 * MINUTE) });
+  assert.ok("records" in recent && recent.records);
+  assert.deepEqual([recent.records.length, recent.complete, recent.etag], [60, true, 'W/"1"'], "two pages reach it");
+  assert.deepEqual(recent.records[0], {
+    kind: "PULL_REQUEST",
+    number: 100,
+    url: "https://github.com/acme/secret-plans/pull/100",
+    title: "Pull 100",
+    author: "mona",
+    state: "OPEN",
+    changedAt: new Date(NOON),
+    updatedAt: new Date(NOON),
+    mergedAt: null,
+    names: new Map([[100, "mentions"]]),
+  });
+  assert.deepEqual(asked(), [["1", null], ["2", null]]);
+  const [first] = github.to(`${READ}/pulls`);
+  assert.deepEqual(Object.fromEntries(new URL(first.url).searchParams), { state: "all", sort: "updated", direction: "desc", per_page: "30", page: "1" });
+  assert.equal(first.cache, "no-store");
+
+  // Nothing changed: one request, and nothing to read.
+  const before = github.calls.length;
+  assert.deepEqual(await read({ etag: 'W/"1"', since: new Date(NOON) }), { records: null, etag: 'W/"1"', complete: true });
+  assert.equal(github.calls.length, before + 1);
+  // Something did: only the first page is asked with it.
+  const changed = await read({ etag: 'W/"0"', since: new Date(NOON - 40 * MINUTE) });
+  assert.equal("records" in changed && changed.records?.length, 60);
+  assert.deepEqual(github.calls.slice(before + 1).map((call) => call.headers.get("if-none-match")), ['W/"0"', null]);
+
+  // As far as it may go, and to the very first one.
+  const capped = await read({ pages: 2 });
+  assert.deepEqual("records" in capped && [capped.records?.length, capped.complete], [60, false]);
+  const all = await read({});
+  assert.deepEqual("records" in all && [all.records?.length, all.complete], [100, true]);
+});
+
+test("a page GitHub doesn't give is a problem, not an end", async (t) => {
+  const log = watchLog(t);
+  const pages = pagesOf(changedPulls(100));
+  const github = installedGithub(() => NOON, (call) => (new URL(call.url).searchParams.get("page") === "2" ? { status: 502 } : pages(call)));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  assert.deepEqual(await installations.changes(CONNECTION, "PULL_REQUEST", { repo: "acme/secret-plans", etag: null, since: null, pages: 10 }), { problem: "unavailable" });
+  assert.deepEqual(log(), [["github_app_request_failed", { step: "installation-read", status: 502 }]]);
+});
+
+test("one pull request or issue is read by its number, and an issue's address can be a pull request's (#283)", async () => {
+  const [pull] = changedPulls(12);
+  const issue = { number: 7, title: "Too bright", html_url: "https://github.com/acme/secret-plans/issues/7", user: { login: "hubot" }, state: "closed", closed_at: "2026-12-20T08:00:00Z", updated_at: "2026-12-21T08:00:00Z" };
+  const github = installedGithub(() => NOON, ({ url }) => {
+    const answers: Record<string, unknown> = { [`${READ}/pulls/12`]: pull, [`${READ}/issues/12`]: { ...pull, head: undefined, pull_request: { merged_at: null } }, [`${READ}/issues/7`]: issue };
+    const body = answers[new URL(url).pathname];
+    return body ? { body } : undefined;
+  });
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const read = async (kind: "PULL_REQUEST" | "ISSUE", number: number) => {
+    const answer = await installations.item(CONNECTION, kind, number, "acme/secret-plans");
+    return "record" in answer ? [answer.record.kind, answer.record.number, answer.record.state, [...answer.record.names.keys()]] : answer;
+  };
+  assert.deepEqual(await read("PULL_REQUEST", 12), ["PULL_REQUEST", 12, "OPEN", [12]]);
+  assert.deepEqual(await read("ISSUE", 7), ["ISSUE", 7, "CLOSED", []]);
+  assert.deepEqual(await read("ISSUE", 12), ["PULL_REQUEST", 12, "OPEN", [12]], "with its branch, which only the pull request has");
+  assert.deepEqual(await read("PULL_REQUEST", 13), { problem: "not-included" });
+});
+
 test("GitHub's two pages are asked for with PKCE and a state", () => {
   const account = new URL(githubAccountUrl(SETTINGS, { redirectUri: "https://app.example.test/api/github/callback", state: "s-1", codeVerifier: "v-1" }));
   assert.equal(account.origin + account.pathname, "https://github.com/login/oauth/authorize");

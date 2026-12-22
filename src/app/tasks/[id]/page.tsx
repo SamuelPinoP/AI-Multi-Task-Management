@@ -6,6 +6,8 @@ import type { Task } from "@/components/tasks/types";
 import { estimateButtonFor } from "@/lib/ai/estimate-server";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
+import { getGithubApp, githubConnection } from "@/lib/github-connect";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess } from "@/lib/project-access";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
@@ -13,6 +15,16 @@ import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 type TaskPageProps = { params: Promise<{ id: string }> };
 
 export const metadata: Metadata = { title: "Task" };
+
+/** The repository a project is connected to through the AI Multi app, whose pull requests its tasks show (#283). */
+async function connectedRepository(projectId: string) {
+  if (!getGithubApp()) return null;
+  const project = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { githubRepo: true, githubInstallationId: true, githubRepositoryId: true },
+  });
+  return project?.githubRepo && githubConnection(project) ? { projectId, repo: project.githubRepo } : null;
+}
 
 /**
  * A task as its own page (#352, design 2A), like a Linear issue: title,
@@ -35,17 +47,22 @@ export default async function TaskPage({ params }: TaskPageProps) {
     );
   }
 
-  const canEdit = !task.projectId || canEditProjectContent(await getProjectAccess(task.projectId, user.id));
-  const [parent, estimate] = await Promise.all([
+  // Someone who left the project still sees the tasks they made there, but not its repository.
+  const access = task.projectId ? await getProjectAccess(task.projectId, user.id) : null;
+  const canEdit = !task.projectId || canEditProjectContent(access);
+  const [parent, github, estimate] = await Promise.all([
     task.parentId
       ? prisma.task.findFirst({ where: { id: task.parentId, ...visibleTaskWhere(user.id) }, select: { id: true, title: true, status: true } })
       : null,
+    task.projectId && access ? connectedRepository(task.projectId) : null,
     // The Estimate button (#540): on a task without an estimate, for someone who may change it and
     // use the AI. Vercel's header says where they are, as for the chat.
     canEdit && !user.isGuest && !hasEstimate(task.description) ? estimateButtonFor(user.id, (await headers()).get("x-vercel-ip-country")) : null,
   ]);
 
+  if (github) await syncGithubAfter({ userId: user.id, projectId: github.projectId });
+
   // The same shape /api/tasks returns, with dates as strings.
   const initialTask = JSON.parse(JSON.stringify(task)) as Task;
-  return <TaskPageView initialTask={initialTask} parent={parent} canEdit={canEdit} estimate={estimate} />;
+  return <TaskPageView initialTask={initialTask} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />;
 }

@@ -16,7 +16,7 @@ import { projectAccessWhere } from "@/lib/project-access-core";
 import { normalizeRecurrence, storedDayKey } from "@/lib/recurrence";
 import { formatTaskDayKey, getLocalDateOnly } from "@/lib/task-date-buckets";
 import { visibleTaskWhere } from "@/lib/task-include";
-import { formatTaskNumber, parseTaskNumber, taskBranchName } from "@/lib/task-number";
+import { formatTaskNumber, parseTaskNumber, taskBranchName, taskClosingLine } from "@/lib/task-number";
 import { dayKeyInZone, toWallClock } from "@/lib/user-time";
 import { weekKeyOf, weekLabel, weekStart } from "@/lib/weekly-review";
 
@@ -536,7 +536,7 @@ export const getTask = defineTool({
   label: "Opening a task",
   title: "Task details",
   description:
-    "Returns one task the person can see, by its id from list_open_tasks or its number such as AM-142: its title, number, git branch name, description, status, priority, due date, project and labels, its subtasks, the tasks it waits on and blocks, and the note and weekly goal it belongs to, each with a link.",
+    "Returns one task the person can see, by its id from list_open_tasks or its number such as AM-142: its title, number, git branch name, the line that has a merged pull request mark it done, description, status, priority, due date, project and labels, its subtasks, the tasks it waits on and blocks, and the note and weekly goal it belongs to, each with a link.",
   input: z.strictObject({
     id: z.string().trim().min(1).max(64).describe("The task's id, as list_open_tasks gives it, or its number, such as AM-142."),
   }),
@@ -600,8 +600,10 @@ export const getTask = defineTool({
           id: task.id,
           number: formatTaskNumber(task.number),
           title: task.title,
-          // The branch to work on it in, which a pull request names it by (#485).
+          // The branch to work on it in, which a pull request names it by (#485), and the line in the pull request that
+          // finishes the task when it merges (#283).
           branch: taskBranchName(task.number, task.title),
+          closingLine: taskClosingLine(task.number),
           status: task.status,
           ...(task.priority !== "NONE" ? { priority: task.priority } : {}),
           ...(task.dueDate ? { due: formatTaskDayKey(task.dueDate), when: dueLabel(task.dueDate, now) } : {}),

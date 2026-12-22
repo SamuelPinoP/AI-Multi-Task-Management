@@ -60,6 +60,7 @@ import { ProgressRing } from "./task-badges";
 import { TaskActivity } from "./task-activity";
 import { taskCopyActions } from "./task-copy";
 import { TaskDescription } from "./task-description";
+import { TaskPullRequests } from "./task-pull-requests";
 import { taskRequestBody } from "./task-sheet";
 import { recurrenceLabels, statusLabels, type Member, type Project, type Recurrence, type RelatedTask, type Task, type TaskInput, type TaskStatus } from "./types";
 
@@ -123,23 +124,27 @@ const noopSubscribe = () => () => {};
  * on the right, ending in a large green Mark done under "Blocked by", so
  * people always know where it is. On a phone the properties come right after
  * the title. `estimate` is the Estimate button (#540), for someone who may
- * change the task and use the AI; null shows none.
+ * change the task and use the AI; null shows none. `github` is the repository
+ * its project is connected to (#283), whose pull requests show under the
+ * description.
  */
 export function TaskPageView({
   initialTask,
   parent,
   canEdit,
   estimate: initialEstimate,
+  github,
 }: {
   initialTask: Task;
   parent: RelatedTask | null;
   canEdit: boolean;
   estimate: EstimateButtonState | null;
+  github: { projectId: string; repo: string } | null;
 }) {
   const router = useRouter();
   const [task, setTask] = useState(initialTask);
   const [estimate, setEstimate] = useState(initialEstimate);
-  const [loadedId, setLoadedId] = useState(initialTask.id);
+  const [loaded, setLoaded] = useState(initialTask);
   const [title, setTitle] = useState(initialTask.title);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [members, setMembers] = useState<{ projectId: string; list: Member[] } | null>(null);
@@ -147,19 +152,29 @@ export function TaskPageView({
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingSection, setEditingSection] = useState(false);
   // The title and description as they were saved before the page put back what a closed tab or an ended
   // session left unsaved (#619), for Discard.
   const [restored, setRestored] = useState<{ title: string; description: string } | null>(null);
   const allLabels = useLabels();
 
   // A new task page (the next task, a sub-task) starts from its own data.
-  if (initialTask.id !== loadedId) {
-    setLoadedId(initialTask.id);
+  if (initialTask.id !== loaded.id) {
+    setLoaded(initialTask);
     setTask(initialTask);
     setEstimate(initialEstimate);
     setTitle(initialTask.title);
     setCandidates(null);
     setRestored(null);
+    setEditingSection(false);
+  } else if (initialTask !== loaded) {
+    // The same task's page came again, say because its pull request merged (#283) or a teammate changed it. It shows what's
+    // new, unless a change made here is newer, and leaves what's being typed alone.
+    setLoaded(initialTask);
+    if (initialTask.updatedAt >= task.updatedAt) {
+      setTask(editingSection ? { ...initialTask, description: task.description } : initialTask);
+      if (titleLine(title) === task.title) setTitle(initialTask.title);
+    }
   }
 
   // A title typed and not saved stays in this browser until it is (#619), and comes back into the field when
@@ -311,7 +326,7 @@ export function TaskPageView({
       const response = await fetch(`/api/tasks/${task.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(taskRequestBody({ ...inputFromTask(task), ...change })),
+        body: JSON.stringify(taskRequestBody({ ...inputFromTask(task), ...change }, change.status === undefined ? task.status : undefined)),
       });
       if (response.status === 401) {
         const typed = change.title !== undefined || change.description !== undefined;
@@ -322,6 +337,8 @@ export function TaskPageView({
       const updated = (await response.json()) as Task;
       setTask(updated);
       notifyWorkspaceChanged();
+      // Another project can be connected to another repository, which comes with the page.
+      if (updated.projectId !== task.projectId) router.refresh();
       if (success) toast.success(success, { description: updated.title });
       return true;
     } catch (error) {
@@ -873,7 +890,21 @@ export function TaskPageView({
             }}
             estimate={estimate ? { state: estimate, onEstimate: estimateTask } : undefined}
             keepIntroAs={taskDescriptionBox(task.id)}
+            onEditingChange={setEditingSection}
           />
+
+          {github && github.projectId === task.projectId ? (
+            <TaskPullRequests
+              key={`pull-requests-${task.id}`}
+              task={task}
+              repo={github.repo}
+              canEdit={canEdit}
+              onChange={(updated) => {
+                setTask(updated);
+                notifyWorkspaceChanged();
+              }}
+            />
+          ) : null}
 
           {!isSubtask ? (
             <section aria-labelledby="subtasks-heading" className="grid gap-2">

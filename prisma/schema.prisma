@@ -729,10 +729,10 @@ model TaskComment {
 model TaskEvent {
   id        String        @id @default(cuid())
   taskId    String
-  /// Who made the change; null once their account is deleted.
+  /// Who made the change; null once their account is deleted, and when the app made it by itself (#283).
   actorId   String?
-  /// What they made it through, when it wasn't the app itself: an AI app's name as they approved it, such as "Claude"
-  /// (#479), or "AI Multi" for the in-app assistant. The history says "via Claude".
+  /// What it was made through, when it wasn't the app itself: an AI app's name as they approved it, such as "Claude"
+  /// (#479), "AI Multi" for the in-app assistant, or "GitHub (PR #12)". The history says "via Claude".
   via       String?
   kind      TaskEventKind
   fromValue String?

@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { PullRequestBadge } from "@/components/tasks/github-state";
 import { descriptionPreview } from "@/lib/description-sections";
+import type { TaskGithubLink } from "@/lib/github-links";
 import { formatTaskDueDate } from "@/lib/task-date-buckets";
 import { priorityLabels, type Priority } from "@/lib/priority";
 
@@ -20,6 +22,7 @@ type Task = {
   dueDate: string | null;
   recurrence: Recurrence;
   assignee: { id: string; name: string } | null;
+  links: TaskGithubLink[];
 };
 
 type ProjectAssignedTasksSectionProps = {
@@ -45,6 +48,7 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
           title: task.title,
           description: task.description ?? "",
           status: task.status,
+          statusSeen: task.status,
           priority: task.priority,
           dueDate: task.dueDate,
           recurrence: task.recurrence,
@@ -112,6 +116,7 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
                   <span>Priority: <strong>{priorityLabels[task.priority]}</strong></span>
                   <span>Due: <strong>{task.dueDate ? formatTaskDueDate(task.dueDate) : "No due date"}</strong></span>
                   <span>Assigned to: <strong>{task.assignee?.name ?? "Unassigned"}</strong></span>
+                  <PullRequestBadge links={task.links} />
                 </div>
               </article>
             );

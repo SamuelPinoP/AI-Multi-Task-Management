@@ -3,12 +3,12 @@ import { toast } from "@/components/ui/toaster";
 import { openGuestSignupFor } from "@/lib/workspace-events";
 
 /**
- * Sends a change to a project's GitHub repository (#487). `{ error }` has the words to show. Null when the person has
+ * Sends a change to a project's GitHub repository (#487), or to a task's links to it (#283). `{ error }` has the words to show. Null when the person has
  * been told already: a guest by the sign-up pop-up, and someone whose session ended by a toast.
  */
 export async function changeGithub<Answer extends object>(
   url: string,
-  method: "POST" | "PUT" | "DELETE",
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
   body: Record<string, unknown>,
   fallback: string,
 ): Promise<{ answer: Answer } | { error: string; expired: boolean } | null> {

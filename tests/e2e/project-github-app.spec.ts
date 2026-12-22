@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { loginToGithub } from "./github-app-stub";
-import { continueAsGuest, leaveAiBox, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { addEditor, continueAsGuest, expectAccessible, leaveAiBox, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // #487: a project's owner and admins connect a GitHub repository, private ones too, through the AI Multi app. GitHub,
 // with the pages a person clicks through there, is played by tests/e2e/github-app-stub.ts.
@@ -20,29 +19,10 @@ async function storedConnection(projectId: string) {
   return rows[0];
 }
 
-/** Someone in the project who can't manage it, in a browser of their own. */
-async function addEditor(browser: Browser, owner: Page, projectId: string) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const { email } = await signUpAndLogIn(page, "GitHub app editor");
-  expect((await owner.request.post(`/api/projects/${projectId}/invitations`, { data: { email, role: "EDITOR" } })).ok()).toBe(true);
-  const [invitation] = (await (await page.request.get("/api/project-invitations")).json()) as { id: string }[];
-  expect((await page.request.patch(`/api/project-invitations/${invitation.id}`, { data: { action: "ACCEPT" } })).ok()).toBe(true);
-  return page;
-}
-
-async function expectAccessible(page: Page, state: string) {
-  // Animations change colors, so let the dialogs' finish first.
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-  expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.target.join(" ")}`), state).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${state} fits the screen`).toBeLessThanOrEqual(0);
-}
-
 test("an owner connects a private repository they choose on GitHub, everyone sees it, and disconnects it", async ({ page, context, browser }) => {
   await signUpAndLogIn(page, "GitHub app owner");
   const projectId = await newProject(page);
-  const editor = await addEditor(browser, page, projectId);
+  const editor = await addEditor(browser, page, projectId, "GitHub app editor");
   const github = await loginToGithub(context, {
     repositories: [
       { name: "plans", private: true, pulls: ["Draft the launch plan"], issues: ["Pick a date"] },
@@ -76,10 +56,10 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   await expect(panel(page).getByRole("link", { name: "#1 Pick a date" })).toBeVisible();
   await expectAccessible(page, "a connected repository");
 
-  // The rest of the project sees it, without the buttons.
+  // The rest of the project sees it, without the buttons that change it.
   await editor.goto(`/projects/${projectId}`);
   await expect(panel(editor).getByRole("link", { name: "#1 Pick a date" })).toBeVisible();
-  await expect(panel(editor).getByRole("button")).toHaveCount(0);
+  await expect(panel(editor).getByRole("button")).toHaveText(["Sync now"]);
 
   // The account keeps the GitHub username. The person's token went back to GitHub, and the app's tokens open this one
   // repository, for reading.
@@ -153,7 +133,7 @@ test("with the keyboard, someone who installed the app before picks another repo
 test("once the app is uninstalled on GitHub, the panel says so and connects again", async ({ page, context, browser }) => {
   await signUpAndLogIn(page, "GitHub app gone");
   const projectId = await newProject(page);
-  const editor = await addEditor(browser, page, projectId);
+  const editor = await addEditor(browser, page, projectId, "GitHub app editor");
   const github = await loginToGithub(context, {
     authorized: true,
     installed: ["another", "plans"],
@@ -175,7 +155,7 @@ test("once the app is uninstalled on GitHub, the panel says so and connects agai
   await expectAccessible(page, "a broken connection");
   await editor.goto(`/projects/${projectId}`);
   await expect(panel(editor)).toContainText("The project's owner or an admin can reconnect it.");
-  await expect(panel(editor).getByRole("button")).toHaveCount(0);
+  await expect(panel(editor).getByRole("button")).toHaveText(["Sync now"]);
   await editor.context().close();
 
   // Installing the app again and picking the same repository, which comes first, brings it back.

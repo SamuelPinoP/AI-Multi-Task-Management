@@ -149,7 +149,7 @@ const queue = (globalForFeeds.calendarFeedQueue ??= createRebuildQueue<string>(a
 }));
 
 /** The address links inside feeds point to: APP_BASE_URL, or the one this request came in on. */
-async function requestAppUrl() {
+export async function requestAppUrl() {
   const configured = process.env.APP_BASE_URL?.trim();
   if (configured) return configured.replace(/\/+$/, "");
   const requestHeaders = await headers();
@@ -158,13 +158,13 @@ async function requestAppUrl() {
   return `${requestHeaders.get("x-forwarded-proto") ?? "http"}://${host}`;
 }
 
-async function refreshNow(scope: FeedScope) {
+async function refreshNow(scope: FeedScope, knownAppUrl?: string | null) {
   try {
     const where = feedOwnersWhere(scope);
     if (!where || !calendarFeedStore()) return;
     const people = await prisma.user.findMany({ where, select: { id: true } });
     if (!people.length) return;
-    const appUrl = await requestAppUrl();
+    const appUrl = knownAppUrl ?? (await requestAppUrl());
     if (!appUrl) return;
     await Promise.all(people.map(({ id }) => queue.schedule(id, appUrl)));
   } catch (error) {
@@ -176,10 +176,11 @@ async function refreshNow(scope: FeedScope) {
  * Call after saving a change that can show up in calendar feeds: once the
  * response is sent, it rebuilds the stored feeds of the people in
  * `scope.userIds` and of the owners and members of `scope.projectIds`, if
- * they have a feed link. For route handlers and server actions.
+ * they have a feed link. For route handlers and server actions. Work a page left for after its response can't
+ * read the request any more, so it passes the `requestAppUrl()` it read before.
  */
-export function refreshCalendarFeeds(scope: FeedScope) {
-  after(() => refreshNow(scope));
+export function refreshCalendarFeeds(scope: FeedScope, appUrl?: string | null) {
+  after(() => refreshNow(scope, appUrl));
 }
 
 /** The people with a feed link who see `scope`, for changes that remove that link first (deleting a project). */

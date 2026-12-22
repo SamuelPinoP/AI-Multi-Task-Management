@@ -17,6 +17,8 @@ export const noteBox = (noteId: string) => `note:${noteId}`;
 export const taskTitleBox = (taskId: string) => `task-title:${taskId}`;
 export const taskDescriptionBox = (taskId: string) => `task-description:${taskId}`;
 export const taskCommentBox = (taskId: string) => `task-comment:${taskId}`;
+/** A pull request's or an issue's address, before it's linked (#283). */
+export const taskLinkBox = (taskId: string) => `task-link:${taskId}`;
 
 export function draftKey(userId: string, box: string) {
   return `${DRAFT_KEY_PREFIX}${userId}:${box}`;

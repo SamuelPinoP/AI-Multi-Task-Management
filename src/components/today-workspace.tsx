@@ -11,6 +11,7 @@ import { useTodayKey } from "@/components/user-time-zone";
 import { expandRecurringEventsForRange } from "@/lib/recurrence";
 import { getLocalDateOnly, getTaskDateBucket } from "@/lib/task-date-buckets";
 import { eventWallTime, formatEventTime } from "@/lib/event-time";
+import { usePageTasks } from "@/lib/page-tasks";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 import { projectColor } from "@/lib/project-color";
 import type { Priority } from "@/lib/priority";
@@ -30,6 +31,7 @@ type Task = {
   recurrence: Recurrence;
   projectId: string | null;
   project: Project | null;
+  updatedAt: Date | string;
 };
 type EventItem = {
   id: string;
@@ -68,11 +70,14 @@ function ProjectBadge({ project }: { project: Project | null | undefined }) {
 export function TodayWorkspace({
   initialTasks,
   initialEvents,
+  loadedAt,
 }: {
   initialTasks: Task[];
   initialEvents: EventItem[];
+  /** When the server read them. */
+  loadedAt: string;
 }) {
-  const [tasks, setTasks] = useState(initialTasks);
+  const [tasks, setTasks] = usePageTasks(initialTasks, loadedAt);
   const [events] = useState(initialEvents);
   const [togglingTaskId, setTogglingTaskId] = useState<string | null>(null);
   // Like the sidebar's Calendar item, opens the Agenda or Month tab, whichever was used last.
@@ -135,7 +140,7 @@ export function TodayWorkspace({
       notifyWorkspaceChanged();
       setTasks((current) =>
         current.map((item) =>
-          item.id === task.id ? { ...item, status: "DONE" } : item,
+          item.id === task.id ? { ...item, status: "DONE", updatedAt: new Date().toISOString() } : item,
         ),
       );
     } finally {

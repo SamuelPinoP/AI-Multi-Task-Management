@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { projectAccessWhere } from "@/lib/project-access";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { taskInclude } from "@/lib/task-include";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { parseBody, taskCreateSchema } from "@/lib/schemas/task";
@@ -24,6 +25,7 @@ export async function GET() {
       orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
       include: taskInclude(authUser.id),
     });
+    await syncGithubAfter({ userId: authUser.id });
     return NextResponse.json(tasks);
   } catch (error) {
     console.error("GET /api/tasks error:", error);

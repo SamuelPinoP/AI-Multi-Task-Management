@@ -78,7 +78,11 @@ export const taskCreateSchema = z.object({
   sectionId,
 });
 
-/** A task's new state: every field, as the task's edit form sends it. */
+/**
+ * A task's new state: every field, as the task's edit form sends it. A form that saves something else also sends the
+ * status it shows as `statusSeen`: the task then keeps the status it has by now, which a merged pull request may have
+ * changed (#283).
+ */
 export const taskUpdateSchema = z.object({
   title,
   status,
@@ -90,6 +94,7 @@ export const taskUpdateSchema = z.object({
   assigneeId: optionalId,
   labelIds,
   sectionId,
+  statusSeen: unlessEmpty(status),
 });
 
 export type TaskCreateData = z.output<typeof taskCreateSchema>;

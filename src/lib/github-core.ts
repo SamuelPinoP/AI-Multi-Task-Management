@@ -171,3 +171,9 @@ export function describeGithubProblem(problem: GithubProblem, repo: string) {
   if (problem === "not-included") return `AI Multi can't read ${repo} any more. It was taken out of the repositories the app can open on GitHub, or deleted.`;
   return "GitHub couldn't be reached. The latest issues and pull requests will show again soon.";
 }
+
+/** The same for something a person just asked for, and can ask for again: connecting, Sync now, a pasted address. */
+export function describeGithubFailure(problem: GithubProblem, repo: string) {
+  if (needsGithubReconnect(problem)) return describeGithubProblem(problem, repo);
+  return problem === "rate-limited" ? "GitHub is limiting requests right now. Try again in a few minutes." : "GitHub couldn't be reached. Try again.";
+}

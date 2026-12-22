@@ -42,8 +42,11 @@ export async function loadHistoryStates(ids: string[], db: Db = prisma) {
   return new Map(rows.map((row) => [row.id, stateOf(row)]));
 }
 
-/** Who changed a task, and what through when it wasn't the app itself, such as "Claude" (#479). */
-export type HistoryActor = { id: string; via?: string };
+/**
+ * Who changed a task, and what through when it wasn't the app itself, such as "Claude" (#479). `id` is null for a change
+ * AI Multi made by itself, as when a pull request merges (#283).
+ */
+export type HistoryActor = { id: string | null; via?: string };
 
 /** Records what changed on each task between `before` and now. */
 export async function recordTaskChanges(before: Map<string, TaskHistoryState>, actor: HistoryActor, db: Db = prisma) {

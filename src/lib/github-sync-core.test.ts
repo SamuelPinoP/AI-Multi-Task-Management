@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  describeGithubSync,
+  describeGithubWait,
   githubSyncFloor,
+  githubSyncScopeOf,
   githubVia,
+  isGithubVia,
   planGithubSync,
   readGithubRecord,
   secondsUntilGithubSync,
@@ -208,6 +212,21 @@ test("links follow what the pull request says now; a pasted one stays until some
   assert.deepEqual(moves([pull(12, "Dark mode", mergedAt("12:30"))], [task(1)], [pasted]), []);
 });
 
+test("pasting an address links the task, and an open pull request starts it", () => {
+  const paste = (record: GithubRecord, tasks: LinkableTask[], links: GithubLink[] = []) => planGithubSync({ records: [record], tasks, links, rules: RULES, pastedTo: "task-1" });
+  const open = paste(pull(12, "Dark mode"), [task(1)]);
+  assert.deepEqual(open.create.map(({ taskId, pasted, closes }) => [taskId, pasted, closes]), [["task-1", true, false]]);
+  assert.deepEqual(open.moves.map(({ status, pull: number }) => [status, number]), [["IN_PROGRESS", 12]]);
+  // It names the task already, say from before the task came to the project: its words decide, as in a run.
+  const named = paste(pull(12, "Part of AM-1. Fixes AM-2"), [task(1), task(2)]);
+  assert.deepEqual(named.create.map(({ taskId, pasted, closes }) => [taskId, pasted, closes]), [["task-1", false, false], ["task-2", false, true]]);
+  assert.deepEqual(named.moves.map(({ taskId }) => taskId), ["task-2"]);
+  // Pasted again, nothing happens.
+  const unnamed = pull(12, "Dark mode");
+  assert.deepEqual(paste(unnamed, [task(1)], [linkOf(unnamed, 1, { pasted: true })]), { create: [], update: [], remove: [], moves: [] });
+  assert.deepEqual(paste(pull(12, "Dark mode", mergedAt("12:30")), [task(1)]).moves, []);
+});
+
 test("several pull requests move a task in the order things happened", () => {
   const records = [pull(12, "Fixes AM-1", mergedAt("12:30")), pull(13, "Fixes AM-1", { updated_at: "2026-12-22T12:10:00Z" })];
   assert.deepEqual(moves(records, [task(1)]), ["task-1 IN_PROGRESS #13", "task-1 DONE #12"]);
@@ -234,4 +253,25 @@ test("a pasted issue follows its state and moves nothing", () => {
 
 test("the history says which pull request did it", () => {
   assert.equal(githubVia(12), "GitHub (PR #12)");
+  assert.equal(isGithubVia(githubVia(12)), true);
+  for (const via of [null, "", "Claude", "GitHub", "GitHub (PR #12) helper"]) assert.equal(isGithubVia(via), false, String(via));
+});
+
+test("Sync now says what came of it", () => {
+  assert.equal(describeGithubSync({ links: 0, moved: 0 }), "Nothing new on GitHub.");
+  assert.equal(describeGithubSync({ links: 1, moved: 0 }), "1 link updated.");
+  assert.equal(describeGithubSync({ links: 3, moved: 1 }), "1 task moved, 3 links updated.");
+  assert.equal(describeGithubSync({ links: 0, moved: 2 }), "2 tasks moved.");
+  assert.equal(describeGithubWait(75), "GitHub was asked less than 2 minutes ago. You can sync again in 75 seconds.");
+  assert.equal(describeGithubWait(1), "GitHub was asked less than 2 minutes ago. You can sync again in 1 second.");
+});
+
+test("the pages that show a connected project's tasks set off a run", () => {
+  for (const page of ["/", "/tasks", "/board", "/today"]) assert.deepEqual(githubSyncScopeOf(page), {}, page);
+  assert.deepEqual(githubSyncScopeOf("/tasks/t1"), { taskId: "t1" });
+  assert.deepEqual(githubSyncScopeOf("/projects/p1"), { projectId: "p1" });
+  assert.deepEqual(githubSyncScopeOf("/projects/p1/board"), { projectId: "p1" });
+  for (const page of ["", "/notes", "/projects", "/projects/", "/projects/p1/chat", "/projects/p1/board/x", "/tasks/t1/x", "/chats/p1", "//projects/p1"]) {
+    assert.equal(githubSyncScopeOf(page), null, page);
+  }
 });
