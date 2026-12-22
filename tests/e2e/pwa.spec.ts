@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { expectHome, openAccountMenu, openSection, signUpAndLogIn, uniqueName } from "./helpers";
 
@@ -138,5 +139,26 @@ test.describe("offline reading", () => {
     expect(await anySavedHolds(page, title)).toBe(false);
     expect(await anySavedHolds(page, account.name)).toBe(false);
     expect(await isSaved(page, "ai-multi-user-pages", "/tasks")).toBe(false);
+  });
+
+  test("a file on a task opens offline, from the copy this browser keeps (#743)", async ({ page, context }) => {
+    await signUpAndLogIn(page, "Offline files");
+    const created = await page.request.post("/api/tasks", { data: { title: uniqueName("Photo for the train") } });
+    const address = `/tasks/${((await created.json()) as { id: string }).id}`;
+    await page.goto(address);
+    await expect(page.getByLabel("Title")).toBeEditable();
+    const files = page.getByRole("region", { name: "Attachments" });
+    await files.locator('input[type="file"]').setInputFiles(join(process.cwd(), "tests", "fixtures", "sample-photo.png"));
+    const photo = files.getByRole("button", { name: "Open sample-photo.png", exact: true });
+    await expect(photo).toBeEnabled();
+    await page.reload();
+    await expect.poll(() => anySavedHolds(page, "sample-photo.png")).toBe(true);
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+    await photo.click();
+    const picture = page.getByRole("dialog", { name: "sample-photo.png" }).getByRole("img", { name: "sample-photo.png" });
+    await expect.poll(() => picture.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(240);
   });
 });
