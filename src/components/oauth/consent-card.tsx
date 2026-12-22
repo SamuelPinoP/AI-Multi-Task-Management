@@ -7,6 +7,7 @@ import { GuestAuthDialog, type GuestAuthView } from "@/components/guest/guest-au
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
+import { MOBILE_APP_NAME } from "@/lib/mobile/app";
 
 export type ConsentApp = {
   name: string;
@@ -190,7 +191,7 @@ export function GuestConsentCard({
             {app.name} wants to use your AI Multi account
           </h1>
           <p className="mt-1.5 text-sm text-muted sm:text-base">
-            {app.mobile ? "Connecting the Multi app" : "Connecting AI apps"} needs a free account. Everything you made here comes with you.
+            {app.mobile ? `Connecting ${MOBILE_APP_NAME}` : "Connecting AI apps"} needs a free account. Everything you made here comes with you.
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end sm:border-t sm:border-line sm:pt-4">

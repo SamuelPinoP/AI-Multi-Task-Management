@@ -534,9 +534,26 @@ test("the Android app connects on a consent page that names it, its token works 
 
   await row.getByRole("button", { name: "Disconnect AI Multi for Android", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Disconnect AI Multi for Android?" });
-  await expect(dialog).toContainText("your phone signs out the next time it syncs. To use it again, connect it in the Multi app.");
+  await expect(dialog).toContainText("your phone signs out the next time it syncs. To use it again, connect it in AI Multi for Android.");
   await dialog.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(page.getByText("AI Multi for Android is disconnected", { exact: true })).toBeVisible();
   // The phone's next refresh ends its connection.
   expect(await (await refreshWith(request, clientId, tokens.refresh_token)).json()).toMatchObject({ error: "invalid_grant" });
+});
+
+// A guest can't connect the Android app either (#687): the consent page asks them to sign up, by the app's name (#737).
+test("a guest is asked to sign up before connecting the Android app", async ({ page, request }) => {
+  const registered = await request.post("/api/oauth/register", {
+    data: { client_name: "Multi for Android", redirect_uris: [PHONE_REDIRECT], token_endpoint_auth_method: "none" },
+  });
+  expect(registered.status(), await registered.text()).toBe(201);
+  const clientId = ((await registered.json()) as { client_id: string }).client_id;
+
+  await continueAsGuest(page);
+  await page.goto(consentLink(clientId, { redirect_uri: PHONE_REDIRECT }).path);
+  await expect(page.getByRole("heading", { level: 1, name: "AI Multi for Android wants to use your AI Multi account" })).toBeVisible();
+  await expect(page.getByText("Connecting AI Multi for Android needs a free account. Everything you made here comes with you.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign up free" }).click();
+  await expect(page.getByRole("dialog", { name: "Connecting AI Multi for Android needs a free account" })).toBeVisible();
 });

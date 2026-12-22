@@ -18,7 +18,7 @@ import {
   type ConnectedAppView,
   type ConnectStep,
 } from "@/lib/mcp/connect";
-import { isMobileAppConnection, MOBILE_APP_DESCRIPTION, MOBILE_APP_TILE } from "@/lib/mobile/app";
+import { isMobileAppConnection, MOBILE_APP_DESCRIPTION, MOBILE_APP_NAME, MOBILE_APP_TILE } from "@/lib/mobile/app";
 import { openGuestSignup } from "@/lib/workspace-events";
 
 /** The rows' small buttons (design 1A): 2rem tall. */
@@ -173,7 +173,7 @@ const connectedName = (app: ConnectedAppView) => knownApp(app)?.name ?? app.name
 function disconnectMessage(app: ConnectedAppView) {
   const name = connectedName(app);
   return isMobileAppConnection(app)
-    ? `${name} loses access to your AI Multi account right away, and your phone signs out the next time it syncs. To use it again, connect it in the Multi app.`
+    ? `${name} loses access to your AI Multi account right away, and your phone signs out the next time it syncs. To use it again, connect it in ${MOBILE_APP_NAME}.`
     : `${name} loses access to your AI Multi account right away. To use it again, connect it here.`;
 }
 
@@ -284,7 +284,7 @@ export function IntegrationsView({
 
       {!mcp && connected.length === 0 ? (
         <p className="border-b border-line bg-surface px-4 py-3.5 text-sm text-muted max-sm:border-t sm:px-6">
-          No apps are connected. To connect your Android phone, open Settings in the Multi app.
+          No apps are connected. To connect your Android phone, open Settings in {MOBILE_APP_NAME}.
         </p>
       ) : null}
 
