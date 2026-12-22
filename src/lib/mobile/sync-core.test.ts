@@ -6,6 +6,7 @@ import {
   KNOWS_NOTHING,
   NOT_IN_PROJECT,
   RECORDS,
+  SYNC_KINDS,
   SYNC_LAG_MS,
   SYNC_MAX_CHANGES,
   SYNC_RECORD_DAYS,
@@ -21,6 +22,7 @@ import {
   isCursorExpired,
   labelFields,
   labelValues,
+  mayGoBack,
   memberName,
   mergeStreams,
   nextCursor,
@@ -40,6 +42,7 @@ import {
   taskValues,
   trashedAt,
   versionOf,
+  type ItemRecord,
   type Knows,
   type StreamEntry,
   type StreamKey,
@@ -64,7 +67,7 @@ test("a request has an account, a cursor and changes, each checked on its own", 
       { kind: "note", id: "cjld2cjxh0000qzrmn831i7rn", version: "abc", deletedAt: "2026-12-19T08:00:00.000Z", fields: {} },
       { kind: "goal", id: UUID, version: null, deletedAt: null, fields: {} },
       { kind: "task", id: "not a uuid", version: null, deletedAt: null, fields: {} },
-      { kind: "task", id: "cjld2cjxh0000qzrmn831i7rn", version: null, deletedAt: null, fields: {} },
+      { kind: "project", id: "cjld2cjxh0000qzrmn831i7rn", version: null, deletedAt: null, fields: {} },
       { kind: "event", id: UUID, version: null, deletedAt: "yesterday", fields: {} },
     ],
   });
@@ -77,8 +80,46 @@ test("a request has an account, a cursor and changes, each checked on its own", 
   assert.deepEqual(changes[0], { ok: true, change: { kind: "task", id: UUID, version: null, deletedAt: null, fields: { title: "Call Ana" } } });
   assert.ok(changes[1].ok && changes[1].change.deletedAt?.toISOString() === "2026-12-19T08:00:00.000Z");
   assert.deepEqual(changes[2], { ok: false, kind: "goal", id: UUID, reason: "AI Multi doesn't sync this kind of item." });
-  // A new item's ID is the phone's UUID; any other ID is one AI Multi gave out, so a change to it has a version.
+  // A new project's ID is the phone's UUID; any other ID is one AI Multi gave out, so a change to it has a version.
   assert.deepEqual(changes.slice(3).map((change) => change.ok || change.reason), [UNREADABLE, UNREADABLE, UNREADABLE]);
+});
+
+test("a new item has an ID the phone made, and a task, note or event can also have the one AI Multi gave it (#750)", () => {
+  const readsNew = (id: string) => {
+    const parsed = parseSyncRequest({ changes: SYNC_KINDS.map((kind) => ({ kind, id, version: null, fields: { title: "Call Ana" } })) });
+    assert.ok(parsed.ok);
+    return Object.fromEntries(parsed.request.changes.map((change, index) => [SYNC_KINDS[index], change.ok || change.reason]));
+  };
+  assert.deepEqual(readsNew(UUID), { project: true, label: true, task: true, note: true, event: true });
+  // Deleted for good here while the phone changed it, it goes back. Projects and labels have no trash, so they never do.
+  assert.deepEqual(readsNew("cjld2cjxh0000qzrmn831i7rn"), { project: UNREADABLE, label: UNREADABLE, task: true, note: true, event: true });
+  assert.deepEqual(readsNew("not an id"), Object.fromEntries(SYNC_KINDS.map((kind) => [kind, UNREADABLE])));
+});
+
+test("an item deleted for good goes back only for those who could see it by its last record (#750)", () => {
+  const records: ItemRecord[] = [
+    { itemId: "own", userId: "ana", projectId: null },
+    { itemId: "own-in-a-project-ana-left", userId: "ana", projectId: "old" },
+    { itemId: "a-teammate's", userId: "ben", projectId: "shared" },
+    { itemId: "a-former-teammate's", userId: "ben", projectId: "old" },
+    { itemId: "a-stranger's", userId: "eva", projectId: null },
+    // Ben moved it out of the project they share, where Ana saw it, and deleted it later.
+    { itemId: "moved-out", userId: "ben", projectId: "shared" },
+    { itemId: "moved-out", userId: "ben", projectId: null },
+    // And the other way round.
+    { itemId: "moved-in", userId: "ben", projectId: "old" },
+    { itemId: "moved-in", userId: "ben", projectId: "shared" },
+    // Its owner's account was deleted, and this may be from long before that.
+    { itemId: "a-deleted-account's", userId: "dan", projectId: "shared" },
+  ];
+  const owners = new Set(["ana", "ben", "eva"]);
+  const back = (userId: string, ...projects: string[]) => [...mayGoBack(records, owners, { userId, projects: new Set(projects) })];
+  assert.deepEqual(back("ana", "shared"), ["own", "own-in-a-project-ana-left", "a-teammate's", "moved-in"]);
+  assert.deepEqual(back("ana"), ["own", "own-in-a-project-ana-left"]);
+  assert.deepEqual(back("eva"), ["a-stranger's"]);
+  assert.deepEqual(back("someone-new"), []);
+  // Nothing recorded: an ID AI Multi never gave out, or an item deleted longer ago than it keeps records.
+  assert.deepEqual([...mayGoBack([], owners, { userId: "ana", projects: new Set(["shared"]) })], []);
 });
 
 test("a request that isn't one is refused whole", () => {

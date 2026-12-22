@@ -24,10 +24,12 @@ import {
   eventFields,
   eventValues,
   isCursorExpired,
+  isPhoneId,
   isRefusal,
   itemSize,
   labelFields,
   labelValues,
+  mayGoBack,
   mergeStreams,
   nextCursor,
   noteFields,
@@ -291,7 +293,8 @@ class ChangeWriter {
    * to an item AI Multi doesn't have (or they can't see), `conflict` when the item has another version, which a
    * new item already here has too (the phone sent it again), so nothing is ever made twice.
    */
-  private sort<K extends SyncKind>(kind: K, pending: readonly Pending[], rows: Map<string, Rows[K]>, newMayBeDeleted: boolean) {
+  private async sort<K extends SyncKind>(kind: K, pending: readonly Pending[], rows: Map<string, Rows[K]>, newMayBeDeleted: boolean) {
+    const goingBack = await this.goingBack(kind, pending);
     const creates: Pending[] = [];
     const updates: { entry: Pending; row: Rows[K] }[] = [];
     for (const entry of pending) {
@@ -299,8 +302,8 @@ class ChangeWriter {
       const row = rows.get(change.id);
       if (!row || !canSee(kind, row, this.view)) {
         if (change.version !== null || (change.deletedAt && !newMayBeDeleted)) this.answer(entry, "gone");
-        // Someone else's item has this ID.
-        else if (row) this.answer(entry, "refused", { reason: UNREADABLE });
+        // Someone else's item has this ID, or it isn't one this person can give a new item. The answer doesn't say which.
+        else if (row || !(isPhoneId(change.id) || goingBack.has(change.id))) this.answer(entry, "refused", { reason: UNREADABLE });
         else creates.push(entry);
         continue;
       }
@@ -309,6 +312,23 @@ class ChangeWriter {
       else updates.push({ entry: { ...entry, had: entry.had ?? row }, row });
     }
     return { creates, updates };
+  }
+
+  /**
+   * The IDs AI Multi made that these changes may give a new item: those of items deleted for good here, which the app
+   * sends back when the phone has changed them or restored them from its trash (#750).
+   */
+  private async goingBack(kind: SyncKind, pending: readonly Pending[]) {
+    const ids = pending.flatMap(({ change }) => (change.version === null && !isPhoneId(change.id) ? [change.id] : []));
+    if (!ids.length) return new Set<string>();
+    const records = await this.db.syncRecord.findMany({
+      // Subtasks have records of a kind of their own (#742).
+      where: { kind: { in: kind === "task" ? ["task", "subtask"] : [kind] }, itemId: { in: ids } },
+      orderBy: { id: "asc" },
+      select: { itemId: true, userId: true, projectId: true },
+    });
+    const owners = await this.db.user.findMany({ where: { id: { in: records.flatMap(({ userId }) => userId ?? []) } }, select: { id: true } });
+    return mayGoBack(records, new Set(owners.map(({ id }) => id)), this.view);
   }
 
   /** Answers a change whose write found the item changed (or made) by someone else meanwhile. */
@@ -335,7 +355,7 @@ class ChangeWriter {
   private async projects(pending: readonly Pending[]) {
     const { userId } = this.view;
     const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id), this.view.knows);
-    const { creates, updates } = this.sort("project", pending, rows, false);
+    const { creates, updates } = await this.sort("project", pending, rows, false);
 
     const made: { entry: Pending; data: Prisma.ProjectCreateManyInput }[] = [];
     for (const entry of creates) {
@@ -444,7 +464,7 @@ class ChangeWriter {
       const row = labels.get(id) ?? others.get(id);
       return row ? [[id, row] as const] : [];
     }));
-    const { creates, updates } = this.sort("label", pending, rows, false);
+    const { creates, updates } = await this.sort("label", pending, rows, false);
 
     // One at a time, so two new labels with one name, or the hundredth, are told apart.
     const made: { entry: Pending; data: Prisma.LabelCreateManyInput }[] = [];
@@ -594,7 +614,7 @@ class ChangeWriter {
   /** Saves new tasks and changes to others. The `parents` of new subtasks are there when those are among them. */
   private async saveTasks(pending: readonly Pending[], rows: Map<string, TaskRow>, parents = new Map<string, TaskRow>()) {
     const { userId, knows } = this.view;
-    const { creates, updates } = this.sort("task", pending, rows, true);
+    const { creates, updates } = await this.sort("task", pending, rows, true);
     const labels = await this.visibleLabels();
     const members = await this.namedMembers(pending);
 
@@ -756,7 +776,7 @@ class ChangeWriter {
   private async notes(pending: readonly Pending[]) {
     const { userId } = this.view;
     const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id), this.view.knows);
-    const { creates, updates } = this.sort("note", pending, rows, true);
+    const { creates, updates } = await this.sort("note", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.NoteCreateManyInput }[] = [];
     for (const entry of creates) {
@@ -790,7 +810,7 @@ class ChangeWriter {
   private async events(pending: readonly Pending[]) {
     const { userId } = this.view;
     const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id), this.view.knows);
-    const { creates, updates } = this.sort("event", pending, rows, true);
+    const { creates, updates } = await this.sort("event", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.EventCreateManyInput }[] = [];
     for (const entry of creates) {

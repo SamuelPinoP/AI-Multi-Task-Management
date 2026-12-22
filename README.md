@@ -413,6 +413,13 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
     any way, a cascade too, changes it. A change is saved only on the version it
     was made to, or answered `conflict` with the item, so a request sent twice
     makes nothing twice. A new item takes the phone's UUID as its ID.
+  - A task, note or event deleted for good here while the phone changed it comes
+    back as a new item, under the ID it had (#750). When AI Multi made that ID,
+    it's accepted only from the person whose item it was, or someone who can open
+    the project it was in, by the item's last `SyncRecord` (below). Anyone else
+    gets the same refusal whether the item is there or not, so an ID never says
+    what became of someone else's item. Such an item stays on the phone if it was
+    deleted before the oldest of those records, or with its owner's account.
   - What a row's `updatedAt` can't show (an item deleted for good, moved out of a
     project or given other labels, a task whose assignee was removed from its
     project, someone joining or leaving a project, a new name among its members)

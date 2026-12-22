@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIResponse } from "@playwright/test";
+import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { connectPhone, type Phone } from "./phone";
 import { realtimeStubPort } from "./realtime-stub";
@@ -59,6 +59,12 @@ async function readAll(phone: Phone, cursor: string | null, knows?: string[]) {
 }
 
 const change = (kind: string, id: string, version: string | null, fields: Fields, deletedAt: string | null = null): Change => ({ kind, id, version, deletedAt, fields });
+
+/** Moves items to the Trash on AI Multi and empties it, which deletes them for good. */
+async function deleteForGood(web: APIRequestContext, ...paths: string[]) {
+  for (const path of paths) await json(await web.delete(`/api/${path}`));
+  await json(await web.delete("/api/trash"));
+}
 
 /** How many of the person's browsers hear of changes at once (#496), from the live-updates Worker's stand-in (./realtime-stub.ts). */
 async function openSockets(userId: string) {
@@ -421,6 +427,135 @@ test("a phone makes, assigns and moves tasks and subtasks by the web's rules, an
   const notInProject = ["refused", "You aren't in this task's project, so you can't change it."];
   expect(outside.results.map(({ status, reason }) => [status, reason])).toEqual([notInProject, notInProject]);
   await helperPage.context().close();
+});
+
+test("a task, note or event deleted for good while the phone changed it goes back under the ID AI Multi gave it (#750)", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await signUpAndLogIn(page, "Phone keeper");
+  const web = page.request;
+  const phone = await connectPhone(page, request);
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Cabin") } }));
+  const label = await json(await web.post("/api/labels", { data: { name: "Tools", projectId: project.id } }));
+  const task = await json(await web.post("/api/tasks", { data: { title: "Fix the roof", projectId: project.id, labelIds: [label.id] } }));
+  const note = await json(await web.post("/api/notes", { data: { title: "Paint", content: "Two cans" } }));
+  const event = await json(await web.post("/api/events", { data: { title: "Open the cabin", startDate: "2027-05-01" } }));
+  const read = await readAll(phone, null);
+  const versionOf = (kind: string, id: string) => read.items.get(`${kind}:${id}`)!.version;
+
+  // The person changed all three on the phone, but they're deleted for good on AI Multi before it syncs.
+  await deleteForGood(web, `tasks/${task.id}`, `notes/${note.id}`, `events/${event.id}`);
+  const late = await sync(phone, {
+    cursor: read.cursor,
+    changes: [
+      change("task", task.id, versionOf("task", task.id), { title: "Fix the roof and the gutter" }),
+      change("note", note.id, versionOf("note", note.id), { content: "Three cans" }),
+      change("event", event.id, versionOf("event", event.id), { location: "Lake road 4" }),
+    ],
+  });
+  expect(late.results.map((result) => result.status)).toEqual(["gone", "gone", "gone"]);
+
+  // Every version of the app then sends them as new ones, whole, under the IDs they had.
+  const whole = [
+    change("task", task.id, null, { title: "Fix the roof and the gutter", description: null, status: "TODO", completedAt: null, priority: "NONE", dueDate: null, projectId: project.id, labelIds: [label.id] }),
+    change("note", note.id, null, { title: "Paint", content: "Three cans" }),
+    change("event", event.id, null, { title: "Open the cabin", description: null, location: "Lake road 4", date: "2027-05-01" }),
+  ];
+  const back = await sync(phone, { cursor: late.cursor, changes: whole });
+  expect(back.results).toEqual(whole.map(({ kind, id }) => ({ kind, id, status: "saved", version: expect.any(String) })));
+  const { rows } = await queryDatabase<{ title: string; userId: string; detail: string }>(
+    `SELECT title, "userId", "projectId" AS detail FROM "Task" WHERE id = $1 UNION ALL SELECT title, "userId", content FROM "Note" WHERE id = $2
+     UNION ALL SELECT title, "userId", location FROM "Event" WHERE id = $3 ORDER BY title`,
+    [task.id, note.id, event.id],
+  );
+  expect(rows).toEqual([
+    { title: "Fix the roof and the gutter", userId: phone.userId, detail: project.id },
+    { title: "Open the cabin", userId: phone.userId, detail: "Lake road 4" },
+    { title: "Paint", userId: phone.userId, detail: "Three cans" },
+  ]);
+
+  // Sent again, as after an answer that never arrived: nothing is made twice. The person's other phones get the items
+  // as they are now, and not that they're gone.
+  const again = await sync(phone, { cursor: back.cursor, changes: whole });
+  expect(again.results.map(({ status, item }) => [status, item?.version])).toEqual(back.results.map(({ version }) => ["conflict", version]));
+  const other = await readAll(phone, read.cursor);
+  expect(whole.map(({ kind, id }) => other.items.get(`${kind}:${id}`)?.version)).toEqual(back.results.map(({ version }) => version));
+
+  // Subtasks are deleted for good with their parent. From an app that knows them (#742), one goes back as a task of its
+  // own, or under its parent when that goes back too.
+  const wood = await json(await web.post("/api/tasks", { data: { title: "Order wood" } }));
+  const measure = await json(await web.post("/api/tasks", { data: { title: "Measure the shed", parentId: wood.id } }));
+  const call = await json(await web.post("/api/tasks", { data: { title: "Call the yard", parentId: wood.id } }));
+  await deleteForGood(web, `tasks/${wood.id}`);
+  const alone = await sync(phone, { knows: KNOWS, changes: [change("task", measure.id, null, { title: "Measure the shed twice", parentId: null })] });
+  expect(alone.results[0]).toMatchObject({ status: "saved" });
+  const together = await sync(phone, {
+    knows: KNOWS,
+    changes: [change("task", call.id, null, { title: "Call the yard today", parentId: wood.id }), change("task", wood.id, null, { title: "Order more wood", parentId: null })],
+  });
+  expect(together.results.map((result) => result.status)).toEqual(["saved", "saved"]);
+  const { rows: tasks } = await queryDatabase<{ title: string; parentId: string | null }>(`SELECT title, "parentId" FROM "Task" WHERE id = ANY($1) ORDER BY title`, [[wood.id, measure.id, call.id]]);
+  expect(tasks).toEqual([
+    { title: "Call the yard today", parentId: wood.id },
+    { title: "Measure the shed twice", parentId: null },
+    { title: "Order more wood", parentId: null },
+  ]);
+});
+
+test("only someone who could see an item when it was deleted for good sends it back, and its ID tells nobody else anything (#750)", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Phone conductor");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Choir") } }));
+  const memberPage = await addEditor(browser, page, project.id, "Phone singer");
+  const newTask = async (title: string) => (await json(await web.post("/api/tasks", { data: { title, projectId: project.id } }))).id;
+  const tasks = { hall: await newTask("Book the hall"), songs: await newTask("Print the songs"), gift: await newTask("Buy a gift"), pianist: await newTask("Find a pianist") };
+  const phone = await connectPhone(memberPage, request);
+  const read = await readAll(phone, null);
+  for (const id of Object.values(tasks)) expect(read.items.get(`task:${id}`)?.fields).toBeTruthy();
+  /** What a phone, the member's unless another is named, hears when it sends an item back as a new one. */
+  const sendBack = async (kind: string, id: string, from: Phone = phone) =>
+    (await sync(from, { changes: [change(kind, id, null, { title: "From the member's phone", projectId: project.id })] })).results[0];
+  const refused = (kind: string, id: string) => ({ kind, id, status: "refused", reason: "AI Multi couldn't read this change. Updating the app may help." });
+
+  // Everyone in the project could see it: what the member had goes back, as a task of the member's.
+  await deleteForGood(web, `tasks/${tasks.songs}`);
+  expect(await sendBack("task", tasks.songs)).toMatchObject({ status: "saved" });
+  const { rows } = await queryDatabase<{ title: string; userId: string; projectId: string }>(`SELECT title, "userId", "projectId" FROM "Task" WHERE id = $1`, [tasks.songs]);
+  expect(rows).toEqual([{ title: "From the member's phone", userId: phone.userId, projectId: project.id }]);
+
+  // Out of the project, a task is only its owner's. The member's phone can't tell whether it's still there.
+  const takeOut = async (theirs: APIRequestContext, id: string, title: string) =>
+    json(await theirs.patch(`/api/tasks/${id}`, { data: { title, status: "TODO", priority: "NONE", recurrence: "NONE", dueDate: "", description: "", projectId: null, labelIds: [] } }));
+  await takeOut(web, tasks.gift, "Buy a gift");
+  expect(await sendBack("task", tasks.gift)).toEqual(refused("task", tasks.gift));
+  await deleteForGood(web, `tasks/${tasks.gift}`);
+  expect(await sendBack("task", tasks.gift)).toEqual(refused("task", tasks.gift));
+
+  // Nor can its owner's phone, about the task the member has now and takes out.
+  const ownersPhone = await connectPhone(page, request);
+  await takeOut(memberPage.request, tasks.songs, "Print the songs at home");
+  expect(await sendBack("task", tasks.songs, ownersPhone)).toEqual(refused("task", tasks.songs));
+
+  // Neither can someone who was removed from the project, about any task in it.
+  const { members } = await json<{ members: { id: string }[] }>(await web.get(`/api/projects/${project.id}`));
+  await json(await web.delete(`/api/projects/${project.id}/members/${members[0].id}`));
+  await deleteForGood(web, `tasks/${tasks.pianist}`);
+  const neverMade = `c${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+  for (const id of [tasks.hall, tasks.pianist, neverMade]) expect(await sendBack("task", id)).toEqual(refused("task", id));
+
+  // An ID counts for its own kind only, and as long as AI Multi keeps the record that the item was deleted (90 days).
+  const note = await json(await memberPage.request.post("/api/notes", { data: { title: "Warm-ups", content: "Hum" } }));
+  await deleteForGood(memberPage.request, `notes/${note.id}`);
+  expect(await sendBack("event", note.id)).toEqual(refused("event", note.id));
+  await queryDatabase(`DELETE FROM "SyncRecord" WHERE "itemId" = $1`, [note.id]);
+  expect(await sendBack("note", note.id)).toEqual(refused("note", note.id));
+
+  // What goes with a deleted account stays gone. The database records none of it outside projects, so what it last
+  // recorded of the songs is that they left the project, which its owner can still open.
+  expect(await sendBack("task", tasks.songs, ownersPhone)).toEqual(refused("task", tasks.songs));
+  await queryDatabase(`DELETE FROM "User" WHERE id = $1`, [phone.userId]);
+  expect(await sendBack("task", tasks.songs, ownersPhone)).toEqual(refused("task", tasks.songs));
+  await memberPage.context().close();
 });
 
 test("without a token for the app's API, sync answers 401; a request it can't read answers 400", async ({ page, request }) => {
