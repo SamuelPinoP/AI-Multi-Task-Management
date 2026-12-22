@@ -1,7 +1,8 @@
 /**
- * A project's linked GitHub repository (SMART-12): reading what the owner
- * typed, and shaping GitHub's public REST API answers for the project page.
- * No server-only imports; src/lib/github.ts fetches.
+ * A project's GitHub repository: reading what the owner typed to link a public
+ * one (SMART-12), and shaping GitHub's REST API answers for the project page.
+ * No server-only imports; src/lib/github.ts fetches public repositories, and
+ * src/lib/github-app.ts the ones connected through the AI Multi app (#487).
  */
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -27,6 +28,22 @@ export function githubRepoUrl(repo: string) {
   return `https://github.com/${repo}`;
 }
 
+/** What every request to GitHub's REST API says about itself. */
+export const GITHUB_API_HEADERS = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "AI-Multi",
+};
+
+/** "owner/name" as it goes in an API address. */
+export function githubRepoPath(repo: string) {
+  return repo.split("/").map(encodeURIComponent).join("/");
+}
+
+/** What the panel lists, after the repository's address. The issues list also holds pull requests, hence more of them. */
+export const LATEST_PULLS = "/pulls?state=open&sort=updated&direction=desc&per_page=5";
+export const LATEST_ISSUES = "/issues?state=open&sort=updated&direction=desc&per_page=15";
+
 /** Only links into github.com are shown, whatever the API answers. */
 function safeGithubUrl(value: unknown, fallback: string) {
   return typeof value === "string" && value.startsWith("https://github.com/") ? value : fallback;
@@ -44,6 +61,7 @@ export type GithubItem = {
 export type GithubSummary = {
   repo: string;
   url: string;
+  private: boolean;
   description: string | null;
   stars: number;
   forks: number;
@@ -55,7 +73,8 @@ export type GithubSummary = {
   issues: GithubItem[];
 };
 
-export type GithubProblem = "not-found" | "rate-limited" | "unavailable";
+/** The last three are the app's (#487): it was uninstalled or suspended on GitHub, or can't open this repository any more. */
+export type GithubProblem = "not-found" | "rate-limited" | "unavailable" | "uninstalled" | "suspended" | "not-included";
 
 type ApiRepo = {
   full_name?: unknown;
@@ -107,6 +126,7 @@ export function summarizeGithubRepo(repo: string, apiRepo: ApiRepo, pulls: ApiIt
   return {
     repo: fullName,
     url: safeGithubUrl(apiRepo.html_url, githubRepoUrl(fullName)),
+    private: apiRepo.private === true,
     description: typeof apiRepo.description === "string" && apiRepo.description.trim() ? apiRepo.description.trim() : null,
     stars: count(apiRepo.stargazers_count),
     forks: count(apiRepo.forks_count),
@@ -125,8 +145,16 @@ export function githubProblemFor(status: number): GithubProblem {
   return "unavailable";
 }
 
+/** Whether the connection itself is broken, so connecting again fixes it. The other problems pass on their own. */
+export function needsGithubReconnect(problem: GithubProblem | undefined) {
+  return problem === "uninstalled" || problem === "suspended" || problem === "not-included";
+}
+
 export function describeGithubProblem(problem: GithubProblem, repo: string) {
   if (problem === "not-found") return `GitHub doesn't show a public repository called ${repo}. It may be private, renamed or deleted.`;
   if (problem === "rate-limited") return "GitHub is limiting requests right now. The latest issues and pull requests will show again soon.";
+  if (problem === "uninstalled") return `AI Multi was uninstalled on GitHub, so it can't read ${repo} any more.`;
+  if (problem === "suspended") return `AI Multi is suspended on GitHub, so it can't read ${repo} until the suspension is lifted there.`;
+  if (problem === "not-included") return `AI Multi can't read ${repo} any more. It was taken out of the repositories the app can open on GitHub, or deleted.`;
   return "GitHub couldn't be reached. The latest issues and pull requests will show again soon.";
 }

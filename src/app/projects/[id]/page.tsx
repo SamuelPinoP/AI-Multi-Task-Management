@@ -19,7 +19,9 @@ import {
   projectAccessWhereForProject,
 } from "@/lib/project-access";
 import { getAddableTeammates } from "@/lib/project-people";
-import { canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
+import { canConnectGithub, canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
+import { getGithubApp, githubConnection } from "@/lib/github-connect";
+import { readGithubArrival } from "@/lib/github-connect-core";
 import { markProjectOpened } from "@/lib/recent-shortcuts";
 import { describeRepeat, firstOccurrenceEnd } from "@/lib/recurrence";
 import { projectInsights } from "@/lib/project-insights";
@@ -28,10 +30,12 @@ import { getUserTimeZone } from "@/lib/user-time-server";
 
 type ProjectDetailPageProps = {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ github?: string }>;
 };
 
 export default async function ProjectDetailPage({
   params,
+  searchParams,
 }: ProjectDetailPageProps) {
   const user = await requirePageUser();
   const { id } = await params;
@@ -102,6 +106,7 @@ export default async function ProjectDetailPage({
   const role = access?.accessLevel ?? "EDITOR";
   const isOwner = role === "OWNER";
   const canEdit = canEditProjectContent(access);
+  const githubApp = getGithubApp() !== null;
   // People the owner or an admin could add from their other projects (#393).
   const candidates = canManageMembers(role) ? await getAddableTeammates(project.id, user.id) : [];
   const timeZone = await getUserTimeZone();
@@ -217,7 +222,15 @@ export default async function ProjectDetailPage({
           currentUserId={user.id}
         />
 
-        <GithubPanel projectId={project.id} repo={project.githubRepo} canManage={isOwner} />
+        <GithubPanel
+          projectId={project.id}
+          repo={project.githubRepo}
+          // Without the app's settings, a connected repository works as a public link (#487).
+          connected={githubApp && githubConnection(project) !== null}
+          canLink={isOwner}
+          canConnect={githubApp && canConnectGithub(role)}
+          arrival={readGithubArrival((await searchParams).github)}
+        />
 
         <ProjectAssignedTasksSection
           projectId={project.id}

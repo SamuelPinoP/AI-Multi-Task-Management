@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, openAccountMenu } from "./helpers";
+import { continueAsGuest, openAccountMenu, openSearchWithShortcut } from "./helpers";
 
 /*
  * Accent colors (DES-15, #321): the account menu's swatches and the command
@@ -63,7 +63,7 @@ test("the command palette switches the accent color", async ({ page, isMobile })
   if (isMobile) {
     await page.getByRole("button", { name: "Search" }).click();
   } else {
-    await page.keyboard.press("Control+K");
+    await openSearchWithShortcut(page);
   }
 
   await page.getByPlaceholder("Search or run a command...").fill("accent");

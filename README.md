@@ -22,7 +22,7 @@ More in [Screenshots](#screenshots).
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
-- A linked GitHub repository per project, showing its open pull requests and issues
+- A GitHub repository per project, private ones too, showing its open pull requests and issues
 - An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
@@ -660,7 +660,8 @@ logins per account per 15 minutes, whether its email or its username was typed
 (a successful login clears the account count), 5 sign-ups and 5 password reset requests per network per hour, 3 reset
 requests per account per hour, 10 reset submissions per network per 15
 minutes, 10 guest workspaces per network per hour, 30 invitations per user per
-hour, 60 upload requests per user per 10 minutes and 120 direct messages per user per 10 minutes. Forms show "Too many …
+hour, 60 upload requests per user per 10 minutes, 120 direct messages per user per 10 minutes and 20
+returns from GitHub to connect a repository per user per 10 minutes. Forms show "Too many …
 Try again in N minutes"; API routes answer 429 with a `Retry-After` header.
 The client IP is the first `x-forwarded-for` entry, which Vercel overwrites;
 requests without one (local development, CI) skip the per-network limits.
@@ -703,25 +704,86 @@ the project is created, in the creator's time zone.
 
 ## GitHub links
 
-Owners can link a public GitHub repository on the project page (paste
-`owner/name` or its github.com address). Members then see its latest open
-pull requests and issues. `src/lib/github.ts` reads GitHub's public REST API
-and keeps answers for 10 minutes in the Next.js data cache, because GitHub
+A project's page shows everyone in it the latest open pull requests and issues
+of the project's GitHub repository. There are two ways to give it one:
+
+- **Connect GitHub** (#487), for the project's owner and admins: any repository
+  they can open on GitHub, private ones too, through a GitHub App called AI
+  Multi. It shows once the app is set up (below).
+- **Link repository**, for the owner: a public repository, by `owner/name` or
+  its github.com address. It works without the app.
+
+**A public link** is read by `src/lib/github.ts` from GitHub's public REST API,
+which keeps answers for 10 minutes in the Next.js data cache, because GitHub
 allows 60 requests an hour without a token. Set the optional `GITHUB_TOKEN`
 (read-only access to public repositories is enough) to raise that to 5,000.
-Private repositories are refused even when a token could see them, because
-every project member would see them.
+Private repositories are refused even when a token could see them: a name
+proves nothing about whoever typed it.
+
+**Connecting** is one trip to GitHub and back (`src/lib/github-connect.ts`).
+GitHub asks the person which account is theirs, once, and the server asks
+GitHub, with that account's token, which repositories both the person and the
+app can open. If the app isn't installed anywhere they can reach, the trip goes
+on to install it, on the repositories they choose. Then the project's page
+opens a picker with those repositories. The account comes first because
+GitHub's install page never sends back someone whose organization already has
+the app, and the installation GitHub names in the address after installing can
+be forged, so the server never reads it. Connecting takes only a repository
+from the person's own list, which lasts an hour, and imports nothing.
+
+The person's token is used for those questions and given back to GitHub at
+once. What's stored is their GitHub username, on their account, and the
+installation and repository, on the project, whose answers leave the two IDs
+out. From then on `src/lib/github-app.ts` reads the repository as the app: it
+signs a short JWT with the app's key and gets an installation token, good for
+an hour, for that one repository and for reading only. The server keeps the
+token in memory, never in the database, a cache or an answer to the browser,
+and what it reads isn't stored either. GitHub is asked only when someone opens
+the project's page. When the app was uninstalled or suspended there, or lost
+the repository, the page says so and offers Reconnect.
+
+### Setting up the AI Multi app
+
+The app's name, addresses and permissions are in
+`scripts/github-app/manifest.json`: it reads metadata, pull requests and
+actions, reads and writes issues, and has no webhook. Creating it takes one
+click on GitHub, on a computer with this repository:
+
+1. Run `npm run github-app:create` and open the address it prints, in a browser
+   logged in to the GitHub account that will own the app. Click **Continue on
+   GitHub**, then **Create GitHub App for …**. App names are unique on GitHub:
+   if "AI Multi" is taken, type another one there first.
+2. The script gets the app's settings from GitHub and writes them to
+   `.env.github-app`, which git ignores: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`,
+   `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` and
+   `GITHUB_APP_PRIVATE_KEY`. It prints none of them.
+3. In Vercel, open the project's **Settings > Environment Variables**, choose
+   **Import .env** and pick that file. Select only **Production**, turn on
+   **Sensitive**, and save. Then delete the file: Vercel has the only copy the
+   app needs.
+4. Redeploy. The deploy check wants all five settings or none, and a key it can
+   read. A project's page now shows **Connect GitHub**.
+
+GitHub only sends people back to the addresses in the manifest, so connecting
+stays off on previews, whose addresses change. To try it on your own computer,
+`npm run github-app:create -- --url http://localhost:3000` creates an app of
+your own; copy its settings to `.env`. To change the key or the client secret,
+make a new one on the app's page on GitHub, put it in Vercel, redeploy, and
+then delete the old one. Removing the five settings takes Connect away, and
+connected repositories then show only if they're public.
 
 In tests, `tests/e2e/github-stub.ts` stands in for GitHub (Playwright's global
-setup, on the E2E port + 1000). `GITHUB_API_URL` points the app at it; it's
-refused in production.
+setup, on the E2E port + 1000), and `tests/e2e/github-app-stub.ts` for the
+app's part of it, with the pages a person clicks through. `GITHUB_API_URL`
+points the app at them; it's refused in production.
 
 ## Database backups
 
 Every day at about 07:00 UTC, Vercel Cron calls `/api/cron/backup`
 (`vercel.json`). It exports every table to one gzipped JSON file in the private
 R2 bucket under `backups/database/` and keeps the newest 30. Login sessions,
-password reset tokens and pending upload slots are left out; they're
+password reset tokens, pending upload slots and the repositories someone may
+connect (see "GitHub links" above) are left out; they're
 short-lived and useless after a restore. So are the Android app's records of
 what changed (#688): a restore makes every phone read everything again at its
 next sync, and drop what the backup doesn't have; and where its push messages
@@ -761,6 +823,8 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
   One that still holds only its sample goes sooner, when its browser logs in to
   an account (#544);
 - chat uploads that expired without being attached, with their stored files;
+- the repositories someone could connect, an hour after GitHub listed them (see
+  "GitHub links" above);
 - hourly email counts older than 35 days (see "Free-tier usage" below);
 - sign-ins older than a year (see "Users" below);
 - AI apps' MCP tool calls older than 30 days, sign-in's codes a day after they

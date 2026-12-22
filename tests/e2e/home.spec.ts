@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
+import { continueAsGuest, middayTimeZone, openSearchWithShortcut, signUpAndLogIn, uniqueName } from "./helpers";
 
 test("a new workspace shows one next step in every empty card", async ({ page }) => {
   await continueAsGuest(page);
@@ -52,8 +52,7 @@ test("search is a button on Home, left of Plan my day, now that no page has a se
   } else {
     // Desktop has no bar above the page; Ctrl+K still opens search from anywhere.
     await expect(page.getByRole("banner")).toHaveCount(0);
-    await page.keyboard.press("Control+K");
-    await expect(page.getByPlaceholder("Search or run a command...")).toBeFocused();
+    await openSearchWithShortcut(page);
   }
 });
 

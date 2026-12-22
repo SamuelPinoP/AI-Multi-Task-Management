@@ -100,6 +100,10 @@ In Gmail, "Show original" on a received email should report `SPF: PASS`, `DKIM: 
 
 Until the brand is verified (free, under **Branding**, but it takes a few days and needs a privacy policy link), Google's screen names the site's address instead of "AI Multi". Sign-in works either way. Google sign-in stays off on previews: their addresses change, and Google only sends people back to the redirect URIs listed in step 3.
 
+### Connecting GitHub repositories (optional, free)
+
+A project's owner and admins can connect a GitHub repository, private ones too, once the AI Multi app on GitHub exists and its five settings are in Vercel (#487). The README's [Setting up the AI Multi app](README.md#setting-up-the-ai-multi-app) has the steps. Without the settings, projects link public repositories only.
+
 ### AI assistant (optional, free tier)
 
 The AI assistant (#307) answers through a model provider, Gemini by default. Without `GEMINI_API_KEY` it's off and the rule-based planner answers instead, so the app works either way.

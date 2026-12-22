@@ -206,6 +206,11 @@ function startFocusKeeper() {
     timers.add(timer);
   }
 
+  function clearLooks() {
+    for (const timer of timers) window.clearTimeout(timer);
+    timers.clear();
+  }
+
   function restartTabTimer() {
     clearTabTimer();
     tabTimer = window.setTimeout(() => {
@@ -269,6 +274,8 @@ function startFocusKeeper() {
       event.preventDefault();
       hold = "away";
       clearTabTimer();
+      // Esc has the last word over a dialog that closed just before it, whose look is still to come.
+      clearLooks();
       box.blur();
     } else if (action === "tab-away") {
       event.preventDefault();
@@ -332,9 +339,12 @@ function startFocusKeeper() {
     pressing = false;
   }
 
-  // Dialogs, sheets, menus and pickers live in portals at the end of the page.
+  // Dialogs, sheets, menus and pickers live in portals at the end of the page. So do the hidden
+  // elements that bring the parts of a page that weren't ready yet: React removes each one once its
+  // part is in place, and that must not undo an Esc pressed in the meantime.
+  const isLayer = (node: Node) => node instanceof HTMLElement && !node.hidden;
   const layers = new MutationObserver((records) => {
-    if (records.some((record) => record.removedNodes.length > 0)) schedule("layer", LAYER_SETTLE_MS);
+    if (records.some((record) => [...record.removedNodes].some(isLayer))) schedule("layer", LAYER_SETTLE_MS);
   });
   layers.observe(document.body, { childList: true });
 
@@ -372,7 +382,7 @@ function startFocusKeeper() {
       layers.disconnect();
       boxesChanged = null;
       clearTabTimer();
-      for (const timer of timers) window.clearTimeout(timer);
+      clearLooks();
       window.removeEventListener("mousedown", onMouseDown);
       window.removeEventListener("mouseup", onPressEnd, true);
       window.removeEventListener("pointercancel", onPressEnd, true);

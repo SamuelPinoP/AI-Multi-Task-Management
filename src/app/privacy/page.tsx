@@ -48,6 +48,11 @@ export default function PrivacyPage() {
             If you connect the Multi app for Android, it keeps a copy of your projects, labels, tasks, notes and events on
             your phone, and changes them if you allow that. You can disconnect it at any time.
           </li>
+          <li>
+            If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
+            issues. AI Multi keeps the repository&apos;s name and your GitHub username, and you can disconnect it at any
+            time.
+          </li>
           <li>You can ask to see, export or delete your data at any time.</li>
           <li>AI Multi is for people {MINIMUM_AGE} and older.</li>
         </ul>
@@ -131,6 +136,15 @@ export default function PrivacyPage() {
           below.
         </p>
         <p>
+          <strong>GitHub.</strong> If you connect a project to a GitHub repository, AI Multi keeps your GitHub username and
+          the repository&apos;s name, and reads the repository&apos;s open pull requests and issues to show them in the
+          project. See{" "}
+          <a href="#github" className={legalLinkClass}>
+            GitHub repositories
+          </a>{" "}
+          below.
+        </p>
+        <p>
           <strong>Feedback.</strong> If you use Send feedback, your message is emailed to Samuel with your name, username
           and email address, and whether he may email you about it. AI Multi doesn&apos;t store it; it stays in his email.
         </p>
@@ -166,6 +180,7 @@ export default function PrivacyPage() {
           <li>To answer what you ask the AI assistant, and to estimate how long tasks will take, with Google&apos;s Gemini API.</li>
           <li>To let the AI apps you connect look up your work when you ask them to.</li>
           <li>To keep your work in step with the Multi app for Android on your phone, if you connect it.</li>
+          <li>To show a project&apos;s members the pull requests and issues of its GitHub repository.</li>
           <li>To recover from problems: a daily backup of the database.</li>
         </ul>
         <p>
@@ -216,8 +231,8 @@ export default function PrivacyPage() {
             the app and counts visits (Web Analytics); Neon holds the database; Cloudflare R2 stores uploaded files, the calendar copies behind calendar links, and database backups;
             Cloudflare Workers keeps a connection to your open pages so they show a teammate&apos;s changes within seconds,
             passing on only which kind of thing changed and the IDs of the project and people concerned, never its content; Google sends email
-            (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies public repository details when a project links a
-            repository (AI Multi sends it only the repository&apos;s name); and your browser&apos;s push service delivers
+            (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
+            repositories that projects link or connect (AI Multi tells it only which one); and your browser&apos;s push service delivers
             the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell the Multi app for
             Android something changed, which carry nothing else.
           </li>
@@ -254,6 +269,10 @@ export default function PrivacyPage() {
           <li>
             The Multi app for Android: until you disconnect it, and the address that tells your phone something changed
             until then too. The records of what changed, which let phones catch up: 91 days. Backups leave out both.
+          </li>
+          <li>
+            A project&apos;s GitHub repository: until someone disconnects or unlinks it, or deletes the project. Your GitHub
+            username: until your account is deleted, or you ask for it to be removed.
           </li>
           <li>Database backups: the 30 most recent daily backups, so deleted data leaves the backups within 30 days.</li>
         </ul>
@@ -430,6 +449,49 @@ export default function PrivacyPage() {
             <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to AI
             Multi for Android. It loses access at once, and your phone signs out the next time it syncs. Deleting your
             account disconnects it too.
+          </li>
+        </ul>
+      </LegalSection>
+
+      <LegalSection id="github" title="GitHub repositories">
+        <p>
+          A project can show the open pull requests and issues of a GitHub repository. Its owner can link a public one by its
+          address. Its owner and admins can also connect one, private or public, through AI Multi&apos;s app on GitHub, which
+          they install there on the repositories they choose. Guest workspaces can&apos;t connect one.
+        </p>
+        <ul className={legalListClass}>
+          <li>
+            <strong>What AI Multi reads when you connect:</strong> your GitHub username, and the names of the repositories
+            that both you and the app can open, with whether each is private, so you can choose one. GitHub asks you to
+            confirm your account the first time, and gives AI Multi a token for it, which AI Multi uses only for this, gives
+            back at once and never stores. It never sees your GitHub password.
+          </li>
+          <li>
+            <strong>What it reads after that:</strong> when someone opens the project&apos;s page, the repository&apos;s
+            name, description and counts, and its latest open pull requests and issues: their numbers, titles and states,
+            when they last changed, and the GitHub usernames of the people who opened them. It doesn&apos;t read the
+            repository&apos;s code.
+          </li>
+          <li>
+            <strong>Who sees it:</strong> everyone in the project, including people who can&apos;t open the repository on
+            GitHub. So connect a private repository only to a project whose members may see that.
+          </li>
+          <li>
+            <strong>What AI Multi keeps:</strong> your GitHub username, with your account; the repository&apos;s name, and
+            the IDs of the repository and of the app&apos;s installation on GitHub, with the project; and the list you choose
+            from, until you choose one or for about a day, which backups leave out. It doesn&apos;t store pull requests and
+            issues: it reads them again each time. Those of a public repository linked by its address stay in a cache, so
+            GitHub isn&apos;t asked too often.
+          </li>
+          <li>
+            <strong>What the app may do on GitHub:</strong> GitHub shows its permissions before you install it: to read
+            issues, pull requests and workflow runs, and to change issues. AI Multi only reads issues and pull requests for
+            now. This policy will say so before it does more.
+          </li>
+          <li>
+            <strong>Disconnecting:</strong> in the project&apos;s GitHub section, click Disconnect. AI Multi stops reading the
+            repository and deletes its name from the project. The app stays installed on GitHub until you uninstall it there,
+            in your settings under Applications, which ends its access to every repository at once.
           </li>
         </ul>
       </LegalSection>

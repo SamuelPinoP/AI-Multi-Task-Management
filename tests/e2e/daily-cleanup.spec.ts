@@ -192,6 +192,15 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       );
     }
 
+    // The GitHub repositories someone could connect (#487) last an hour: an expired list goes, a live one stays.
+    await addUser("picking-member", false, 1);
+    for (const [user, expiresInMinutes] of [["member", -1], ["picking-member", 30]] as const) {
+      await sql(`INSERT INTO "GithubRepositoryList" ("userId", repositories, "expiresAt") VALUES ($1, '[]', ${UTC_NOW} + make_interval(mins => $2))`, [
+        id(user),
+        expiresInMinutes,
+      ]);
+    }
+
     const response = await request.get("/api/cron/cleanup");
     expect(response.ok(), await response.text()).toBe(true);
     const result = (await response.json()) as Record<string, number>;
@@ -229,6 +238,10 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     for (const name of ["old-used-client", "old-disconnected-client", "new-client"]) {
       expect(await exists("McpClient", "id", `aim_ci_${id(name)}`), name).toBe(true);
     }
+
+    expect(result.githubRepositoryLists).toBeGreaterThanOrEqual(1);
+    expect(await exists("GithubRepositoryList", "userId", id("member"))).toBe(false);
+    expect(await exists("GithubRepositoryList", "userId", id("picking-member"))).toBe(true);
 
     // Deleted, with what cascades from them.
     expect(await exists("User", "id", id("old-guest"))).toBe(false);

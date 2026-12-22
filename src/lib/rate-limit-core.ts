@@ -72,6 +72,11 @@ export const RATE_LIMITS = {
   /** App registrations (RFC 7591) per network: each adds a row. */
   oauthRegisterIp: { name: "oauth-register-ip", limit: 20, windowMs: 60 * MINUTE },
   /**
+   * Coming back from GitHub to connect a repository (#487), per person: each time, the server asks GitHub who they are
+   * and what they can connect. Enough to go back and forth choosing repositories, too few for a script.
+   */
+  githubConnectUser: { name: "github-connect-user", limit: 20, windowMs: 10 * MINUTE },
+  /**
    * The Android app's syncs (#688) per person, all their phones together. A phone syncs about 30 times a day; its
    * first sync sends what it has 100 items at a time and reads pages of everything, about 20 requests in a row.
    */

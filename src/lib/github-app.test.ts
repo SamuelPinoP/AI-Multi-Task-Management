@@ -1,0 +1,381 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import {
+  confirmGithubAccount,
+  githubAccountUrl,
+  githubAppJwt,
+  githubAppSettings,
+  githubInstallations,
+  githubInstallUrl,
+  type GithubAppSettings,
+} from "./github-app";
+
+// A fake GitHub (#487), as fetch sees it. The key is made for this test only.
+const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+// GitHub's key files are PKCS#1 ("BEGIN RSA PRIVATE KEY").
+const PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const ENV = {
+  GITHUB_APP_ID: "123456",
+  GITHUB_APP_SLUG: "ai-multi",
+  GITHUB_APP_CLIENT_ID: "Iv23liTestClient",
+  GITHUB_APP_CLIENT_SECRET: "test-client-secret",
+  GITHUB_APP_PRIVATE_KEY: PEM,
+};
+const SETTINGS = githubAppSettings(ENV) as GithubAppSettings;
+const NOON = Date.UTC(2026, 11, 21, 12);
+const MINUTE = 60_000;
+const CONNECTION = { installationId: "501", repositoryId: "9001" };
+
+type Call = { method: string; url: string; headers: Headers; body: string; cache: RequestCache | undefined };
+type Answer = { status?: number; body?: unknown; headers?: Record<string, string> };
+
+/** Answers each request with `respond`, and keeps them all. */
+function fakeFetch(respond: (call: Call) => Answer | Promise<Answer>) {
+  const calls: Call[] = [];
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const call = { method: init?.method ?? "GET", url: String(input), headers: new Headers(init?.headers), body: String(init?.body ?? ""), cache: init?.cache };
+    calls.push(call);
+    const { status = 200, body, headers } = await respond(call);
+    return new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
+  }) as typeof globalThis.fetch;
+  return { fetch, calls, to: (path: string) => calls.filter((call) => new URL(call.url).pathname === path) };
+}
+
+const MINT = "/app/installations/501/access_tokens";
+const READ = "/repositories/9001";
+const REPOSITORY = { id: 9001, full_name: "acme/secret-plans", html_url: "https://github.com/acme/secret-plans", private: true, open_issues_count: 2 };
+
+/** A GitHub where the App is installed on acme/secret-plans; `overrides` answers first. */
+function installedGithub(now: () => number, overrides: (call: Call) => Answer | undefined = () => undefined) {
+  let minted = 0;
+  return fakeFetch((call) => {
+    const path = new URL(call.url).pathname;
+    const override = overrides(call);
+    if (override) return override;
+    if (path === MINT) return { status: 201, body: { token: `ghs_token-${++minted}`, expires_at: new Date(now() + 60 * MINUTE).toISOString() } };
+    if (path === READ) return { body: REPOSITORY };
+    if (path.endsWith("/pulls")) return { body: [{ number: 4, title: "Plan B", html_url: "https://github.com/acme/secret-plans/pull/4", user: { login: "mona" } }] };
+    if (path.endsWith("/issues")) return { body: [{ number: 4, title: "Plan B", pull_request: {} }, { number: 3, title: "Plan A" }] };
+    return { status: 404 };
+  });
+}
+
+/** Collects what's logged, and checks that none of it is a secret. */
+function watchLog(t: TestContext) {
+  const logged: unknown[][] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logged.push(args));
+  return () => {
+    const text = JSON.stringify(logged);
+    assert.ok(!/ghs_|ghu_|PRIVATE KEY|test-client-secret|the-code/.test(text), text);
+    return logged;
+  };
+}
+
+test("the app needs all five settings, and reads a key pasted with \\n", () => {
+  assert.equal(githubAppSettings({}), null);
+  for (const name of Object.keys(ENV)) assert.equal(githubAppSettings({ ...ENV, [name]: " " }), null, `${name} missing`);
+  assert.deepEqual(SETTINGS, {
+    appId: "123456",
+    slug: "ai-multi",
+    clientId: "Iv23liTestClient",
+    clientSecret: "test-client-secret",
+    privateKey: PEM.trim(),
+    apiUrl: "https://api.github.com",
+    webUrl: "https://github.com",
+  });
+  assert.equal(githubAppSettings({ ...ENV, GITHUB_APP_PRIVATE_KEY: PEM.replace(/\n/g, "\\n") })?.privateKey.trim(), PEM.trim());
+  // The tests' stand-in plays both the API and the website.
+  const standIn = githubAppSettings({ ...ENV, GITHUB_API_URL: "http://127.0.0.1:4100/" });
+  assert.equal(standIn?.apiUrl, "http://127.0.0.1:4100");
+  assert.equal(standIn?.webUrl, "http://127.0.0.1:4100");
+  assert.equal(githubAppSettings({ ...ENV, GITHUB_API_URL: "https://api.github.com" })?.webUrl, "https://github.com");
+});
+
+test("the JWT is signed with the app's key and stays inside GitHub's ten minutes", () => {
+  const read = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());
+  for (const type of ["pkcs1", "pkcs8"] as const) {
+    const [header, claims, signature] = githubAppJwt({ appId: "123456", privateKey: privateKey.export({ type, format: "pem" }).toString() }, NOON + 999).split(".");
+    assert.deepEqual(read(header), { alg: "RS256", typ: "JWT" });
+    assert.deepEqual(read(claims), { iat: NOON / 1000 - 60, exp: NOON / 1000 + 540, iss: "123456" });
+    assert.ok(verify("RSA-SHA256", Buffer.from(`${header}.${claims}`), publicKey, Buffer.from(signature, "base64url")), `signed with the ${type} key`);
+  }
+});
+
+test("a token opens one repository for reading, and is kept until a minute before it expires", async () => {
+  let now = NOON;
+  const github = installedGithub(() => now);
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => now });
+
+  const first = await installations.repository(CONNECTION);
+  assert.equal("repository" in first && first.repository.full_name, "acme/secret-plans");
+  const [mint] = github.to(MINT);
+  assert.equal(mint.method, "POST");
+  assert.equal(mint.headers.get("authorization"), `Bearer ${githubAppJwt(SETTINGS, NOON)}`);
+  assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read" } });
+  assert.equal(github.to(READ)[0].headers.get("authorization"), "Bearer ghs_token-1");
+
+  now += 58 * MINUTE;
+  await installations.repository(CONNECTION);
+  assert.equal(github.to(MINT).length, 1, "the same token, 58 minutes on");
+  now += MINUTE;
+  await installations.repository(CONNECTION);
+  assert.equal(github.to(MINT).length, 2, "a new one in its last minute");
+  assert.equal(github.to(READ).at(-1)?.headers.get("authorization"), "Bearer ghs_token-2");
+
+  // Another repository of the same installation gets a token of its own.
+  await installations.repository({ installationId: "501", repositoryId: "9002" });
+  assert.deepEqual(JSON.parse(github.to(MINT)[2].body).repository_ids, [9002]);
+  assert.ok(github.calls.every((call) => call.cache === "no-store"), "nothing private or secret reaches Next's data cache");
+});
+
+test("reads that start at once share one request for a token", async () => {
+  const github = installedGithub(() => NOON);
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  await Promise.all([installations.repository(CONNECTION), installations.repository(CONNECTION), installations.repository(CONNECTION)]);
+  assert.equal(github.to(MINT).length, 1);
+  assert.equal(github.to(READ).length, 3);
+});
+
+test("a token GitHub stopped taking is replaced, which finds out that the app was uninstalled", async () => {
+  let now = NOON;
+  let revoked = "";
+  let uninstalled = false;
+  const github = installedGithub(
+    () => now,
+    (call) => {
+      if (uninstalled && new URL(call.url).pathname === MINT) return { status: 404 };
+      if (call.headers.get("authorization") === `Bearer ${revoked}`) return { status: 401 };
+    },
+  );
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => now });
+  await installations.repository(CONNECTION);
+
+  now += 10 * MINUTE;
+  revoked = "ghs_token-1";
+  assert.ok("repository" in (await installations.repository(CONNECTION)));
+  assert.deepEqual(
+    github.to(READ).map((call) => call.headers.get("authorization")),
+    ["Bearer ghs_token-1", "Bearer ghs_token-1", "Bearer ghs_token-2"],
+  );
+
+  // Uninstalling ends every token, and GitHub gives no more.
+  now += 10 * MINUTE;
+  revoked = "ghs_token-2";
+  uninstalled = true;
+  assert.deepEqual(await installations.summary(CONNECTION), { problem: "uninstalled" });
+});
+
+test("an app uninstalled or suspended seconds after a token was given shows at once", async (t) => {
+  const log = watchLog(t);
+  for (const { read, mint, problem } of [
+    { read: 401, mint: 404, problem: "uninstalled" },
+    { read: 403, mint: 403, problem: "suspended" },
+  ]) {
+    let stopped = false;
+    const waits: number[] = [];
+    const github = installedGithub(
+      () => NOON,
+      (call) => (stopped ? { status: new URL(call.url).pathname === MINT ? mint : read } : undefined),
+    );
+    const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON, wait: async (ms) => waits.push(ms) });
+    assert.ok("repository" in (await installations.repository(CONNECTION)));
+    stopped = true;
+    assert.deepEqual(await installations.summary(CONNECTION), { problem });
+    assert.deepEqual(waits, [1000], "a new token gets a second try before it's replaced");
+  }
+  assert.deepEqual(log(), []);
+});
+
+test("a token some of GitHub's servers don't know yet is tried again a moment later", async (t) => {
+  const log = watchLog(t);
+  let refusals = 1;
+  const waits: number[] = [];
+  const github = installedGithub(
+    () => NOON,
+    (call) => (new URL(call.url).pathname === READ && refusals-- > 0 ? { status: 401 } : undefined),
+  );
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON, wait: async (ms) => waits.push(ms) });
+  assert.ok("repository" in (await installations.repository(CONNECTION)));
+  assert.deepEqual(waits, [1000]);
+  assert.equal(github.to(MINT).length, 1, "with the same token");
+
+  // It doesn't go on forever.
+  refusals = 10;
+  assert.deepEqual(await installations.repository(CONNECTION), { problem: "unavailable" });
+  assert.equal(github.to(READ).length, 5);
+  assert.deepEqual(log(), [["github_app_request_failed", { step: "installation-read", status: 401 }]]);
+});
+
+test("what stops a repository from being read says what to do about it", async (t) => {
+  const log = watchLog(t);
+  const withMint = (answer: Answer) => {
+    const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === MINT ? answer : undefined));
+    return githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).repository(CONNECTION);
+  };
+  assert.deepEqual(await withMint({ status: 404 }), { problem: "uninstalled" });
+  assert.deepEqual(await withMint({ status: 403 }), { problem: "suspended" });
+  assert.deepEqual(await withMint({ status: 422 }), { problem: "not-included" });
+  assert.deepEqual(await withMint({ status: 403, headers: { "x-ratelimit-remaining": "0" } }), { problem: "rate-limited" });
+  assert.deepEqual(await withMint({ status: 403, headers: { "retry-after": "60" } }), { problem: "rate-limited" });
+  assert.deepEqual(await withMint({ status: 429 }), { problem: "rate-limited" });
+  assert.deepEqual(log(), [], "none of these is this server's fault");
+  assert.deepEqual(await withMint({ status: 500 }), { problem: "unavailable" });
+  assert.deepEqual(await withMint({ status: 201, body: { token: "ghs_no-expiry" } }), { problem: "unavailable" });
+
+  // Taken out of the installation while a token still worked, or an answer about another repository.
+  for (const answer of [{ status: 404 }, { body: { ...REPOSITORY, id: 1 } }, { body: null }]) {
+    const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === READ ? answer : undefined));
+    assert.deepEqual(await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).repository(CONNECTION), { problem: "not-included" });
+  }
+
+  const offline = githubInstallations(SETTINGS, { fetch: async () => Promise.reject(new TypeError("fetch failed")) });
+  assert.deepEqual(await offline.repository(CONNECTION), { problem: "unavailable" });
+  // A key that isn't one fails before anything is sent, and stays out of the log.
+  const badKey = githubInstallations({ ...SETTINGS, privateKey: "-----BEGIN RSA PRIVATE KEY-----\nnot a key" }, { fetch: async () => assert.fail("nothing to send") });
+  assert.deepEqual(await badKey.repository(CONNECTION), { problem: "unavailable" });
+  assert.deepEqual(
+    log().map(([event, details]) => [event, (details as { step: string }).step]),
+    [
+      ["github_app_request_failed", "installation-token"],
+      ["github_app_request_failed", "installation-token"],
+      ["github_app_request_failed", "installation-read"],
+      ["github_app_request_failed", "installation-read"],
+    ],
+  );
+});
+
+test("a connected repository's summary follows its name on GitHub, and says that it's private", async () => {
+  const github = installedGithub(
+    () => NOON,
+    (call) => (new URL(call.url).pathname === READ ? { body: { ...REPOSITORY, full_name: "acme/renamed plans", html_url: "https://github.com/acme/renamed-plans" } } : undefined),
+  );
+  const result = await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).summary(CONNECTION);
+  assert.ok("summary" in result);
+  assert.equal(result.summary.private, true);
+  assert.equal(result.summary.url, "https://github.com/acme/renamed-plans");
+  assert.deepEqual(result.summary.pulls.map(({ number, author }) => ({ number, author })), [{ number: 4, author: "mona" }]);
+  assert.deepEqual(result.summary.issues.map(({ number }) => number), [3], "GitHub's issues list also holds the pull requests");
+  assert.equal(github.to("/repos/acme/renamed%20plans/pulls").length, 1);
+  assert.equal(github.to("/repos/acme/renamed%20plans/issues").length, 1);
+});
+
+test("GitHub's two pages are asked for with PKCE and a state", () => {
+  const account = new URL(githubAccountUrl(SETTINGS, { redirectUri: "https://app.example.test/api/github/callback", state: "s-1", codeVerifier: "v-1" }));
+  assert.equal(account.origin + account.pathname, "https://github.com/login/oauth/authorize");
+  assert.deepEqual(Object.fromEntries(account.searchParams), {
+    client_id: "Iv23liTestClient",
+    redirect_uri: "https://app.example.test/api/github/callback",
+    state: "s-1",
+    code_challenge: createHash("sha256").update("v-1").digest("base64url"),
+    code_challenge_method: "S256",
+  });
+  assert.equal(githubInstallUrl(SETTINGS, "s 2"), "https://github.com/apps/ai-multi/installations/new?state=s+2");
+});
+
+const EXCHANGE = { code: "the-code", redirectUri: "https://app.example.test/api/github/callback", codeVerifier: "v-1" };
+
+type Installations = Record<string, { suspended?: boolean; status?: number; repositories: { id: number; full_name: string; private?: boolean }[] }>;
+
+/** A GitHub where the person (@mona) can reach the given installations; `overrides` answers first. */
+function personsGithub(installations: Installations, overrides: (call: Call) => Answer | undefined = () => undefined) {
+  return fakeFetch((call) => {
+    const url = new URL(call.url);
+    const override = overrides(call);
+    if (override) return override;
+    if (url.pathname === "/login/oauth/access_token") return { body: { access_token: "ghu_person", token_type: "bearer" } };
+    if (url.pathname === "/user") return { body: { login: "mona", id: 7 } };
+    if (url.pathname === "/user/installations") {
+      return { body: { installations: Object.entries(installations).map(([id, { suspended }]) => ({ id: Number(id), suspended_at: suspended ? "2026-12-01T00:00:00Z" : null })) } };
+    }
+    if (url.pathname === "/applications/Iv23liTestClient/token") return { status: 204 };
+    const found = /^\/user\/installations\/(\d+)\/repositories$/.exec(url.pathname);
+    const installation = found ? installations[found[1]] : undefined;
+    if (!installation) return { status: 404 };
+    if (installation.status) return { status: installation.status };
+    const page = Number(url.searchParams.get("page"));
+    return { body: { total_count: installation.repositories.length, repositories: installation.repositories.slice((page - 1) * 100, page * 100) } };
+  });
+}
+
+test("the person's account says who they are and what they can connect, and its token is given back", async () => {
+  const many = Array.from({ length: 150 }, (_, index) => ({ id: 2000 + index, full_name: `acme/repo-${String(index).padStart(3, "0")}`, private: true }));
+  const github = personsGithub({
+    "501": { repositories: many },
+    "502": { repositories: [{ id: 1, full_name: "Mona/zine" }, { id: 2, full_name: "mona/Atlas", private: false }] },
+    "503": { suspended: true, repositories: [{ id: 3, full_name: "old/suspended" }] },
+    // An organization behind its own single sign-on.
+    "504": { status: 403, repositories: [] },
+  });
+  const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch });
+  assert.ok(account);
+  assert.equal(account.username, "mona");
+  assert.equal(account.installed, true);
+  assert.equal(account.truncated, false);
+  assert.equal(account.repositories.length, 152, "both pages of the first installation, and the second one's");
+  assert.deepEqual(account.repositories[0], { id: "2000", name: "acme/repo-000", private: true, installationId: "501" });
+  assert.deepEqual(account.repositories.slice(-2).map(({ name, private: isPrivate, installationId }) => [name, isPrivate, installationId]), [
+    ["mona/Atlas", false, "502"],
+    ["Mona/zine", false, "502"],
+  ]);
+
+  const [exchange] = github.to("/login/oauth/access_token");
+  assert.equal(new URL(exchange.url).origin, "https://github.com");
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(exchange.body)), {
+    client_id: "Iv23liTestClient",
+    client_secret: "test-client-secret",
+    code: "the-code",
+    redirect_uri: "https://app.example.test/api/github/callback",
+    code_verifier: "v-1",
+  });
+  const last = github.calls.at(-1)!;
+  assert.equal(`${last.method} ${last.url}`, "DELETE https://api.github.com/applications/Iv23liTestClient/token");
+  assert.equal(last.headers.get("authorization"), `Basic ${Buffer.from("Iv23liTestClient:test-client-secret").toString("base64")}`);
+  assert.deepEqual(JSON.parse(last.body), { access_token: "ghu_person" });
+  assert.ok(github.calls.every((call) => call.cache === "no-store"));
+});
+
+test("an account the app isn't installed for has nothing to connect yet", async () => {
+  const nowhere: Installations[] = [{}, { "503": { suspended: true, repositories: [{ id: 3, full_name: "old/suspended" }] } }];
+  for (const installations of nowhere) {
+    const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: personsGithub(installations).fetch });
+    assert.deepEqual(account, { username: "mona", installed: false, repositories: [], truncated: false });
+  }
+});
+
+test("the picker's list stops at a thousand repositories, and says so", async () => {
+  const repositories = Array.from({ length: 1234 }, (_, index) => ({ id: index + 1, full_name: `big/repo-${index}` }));
+  const github = personsGithub({ "501": { repositories } });
+  const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch });
+  assert.equal(account?.repositories.length, 1000);
+  assert.equal(account?.truncated, true);
+  assert.equal(github.to("/user/installations/501/repositories").length, 10);
+
+  const exactly = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: personsGithub({ "501": { repositories: repositories.slice(0, 1000) } }).fetch });
+  assert.equal(exactly?.repositories.length, 1000);
+  assert.equal(exactly?.truncated, false);
+});
+
+test("a refused code or a silent GitHub confirms nobody, and a token still goes back", async (t) => {
+  const log = watchLog(t);
+  // GitHub refuses a code with a 200 and an error.
+  const refused = personsGithub({}, (call) => (call.url.endsWith("/access_token") ? { body: { error: "bad_verification_code" } } : undefined));
+  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: refused.fetch }), null);
+  assert.equal(refused.calls.length, 1);
+
+  const broken = personsGithub({ "501": { status: 502, repositories: [] } });
+  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: broken.fetch }), null);
+  assert.equal(broken.calls.at(-1)?.method, "DELETE");
+
+  // Failing to give it back changes nothing for the person: GitHub ends it within hours.
+  const kept = personsGithub({}, (call) => (call.method === "DELETE" ? { status: 500 } : undefined));
+  assert.equal((await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: kept.fetch }))?.username, "mona");
+
+  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: async () => Promise.reject(new TypeError("fetch failed")) }), null);
+  assert.deepEqual(log(), [
+    ["github_app_request_failed", { step: "person-token", status: 200 }],
+    ["github_app_request_failed", { step: "person-read", status: 502 }],
+    ["github_app_request_failed", { step: "person-token-revoke", status: 500 }],
+    ["github_app_request_failed", { step: "person", error: "TypeError" }],
+  ]);
+});
