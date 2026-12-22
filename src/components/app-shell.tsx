@@ -529,7 +529,7 @@ function Sidebar({
                   aria-label="Expand sidebar"
                   className="group/logo mb-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <LogoMark className="col-start-1 row-start-1 h-7 w-7 transition-opacity duration-150 group-hover/logo:opacity-0 group-focus-visible/logo:opacity-0" />
+                  <LogoMark size={28} className="col-start-1 row-start-1 transition-opacity duration-150 group-hover/logo:opacity-0 group-focus-visible/logo:opacity-0" />
                   <PanelLeftOpen
                     aria-hidden="true"
                     className="col-start-1 row-start-1 h-4 w-4 opacity-0 transition-opacity duration-150 group-hover/logo:opacity-100 group-focus-visible/logo:opacity-100"
@@ -540,7 +540,7 @@ function Sidebar({
             </>
           ) : (
             <div className="flex items-center gap-2.5 px-1.5 pb-3">
-              <LogoMark className="h-8 w-8 shrink-0" />
+              <LogoMark size={32} className="shrink-0" />
               <p className="min-w-0 flex-1 truncate text-sm font-semibold">AI Multi</p>
               {/* Collapse sits by the logo; the bottom bar belongs to the account (#404, design 1B). */}
               {onToggleCollapsed ? (
@@ -1413,7 +1413,7 @@ export function AppShell({
       <div className="flex min-h-screen flex-col overflow-x-hidden bg-canvas text-ink">
         <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <span className="flex items-center gap-2 text-sm font-semibold">
-            <LogoMark className="h-7 w-7" />
+            <LogoMark size={28} />
             AI Multi
           </span>
           <ThemeToggle />
