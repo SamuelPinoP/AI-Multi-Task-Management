@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import {
   expect,
   request as playwrightRequest,
@@ -483,6 +484,51 @@ test("comments: every member writes, outsiders see nothing (#279)", async () => 
   expect((await api.owner.post(comments, { data: { body: "   " } })).status()).toBe(400);
 });
 
+test("files on tasks and notes: every member adds, gets and deletes them; outsiders get nothing (#743)", async () => {
+  const bytes = Buffer.from("Only the project's members get this.");
+  // A picture of one pixel.
+  const preview = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const attach = (client: APIRequestContext, parent: { kind: "task" | "note"; id: string }, id: string = randomUUID()) =>
+    client.post("/api/attachments", { data: { id, parent, name: "plan.txt", size: bytes.length, checksum: createHash("sha256").update(bytes).digest("hex"), preview } });
+  await expectStatuses("POST attachment on a task", (client) => attach(client, { kind: "task", id: projectTaskId }), {
+    owner: 201,
+    admin: 201,
+    editor: 201,
+    outsider: 404,
+  });
+  await expectStatuses("POST attachment on a personal note", (client) => attach(client, { kind: "note", id: ownerPersonalNoteId }), {
+    owner: 201,
+    admin: 404,
+    editor: 404,
+    outsider: 404,
+  });
+
+  // The owner's device sends one. Each member's gets a link to it, and an outsider's gets none, though it asks by name.
+  const id = randomUUID();
+  const { send } = await json<{ send: { url: string; headers: Record<string, string> } }>(await attach(api.owner, { kind: "task", id: projectTaskId }, id));
+  await expectStatuses("PUT file from another device", (client) => client.put(send.url, { data: bytes, headers: send.headers }), {
+    admin: 404,
+    editor: 404,
+    outsider: 404,
+    owner: 200,
+  });
+  await json(await api.owner.post("/api/attachments/device", { data: { held: [id], sent: [id] } }));
+  for (const role of ["admin", "editor", "outsider"] as const) {
+    const answer = await json<{ get: { id: string }[] }>(await api[role].post("/api/attachments/device", { data: { held: [], wanted: [id] } }));
+    expect.soft(answer.get.some((file) => file.id === id), `a link for ${role}`).toBe(role !== "outsider");
+  }
+  await expectStatuses("GET file", (client) => client.get(`/api/attachments/${id}/file`), { owner: 200, admin: 200, editor: 200, outsider: 404 });
+  await expectStatuses("GET preview", (client) => client.get(`/api/attachments/${id}/preview`), { owner: 200, admin: 200, editor: 200, outsider: 404 });
+  // An outsider who says they have it is told to delete it, and doesn't keep it waiting or stop anyone from getting it.
+  expect(await json(await api.outsider.post("/api/attachments/device", { data: { held: [id], damaged: [id], removed: [id] } }))).toMatchObject({ drop: [id], get: [], send: [] });
+  expect((await api.editor.get(`/api/attachments/${id}/file`)).status()).toBe(200);
+
+  await expectStatuses("DELETE attachment", (client) => client.delete(`/api/attachments/${id}`), { outsider: 404 });
+  await expectStatuses("DELETE someone else's attachment", (client) => client.delete(`/api/attachments/${id}`), { editor: 200 });
+  await expectStatuses("DELETE deleted attachment", (client) => client.delete(`/api/attachments/${id}`), { owner: 404, admin: 404 });
+  await expectStatuses("GET deleted file", (client) => client.get(`/api/attachments/${id}/file`), { owner: 404, admin: 404, editor: 404 });
+});
+
 test("every member changes project tasks; outsiders can't", async () => {
   await expectStatuses(
     "POST project task",
@@ -690,6 +736,13 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["GET trash", () => anonymous.get("/api/trash")],
     ["PATCH trash", () => anonymous.patch("/api/trash", { data: { type: "task", id: projectTaskId } })],
     ["GET my invitations", () => anonymous.get("/api/project-invitations")],
+    ["POST attachment", () => anonymous.post("/api/attachments", { data: {} })],
+    ["DELETE attachment", () => anonymous.delete(`/api/attachments/${randomUUID()}`)],
+    ["GET attachment preview", () => anonymous.get(`/api/attachments/${randomUUID()}/preview`)],
+    ["GET attached file", () => anonymous.get(`/api/attachments/${randomUUID()}/file`)],
+    ["PUT attached file", () => anonymous.put(`/api/attachments/${randomUUID()}/file`, { data: "x" })],
+    ["POST device's files", () => anonymous.post("/api/attachments/device", { data: { held: [] } })],
+    ["GET device's files", () => anonymous.get("/api/attachments/device")],
   ];
 
   for (const [label, call] of calls) {

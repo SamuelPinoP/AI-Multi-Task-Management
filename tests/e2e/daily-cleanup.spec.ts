@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { Pool } from "pg";
@@ -8,6 +9,8 @@ import { Pool } from "pg";
 // Prisma's timestamps are UTC "timestamp without time zone" columns.
 const UTC_NOW = `(now() AT TIME ZONE 'utc')`;
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "public", "uploads", "project-chat");
+// Where attached files wait for other devices when there's no bucket (src/lib/attachments/waiting-files.ts).
+const WAITING_FILES_DIR = path.join(os.tmpdir(), "ai-multi-waiting-files");
 
 test("the daily cleanup deletes only what nobody can use any more (#132)", async ({ request }) => {
   const run = randomUUID().slice(0, 8);
@@ -197,6 +200,36 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       await sql(`INSERT INTO "GoogleSignInNonce" ("nonceHash", "expiresAt") VALUES ($1, ${UTC_NOW} + make_interval(mins => $2))`, [id(name), expiresInMinutes]);
     }
 
+    // Attached files on their way to other devices (#743). One that waited almost a week goes, and so do one whose
+    // attachment was deleted and one a device stopped sending two hours ago. What a device is sending now stays, and so
+    // does a day-old file that a signed-in device still needs: the member's session above has checked in nowhere.
+    mkdirSync(WAITING_FILES_DIR, { recursive: true });
+    await sql(`INSERT INTO "Note" (id, title, content, "userId", "updatedAt") VALUES ($1, 'Trip', '', $2, ${UTC_NOW})`, [id("note"), id("member")]);
+    const addWaitingFile = async (name: string, { attached = true, storedHoursAgo, sendByHours }: { attached?: boolean; storedHoursAgo?: number; sendByHours: number }) => {
+      if (attached) {
+        await sql(
+          `INSERT INTO "Attachment" (id, "userId", "noteId", name, type, size, checksum) VALUES ($1, $2, $3, 'trip.txt', 'text/plain', 4, repeat('0', 64))`,
+          [id(name), id("member"), id("note")],
+        );
+      }
+      await sql(
+        `INSERT INTO "WaitingFile" (key, "attachmentId", size, "userId", "sendBy", "storedAt")
+         VALUES ($1, $2, 4, $3, ${UTC_NOW} + make_interval(hours => $4), ${storedHoursAgo === undefined ? "NULL" : `${UTC_NOW} - make_interval(hours => $5)`})`,
+        [`waiting-files/${id(name)}`, attached ? id(name) : null, id("member"), sendByHours, ...(storedHoursAgo === undefined ? [] : [storedHoursAgo])],
+      );
+      const onDisk = path.join(WAITING_FILES_DIR, id(name));
+      writeFileSync(onDisk, "trip");
+      files.push(onDisk);
+      return onDisk;
+    };
+    const waitingFiles = {
+      old: await addWaitingFile("waited-long", { storedHoursAgo: 6 * 24, sendByHours: -6 * 24 }),
+      orphan: await addWaitingFile("waiting-orphan", { attached: false, storedHoursAgo: 1, sendByHours: 0 }),
+      unfinished: await addWaitingFile("never-sent", { sendByHours: -2 }),
+      sending: await addWaitingFile("being-sent", { sendByHours: 1 }),
+      needed: await addWaitingFile("still-needed", { storedHoursAgo: 24, sendByHours: -24 }),
+    };
+
     // The GitHub repositories someone could connect (#487) last an hour: an expired list goes, a live one stays.
     await addUser("picking-member", false, 1);
     for (const [user, expiresInMinutes] of [["member", -1], ["picking-member", 30]] as const) {
@@ -247,6 +280,19 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       expect(await exists("McpClient", "id", `aim_ci_${id(name)}`), name).toBe(true);
     }
 
+    expect(result.waitingFiles).toBeGreaterThanOrEqual(3);
+    for (const [name, onDisk, stays] of [
+      ["waited-long", waitingFiles.old, false],
+      ["waiting-orphan", waitingFiles.orphan, false],
+      ["never-sent", waitingFiles.unfinished, false],
+      ["being-sent", waitingFiles.sending, true],
+      ["still-needed", waitingFiles.needed, true],
+    ] as const) {
+      expect(await exists("WaitingFile", "key", `waiting-files/${id(name)}`), name).toBe(stays);
+      expect(existsSync(onDisk), `${name} in storage`).toBe(stays);
+    }
+    expect(await exists("Attachment", "id", id("waited-long")), "the attachment itself stays, for a device that has the file").toBe(true);
+
     expect(result.githubRepositoryLists).toBeGreaterThanOrEqual(1);
     expect(await exists("GithubRepositoryList", "userId", id("member"))).toBe(false);
     expect(await exists("GithubRepositoryList", "userId", id("picking-member"))).toBe(true);
@@ -292,6 +338,7 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     // Registrations belong to no account, so they don't go with the users below.
     await sql(`DELETE FROM "McpClient" WHERE id LIKE $1`, [`aim_ci_e2e-cleanup-${run}-%`]);
     await sql(`DELETE FROM "User" WHERE id LIKE $1`, [`e2e-cleanup-${run}-%`]);
+    await sql(`DELETE FROM "WaitingFile" WHERE key LIKE $1`, [`waiting-files/e2e-cleanup-${run}-%`]);
     await pool.end();
   }
 });

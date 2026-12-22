@@ -14,7 +14,7 @@
     "seed": "tsx prisma/seed.ts",
     "validate:deploy-env": "node scripts/validate-deployment-env.mjs",
     "test:unit:zones": "node scripts/test-unit-time-zones.mjs",
-    "test:storage": "node --conditions react-server --import tsx --test src/lib/project-chat-*.test.ts",
+    "test:storage": "node --conditions react-server --import tsx --test src/lib/project-chat-*.test.ts src/lib/attachments/waiting-files.test.ts",
     "verify:storage": "node --conditions react-server --import tsx scripts/verify-s3-storage.ts",
     "email:test": "node --conditions react-server --import tsx scripts/send-test-email.ts",
     "github-app:create": "node scripts/github-app/create.mjs",

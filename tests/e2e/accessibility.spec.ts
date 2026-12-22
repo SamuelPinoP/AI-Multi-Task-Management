@@ -490,3 +490,48 @@ for (const theme of ["light", "dark"] as const) {
     expect(found).toEqual([]);
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test(`files on tasks and notes have no WCAG A/AA violations (${theme})`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const fixture = (name: string) => path.join(process.cwd(), "tests", "fixtures", name);
+    await signUpAndLogIn(page, "A11y files");
+    await page.evaluate((value) => localStorage.setItem("ai-multi-theme", value), theme);
+    const { id } = (await (await page.request.post("/api/tasks", { data: { title: uniqueName("A11y files") } })).json()) as { id: string };
+
+    const found: string[] = [];
+    await page.goto(`/tasks/${id}`);
+    await expect(page.getByLabel("Title")).toBeEditable();
+    const files = page.getByRole("region", { name: "Attachments" });
+    await files.locator('input[type="file"]').setInputFiles(["sample-photo.png", "sample-clip.webm", "sample-notes.docx", "sample-tasks.csv"].map(fixture));
+    await expect(files.getByRole("button", { name: "Open sample-tasks.csv" })).toBeEnabled();
+    await expect(files.getByText(/^\d+:\d{2}$/)).toBeVisible();
+    found.push(...(await violations(page, "a task with files")));
+    await files.getByRole("button", { name: "More actions for sample-photo.png" }).click();
+    await expect(page.getByRole("menuitem", { name: "Remove from this device" })).toBeVisible();
+    // An open menu hides the page behind it from assistive tech, so only the menu is scanned.
+    found.push(...(await violations(page, "a file's menu", '[role="menu"]')));
+    await page.keyboard.press("Escape");
+    await files.getByRole("button", { name: "About attachments" }).click();
+    await expect(page.getByText("Files go to every device of everyone who can see this")).toBeVisible();
+    found.push(...(await violations(page, "how attachments work")));
+
+    // As if the browser had cleared the site's files, with nobody else to get them from.
+    await page.goto("about:blank");
+    await page.goto("/privacy");
+    await page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) indexedDB.deleteDatabase(name!);
+    });
+    await page.goto(`/tasks/${id}`);
+    await expect(files.getByText("This file is gone: no device has it any more")).toHaveCount(4);
+    found.push(...(await violations(page, "files that aren't here")));
+
+    const note = (await (await page.request.post("/api/notes", { data: { title: "A note with a file", content: "Some text" } })).json()) as { id: string };
+    await page.goto(`/notes?openNote=${note.id}&focus=content`);
+    await files.locator('input[type="file"]').setInputFiles(fixture("sample-photo.png"));
+    await expect(files.getByRole("button", { name: "Open sample-photo.png" })).toBeEnabled();
+    found.push(...(await violations(page, "a note with a photo")));
+
+    expect(found).toEqual([]);
+  });
+}

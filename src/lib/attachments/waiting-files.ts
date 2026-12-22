@@ -78,20 +78,24 @@ export const localWaitingFiles = {
   read: (key: string) => readFile(localPath(key)).catch(() => null),
 };
 
-let cachedStore: WaitingFileStore | null | undefined;
-
 /**
  * The bucket when it's configured, as in production; nowhere on a Vercel deployment without one, or on a preview with a
  * database of its own, which must not write to production's bucket; a temporary folder anywhere else. With nowhere to
  * wait, a file stays on the device it was added on, as when there's no room.
  */
-export function waitingFileStore(): WaitingFileStore | null {
-  if (cachedStore !== undefined) return cachedStore;
+export function findWaitingFileStore(): WaitingFileStore | null {
   const previewDatabase = process.env.VERCEL_ENV === "preview" && Boolean(process.env.PREVIEW_DATABASE_URL?.trim());
   const target = previewDatabase ? null : projectChatS3Target();
-  if (target) cachedStore = bucketStore(target);
-  else cachedStore = process.env.VERCEL ? null : folderStore;
-  return cachedStore;
+  if (target) return bucketStore(target);
+  return process.env.VERCEL ? null : folderStore;
+}
+
+let foundStore: WaitingFileStore | null | undefined;
+
+/** Where files wait, found once: it doesn't change while the server runs. */
+export function waitingFileStore() {
+  if (foundStore === undefined) foundStore = findWaitingFileStore();
+  return foundStore;
 }
 
 /** Whether files wait in the local folder, so the app serves them itself. */
