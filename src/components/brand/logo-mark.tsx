@@ -1,12 +1,12 @@
 import { cn } from "@/lib/cn";
 
 /** The logo's sizes in the app, in CSS pixels at the default text size. */
-export const LOGO_SIZES = [28, 32, 48] as const;
+export const LOGO_SIZES = [28, 32, 36, 48] as const;
 export type LogoSize = (typeof LOGO_SIZES)[number];
 /** The display scales under 2x, each with an image of the logo fitted to its pixels. */
 export const LOGO_SCALES = [1, 1.25, 1.5, 1.75] as const;
 
-const SIZE_CLASSES: Record<LogoSize, string> = { 28: "h-7 w-7", 32: "h-8 w-8", 48: "h-12 w-12" };
+const SIZE_CLASSES: Record<LogoSize, string> = { 28: "h-7 w-7", 32: "h-8 w-8", 36: "h-9 w-9", 48: "h-12 w-12" };
 
 /** The logo's image for each display scale, as `srcset` lists them: fitted under 2x, then the drawing. */
 export function logoSrcSet(size: LogoSize) {

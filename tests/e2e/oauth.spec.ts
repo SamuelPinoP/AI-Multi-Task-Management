@@ -481,6 +481,9 @@ test("the Android app connects on a consent page that names it, its token works 
 
   await page.goto(`/oauth/authorize?${link}`);
   await expect(page.getByRole("heading", { level: 1, name: "AI Multi for Android wants to use your AI Multi account" })).toBeVisible();
+  // Its tile is the app's logo (#737), not letters. The logo is decorative (no alt text), so it's found by its image.
+  await expect(page.locator('img[src="/icons/logo-48.png"]')).toBeVisible();
+  await expect(page.getByText("Mu", { exact: true })).toHaveCount(0);
   await expect(page.getByText("io.github.samuelpinop.aimulti", { exact: true })).toBeVisible();
   await expect(page.getByText("See your tasks, projects, labels, notes and events, and keep a copy on your phone")).toBeVisible();
   await expect(page.getByText("Create, change and delete them from your phone")).toBeVisible();
@@ -520,6 +523,8 @@ test("the Android app connects on a consent page that names it, its token works 
   const before = apps.filter({ has: page.getByText("Multi for Android", { exact: true }) });
   await expect(row).toBeVisible();
   await expect(before).toBeVisible();
+  await expect(row.locator('img[src="/icons/logo-36.png"]')).toBeVisible();
+  await expect(before.locator('img[src="/icons/logo-36.png"]')).toBeVisible();
   if (!isMobile) {
     await expect(row.getByText("Syncs with the AI Multi app on your Android phone")).toBeVisible();
     // The one from before is still the app, not an unknown AI app.

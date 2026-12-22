@@ -3,6 +3,7 @@
 import { Check, X } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { LogoMark } from "@/components/brand/logo-mark";
 import { GuestAuthDialog, type GuestAuthView } from "@/components/guest/guest-auth-dialog";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -17,6 +18,7 @@ export type ConsentApp = {
   loopback: boolean;
   /** The Android app (#687), which keeps a copy of the person's work on their phone, rather than an AI app. */
   mobile: boolean;
+  /** Letters on the app's tile. The Android app's tile is its logo instead (#737). */
   tile: string;
 };
 
@@ -37,9 +39,13 @@ const cardClass = cn(uiCardClass, "grid w-full max-w-[33.125rem] gap-4 px-5 py-[
 function AppHeading({ app }: { app: ConsentApp }) {
   return (
     <div className="flex items-center gap-3">
-      <span aria-hidden="true" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-line bg-sunken text-[0.9375rem] font-bold tracking-[-0.01em]">
-        {app.tile}
-      </span>
+      {app.mobile ? (
+        <LogoMark size={48} className="shrink-0" />
+      ) : (
+        <span aria-hidden="true" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-line bg-sunken text-[0.9375rem] font-bold tracking-[-0.01em]">
+          {app.tile}
+        </span>
+      )}
       <div className="min-w-0">
         <p className="text-[0.9375rem] font-semibold wrap-anywhere">{app.name}</p>
         <p className="font-mono text-xs text-muted wrap-anywhere">{app.address}</p>

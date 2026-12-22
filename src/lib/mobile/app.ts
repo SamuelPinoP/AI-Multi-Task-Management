@@ -15,8 +15,6 @@ export const MOBILE_API_PATH = "/api/mobile";
 export const MOBILE_APP_NAME = "AI Multi for Android";
 /** The names sign-in gave the app before. Grants keep the name they were made under. */
 const FORMER_MOBILE_APP_NAMES: readonly string[] = ["Multi for Android"];
-/** Letters on its tile, like the AI apps' tiles. */
-export const MOBILE_APP_TILE = "Mu";
 /** What Connected apps says beneath its name. */
 export const MOBILE_APP_DESCRIPTION = "Syncs with the AI Multi app on your Android phone";
 
