@@ -54,7 +54,8 @@ test("says what only accounts can do", () => {
   assert.equal(guestSignupCopy("ai").title, "The AI needs a free account");
   assert.equal(guestSignupCopy("people").title, "Inviting people needs a free account");
   assert.equal(guestSignupCopy("ai-apps").title, "Connecting AI apps needs a free account");
-  assert.equal(guestSignupCopy("mobile-app").title, "Connecting the Multi app needs a free account");
+  assert.equal(guestSignupCopy("mobile-app").title, "Connecting AI Multi for Android needs a free account");
+  assert.equal(accountRequiredRefusal("mobile-app").error, "Create an account to connect AI Multi for Android.");
   assert.equal(guestSignupCopy("signup").title, "Keep your work with a free account");
 });
 

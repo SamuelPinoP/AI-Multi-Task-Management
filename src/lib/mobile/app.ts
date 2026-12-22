@@ -8,12 +8,13 @@ type Env = Record<string, string | undefined>;
 /** Where the app's API lives (#688). Its access tokens are bound to this address (RFC 8707), as AI apps' are to /api/mcp. */
 export const MOBILE_API_PATH = "/api/mobile";
 
-/** How the consent page and Connected apps name the app, whatever name it registers with (Multi#745). */
+/**
+ * How AI Multi's pages name the app, whatever name it registers with (Multi#745, #737). The Privacy
+ * Policy writes it out, so a new name changes the policy and LEGAL_LAST_UPDATED too.
+ */
 export const MOBILE_APP_NAME = "AI Multi for Android";
 /** The names sign-in gave the app before. Grants keep the name they were made under. */
 const FORMER_MOBILE_APP_NAMES: readonly string[] = ["Multi for Android"];
-/** Letters on its tile, like the AI apps' tiles. */
-export const MOBILE_APP_TILE = "Mu";
 /** What Connected apps says beneath its name. */
 export const MOBILE_APP_DESCRIPTION = "Syncs with the AI Multi app on your Android phone";
 

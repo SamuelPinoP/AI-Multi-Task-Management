@@ -93,10 +93,13 @@ const FITS = {
   36: { hub: 3, ring: 1, thicken: 0 },
   40: { hub: 3.5, ring: 1.5, thicken: 0 },
   42: { hub: 4, ring: 1, thicken: 0 },
+  45: { hub: 4, ring: 1.5, thicken: 0 },
   48: { hub: 4, ring: 1, thicken: 0 },
   49: { hub: 4.5, ring: 1, thicken: 0 },
+  54: { hub: 5, ring: 1, thicken: 0 },
   56: { hub: 5, ring: 1, thicken: 0 },
   60: { hub: 5, ring: 1, thicken: 0 },
+  63: { hub: 5.5, ring: 1, thicken: 0 },
   64: { hub: 6, ring: 1, thicken: 0 },
   72: { hub: 6.5, ring: 1.5, thicken: 0 },
   84: { hub: 7.5, ring: 1.5, thicken: 0 },
@@ -106,7 +109,7 @@ const FITS = {
 const TAB_SIZES = [16, 20, 24, 28, 32, 36, 40, 48, 56, 64];
 // The logo in the app: LogoMark's sizes in CSS pixels, and the display scales
 // under 2x, each with an image (its srcset). From 2x up it shows logo.svg.
-const APP_SIZES = [28, 32, 48];
+const APP_SIZES = [28, 32, 36, 48];
 const APP_SCALES = [1, 1.25, 1.5, 1.75];
 const APP_PIXELS = [...new Set(APP_SIZES.flatMap((size) => APP_SCALES.map((scale) => size * scale)))].sort((a, b) => a - b);
 // The contrast curve: under 15% coverage goes to none, over 85% to full.

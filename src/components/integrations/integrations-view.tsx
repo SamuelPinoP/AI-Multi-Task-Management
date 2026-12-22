@@ -2,6 +2,7 @@
 
 import { Copy } from "lucide-react";
 import { Fragment, useState } from "react";
+import { LogoMark } from "@/components/brand/logo-mark";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
@@ -18,7 +19,7 @@ import {
   type ConnectedAppView,
   type ConnectStep,
 } from "@/lib/mcp/connect";
-import { isMobileAppConnection, MOBILE_APP_DESCRIPTION, MOBILE_APP_TILE } from "@/lib/mobile/app";
+import { isMobileAppConnection, MOBILE_APP_DESCRIPTION, MOBILE_APP_NAME } from "@/lib/mobile/app";
 import { openGuestSignup } from "@/lib/workspace-events";
 
 /** The rows' small buttons (design 1A): 2rem tall. */
@@ -173,7 +174,7 @@ const connectedName = (app: ConnectedAppView) => knownApp(app)?.name ?? app.name
 function disconnectMessage(app: ConnectedAppView) {
   const name = connectedName(app);
   return isMobileAppConnection(app)
-    ? `${name} loses access to your AI Multi account right away, and your phone signs out the next time it syncs. To use it again, connect it in the Multi app.`
+    ? `${name} loses access to your AI Multi account right away, and your phone signs out the next time it syncs. To use it again, connect it in ${MOBILE_APP_NAME}.`
     : `${name} loses access to your AI Multi account right away. To use it again, connect it here.`;
 }
 
@@ -181,19 +182,27 @@ function disconnectMessage(app: ConnectedAppView) {
 function ConnectedAppRow({ app, onDisconnect }: { app: ConnectedAppView; onDisconnect: () => void }) {
   const timeZone = useUserTimeZone();
   const today = useTodayKey();
-  const known = isMobileAppConnection(app) ? { tile: MOBILE_APP_TILE, description: MOBILE_APP_DESCRIPTION } : knownApp(app);
+  // The Android app's tile is its logo (#737), and its line says what it does rather than its address.
+  const mobile = isMobileAppConnection(app);
+  const known = mobile ? undefined : knownApp(app);
   const name = connectedName(app);
   const since = connectedAppDay(app.connectedAt, timeZone, today);
   const lastUsed = app.lastUsedAt ? connectedAppDay(app.lastUsedAt, timeZone, today) : "Not yet";
   return (
     <li className="border-b border-line bg-surface">
       <div className={rowClass}>
-        <span aria-hidden="true" className={tileClass}>
-          {known?.tile ?? appTile(name)}
-        </span>
+        {mobile ? (
+          <LogoMark size={36} className="shrink-0" />
+        ) : (
+          <span aria-hidden="true" className={tileClass}>
+            {known?.tile ?? appTile(name)}
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{name}</p>
-          <p className="truncate text-[0.8125rem] leading-[1.1875rem] text-muted max-sm:hidden">{known?.description ?? app.address}</p>
+          <p className="truncate text-[0.8125rem] leading-[1.1875rem] text-muted max-sm:hidden">
+            {mobile ? MOBILE_APP_DESCRIPTION : (known?.description ?? app.address)}
+          </p>
           <p className="text-xs text-muted sm:hidden">
             Connected {since} · Last used {lastUsed}
           </p>
@@ -284,7 +293,7 @@ export function IntegrationsView({
 
       {!mcp && connected.length === 0 ? (
         <p className="border-b border-line bg-surface px-4 py-3.5 text-sm text-muted max-sm:border-t sm:px-6">
-          No apps are connected. To connect your Android phone, open Settings in the Multi app.
+          No apps are connected. To connect your Android phone, open Settings in {MOBILE_APP_NAME}.
         </p>
       ) : null}
 

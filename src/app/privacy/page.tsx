@@ -45,7 +45,7 @@ export default function PrivacyPage() {
             you allow that, and the company that runs it processes what it reads. You can disconnect it at any time.
           </li>
           <li>
-            If you connect the Multi app for Android, it keeps a copy of your projects, labels, tasks, notes and events on
+            If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
             your phone, and changes them if you allow that. You can disconnect it at any time.
           </li>
           <li>
@@ -126,12 +126,12 @@ export default function PrivacyPage() {
           below.
         </p>
         <p>
-          <strong>The Multi app for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
+          <strong>AI Multi for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
           catch up, it also records, whether or not you use the app, when an item is deleted for good, moved out of a
           project or given other labels, and when someone&apos;s access to a project changes, never what the item says.
           See{" "}
           <a href="#android" className={legalLinkClass}>
-            The Multi app for Android
+            AI Multi for Android
           </a>{" "}
           below.
         </p>
@@ -180,7 +180,7 @@ export default function PrivacyPage() {
           </li>
           <li>To answer what you ask the AI assistant, and to estimate how long tasks will take, with Google&apos;s Gemini API.</li>
           <li>To let the AI apps you connect look up your work when you ask them to.</li>
-          <li>To keep your work in step with the Multi app for Android on your phone, if you connect it.</li>
+          <li>To keep your work in step with AI Multi for Android on your phone, if you connect it.</li>
           <li>To show a project&apos;s members the pull requests and issues of its GitHub repository.</li>
           <li>To recover from problems: a daily backup of the database.</li>
         </ul>
@@ -234,7 +234,7 @@ export default function PrivacyPage() {
             passing on only which kind of thing changed and the IDs of the project and people concerned, never its content; Google sends email
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
             repositories that projects link or connect (AI Multi tells it only which one); and your browser&apos;s push service delivers
-            the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell the Multi app for
+            the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI Multi for
             Android something changed, which carry nothing else.
           </li>
           <li>
@@ -268,7 +268,7 @@ export default function PrivacyPage() {
           <li>AI assistant usage records: 90 days.</li>
           <li>Connected AI apps: until you disconnect them. The record of their lookups: 30 days.</li>
           <li>
-            The Multi app for Android: until you disconnect it, and the address that tells your phone something changed
+            AI Multi for Android: until you disconnect it, and the address that tells your phone something changed
             until then too. The records of what changed, which let phones catch up: 91 days. Backups leave out both.
           </li>
           <li>
@@ -415,12 +415,11 @@ export default function PrivacyPage() {
         </ul>
       </LegalSection>
 
-      <LegalSection id="android" title="The Multi app for Android">
+      <LegalSection id="android" title="AI Multi for Android">
         <p>
-          The Multi app for Android can keep a copy of your work on your phone, in step with AI Multi. You connect it from
-          the app&apos;s Settings, and it connects only after you approve it on the same AI Multi page as AI apps, where
-          it&apos;s named AI Multi for Android. Guest workspaces and accounts whose email address isn&apos;t confirmed
-          can&apos;t connect it.
+          AI Multi for Android can keep a copy of your work on your phone, in step with AI Multi. You connect it from
+          the app&apos;s Settings, and it connects only after you approve it on the same AI Multi page as AI apps.
+          Guest workspaces and accounts whose email address isn&apos;t confirmed can&apos;t connect it.
         </p>
         <ul className={legalListClass}>
           <li>

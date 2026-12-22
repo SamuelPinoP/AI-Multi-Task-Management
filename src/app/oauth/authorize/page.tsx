@@ -9,7 +9,6 @@ import { appTile, knownApp } from "@/lib/mcp/connect";
 import { isSignInEnabled, signInOrigin } from "@/lib/mcp/oauth";
 import { asksToCreateAccount, OAUTH_PATHS } from "@/lib/mcp/oauth-paths";
 import { oauthServer } from "@/lib/mcp/oauth-routes";
-import { MOBILE_APP_TILE } from "@/lib/mobile/app";
 import { clientIpFrom } from "@/lib/rate-limit-core";
 
 export const metadata: Metadata = {
@@ -51,7 +50,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   if (consent.kind === "redirect") redirect(consent.location);
   if (consent.kind === "fatal") return <ConsentProblem message={consent.message} />;
 
-  const app = { ...consent.app, tile: consent.app.mobile ? MOBILE_APP_TILE : (knownApp(consent.app)?.tile ?? appTile(consent.app.name)) };
+  const app = { ...consent.app, tile: knownApp(consent.app)?.tile ?? appTile(consent.app.name) };
   // Who the page was made for, so Allow from a copy left open after switching accounts in another tab acts for nobody (#611).
   const fields: Array<[string, string]> = [...[...params.entries()].filter(([name]) => name !== "pageUser"), ["pageUser", user.id]];
   if (user.isGuest) {

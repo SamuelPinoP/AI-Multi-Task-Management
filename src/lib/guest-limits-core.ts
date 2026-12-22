@@ -1,5 +1,7 @@
 // Kept free of server-only imports so it can be unit tested with plain Node, and shared with the browser.
 
+import { MOBILE_APP_NAME } from "@/lib/mobile/app";
+
 /**
  * What a guest workspace may hold (#458): enough to try AI Multi, small enough to cost nothing. Only
  * what the guest made counts; items the app added (a template's, the sample workspace's) don't.
@@ -48,7 +50,7 @@ const ACCOUNT_ONLY: Record<Exclude<GuestSignupReason, GuestLimitKind | "signup">
   // Apps sign in to an account over OAuth (#477), and guests can't grant that (#480).
   "ai-apps": { title: "Connecting AI apps needs a free account", error: "Create an account to connect AI apps." },
   // The Android app signs in the same way (#687).
-  "mobile-app": { title: "Connecting the Multi app needs a free account", error: "Create an account to connect the Multi app." },
+  "mobile-app": { title: `Connecting ${MOBILE_APP_NAME} needs a free account`, error: `Create an account to connect ${MOBILE_APP_NAME}.` },
   people: { title: "Inviting people needs a free account", error: "Create an account to invite people." },
   messages: { title: "Messages need a free account", error: "Create an account to send messages." },
   "calendar-feed": { title: "Calendar links need a free account", error: "Create an account to link your calendar." },
