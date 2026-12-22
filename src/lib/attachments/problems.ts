@@ -7,7 +7,7 @@ export type FileProblemReason =
   | "full"
   /** The file someone picked can't be read, as a folder dropped on the page can't. */
   | "unreadable"
-  /** What arrived isn't the file that was attached. */
+  /** What arrived isn't the file that was attached, or the cloud hasn't got it after all. */
   | "damaged"
   /** It didn't arrive, or only in part. */
   | "lost"

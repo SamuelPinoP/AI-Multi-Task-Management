@@ -67,7 +67,7 @@ export type CheckIn = {
   wanted: string[];
   /** Files someone removed from this device. */
   removed: string[];
-  /** Files it was sent that aren't what was attached: their checksum is another. */
+  /** Files it couldn't get from the cloud as they were attached: their checksum is another, or they aren't there. */
   damaged: string[];
 };
 

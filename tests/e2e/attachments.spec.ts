@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { continueAsGuest, logIn, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 import { realtimeStubPort } from "./realtime-stub";
 
@@ -326,11 +326,26 @@ test("logging out takes the files out of the browser, and asks first when they'r
   await page.goto("/");
   await expect.poll(() => kept(laptop), { timeout: 20_000 }).toEqual(files);
 
-  // With a copy there, nothing is lost and nothing is asked.
+  // With a copy there, nothing is lost and nothing is asked. The browser's other tab lets go of the file too.
+  const tab = await page.context().newPage();
+  await tab.clock.install();
+  await tab.goto(address);
+  await expect(file(tab, "Open", "sample-photo.png")).toBeEnabled();
   await logOut();
   await expect(page.getByRole("heading", { name: /AI Multi/ }).first()).toBeVisible();
   await expect.poll(() => kept(page)).toEqual({});
+  await expect(file(tab, "Open", "sample-photo.png")).toBeDisabled();
   expect(await kept(laptop)).toEqual(files);
+
+  // Logged in again in one tab, someone who comes back to the other gets the file there as well.
+  await page.goto("/login");
+  await logIn(page, person.email, person.password);
+  await expect(page).toHaveURL(/\/$/);
+  await tab.clock.runFor(30_000);
+  await attachments(tab).getByRole("heading", { name: "Attachments" }).click();
+  await expect(attachments(tab).getByText("Waiting for a device that has this file")).toBeVisible();
+  await laptop.goto("/");
+  await expect.poll(() => kept(page)).toEqual(files);
 });
 
 test("a file there's no room for stays on its device, which sends it once there is", async ({ page, browser }) => {
@@ -361,6 +376,47 @@ test("a file there's no room for stays on its device, which sends it once there 
   });
   await page.goto("/");
   await expect.poll(() => kept(member)).toEqual(files);
+});
+
+test("a file that doesn't get through is tried again less and less often, and goes once it can", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "E2E files owner");
+  const projectId = await addProject(page);
+  const { page: member } = await join(browser, page, projectId);
+  await member.goto("about:blank");
+  const address = await addTask(page, { projectId });
+  await page.clock.install();
+  await openTask(page, address);
+
+  // The first two never leave the browser. The cloud takes the others, but they aren't there when AI Multi looks.
+  let tries = 0;
+  const lose = (route: Route) => {
+    tries += 1;
+    return tries <= 2 ? route.abort() : route.fulfill({ status: 200 });
+  };
+  await page.route("**/api/attachments/*/file", lose);
+  await pick(page, "sample-photo.png");
+  await expect(file(page, "Open", "sample-photo.png")).toBeEnabled();
+  await expect.poll(() => tries).toBe(1);
+  // Three minutes, a few seconds at a time, so what each try starts can finish before the clock moves on.
+  for (let seconds = 0; seconds < 180; seconds += 5) {
+    await page.clock.runFor(5_000);
+    await page.waitForTimeout(60);
+  }
+  expect(tries, "at once, then after 5, 20 and 60 seconds").toBeGreaterThanOrEqual(3);
+  expect(tries).toBeLessThanOrEqual(5);
+
+  // Opened where AI Multi can't be reached, it says so, and a tap tries again.
+  const id = Object.keys(await kept(page))[0];
+  await page.unroute("**/api/attachments/*/file", lose);
+  await page.clock.runFor(5 * 60_000);
+  await expect.poll(() => inCloud(page, id)).toBe(true);
+  await member.route("**/api/attachments/device", (route) => route.abort());
+  await member.goto(address);
+  await expect(attachments(member).getByText("Couldn't reach AI Multi. Tap to try again")).toBeVisible();
+  await member.unroute("**/api/attachments/device");
+  await file(member, "Get", "sample-photo.png").click();
+  await expect.poll(async () => Object.keys(await kept(member))).toEqual([id]);
 });
 
 test("a guest who attaches a file is asked to sign up", async ({ page }) => {

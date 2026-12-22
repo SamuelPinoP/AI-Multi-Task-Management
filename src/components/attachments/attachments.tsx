@@ -34,6 +34,7 @@ const AWAY_TEXT: Record<AwayReason | "removed", string> = {
   gone: "This file is gone: no device has it any more",
   wifi: "Downloads on Wi-Fi. Tap to get it now",
   full: "No room in this browser. Tap to try again",
+  unreached: "Couldn't reach AI Multi. Tap to try again",
   unsupported: "This browser can't keep files. Update it, or use another",
   removed: "Removed from this device. Tap to get it again",
 };

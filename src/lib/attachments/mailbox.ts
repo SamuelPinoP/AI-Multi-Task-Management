@@ -229,7 +229,7 @@ async function recordSent(device: Device, ids: string[], now: Date): Promise<Liv
   });
 }
 
-/** Takes files that aren't what was attached out of the cloud, so they're sent again. A device checks its copy before it does. */
+/** Takes files that aren't what was attached, or aren't there, out of the cloud, so they're sent again. A device checks its copy before it does. */
 async function discardDamaged(ids: string[]) {
   if (!ids.length) return;
   const damaged = await prisma.waitingFile.findMany({ where: { attachmentId: { in: ids }, storedAt: { not: null } }, select: { key: true } });

@@ -13,6 +13,7 @@ import { checkInDueIn, forgetLastCheckIn, lastCheckIn, saveLastCheckIn } from "@
 import { makePreview } from "@/lib/attachments/preview";
 import { FileProblem, fileProblem } from "@/lib/attachments/problems";
 import { getPageUserId } from "@/lib/page-user";
+import { STANDARD_FILE_SIZE_LIMIT } from "@/lib/project-chat-attachment-validation";
 import { sendWithProgress } from "@/lib/send-with-progress";
 import { isPageIdle } from "@/lib/use-page-activity";
 
@@ -24,14 +25,16 @@ const STALLED_MS = 30 * SECOND;
 const GATHER_MS = 5 * SECOND;
 /** When a page that closed in the middle is made good by another. */
 const RESUME_MS = 60 * SECOND;
-/** After failures one after another. */
+/** After failures one after another, of the check-in or of one file. */
 const RETRY_MS = [5 * SECOND, 20 * SECOND, 60 * SECOND, 5 * 60 * SECOND];
 /** How long to wait before asking again for a file on the screen that no device has sent yet, each time. */
 const LOOK_AGAIN_MS = [10 * SECOND, 20 * SECOND, 40 * SECOND, 80 * SECOND, 3 * 60 * SECOND];
 const NO_ROOM_MS = 5 * 60 * SECOND;
+/** How long a page leaves the files alone once its person logs out: long enough for the session to have ended. */
+const LOGGING_OUT_MS = 15 * SECOND;
 /** How often a file on its way redraws its progress. */
 const PROGRESS_EVERY_MS = 200;
-/** How many downloads and uploads go at once. */
+/** How many downloads and uploads go at once. A big download goes alone, since all of it is in memory until it's checked. */
 const GETS_AT_ONCE = 3;
 const SENDS_AT_ONCE = 2;
 
@@ -75,11 +78,11 @@ async function oneTabAtATime<T>(change: () => Promise<T>): Promise<T> {
 function inTurns(most: number) {
   let running = 0;
   const waiting: (() => void)[] = [];
-  return async (job: () => Promise<void>) => {
+  return async <T>(job: () => Promise<T>): Promise<T> => {
     if (running >= most) await new Promise<void>((go) => waiting.push(go));
     running += 1;
     try {
-      await job();
+      return await job();
     } finally {
       running -= 1;
       waiting.shift()?.();
@@ -91,7 +94,7 @@ function inTurns(most: number) {
 // What the page shows
 
 /** Why a file on the screen isn't here, or isn't coming by itself. */
-export type AwayReason = "waiting" | "gone" | "wifi" | "full" | "unsupported";
+export type AwayReason = "waiting" | "gone" | "wifi" | "full" | "unreached" | "unsupported";
 
 export type Files = {
   /** The files kept here. Null until this browser's storage has said. */
@@ -164,10 +167,20 @@ async function openUrls() {
   );
 }
 
+/** How often this page's person has logged out, and when: what was under way before doesn't go on after. */
+let logOuts = 0;
+let loggedOutAt = -Infinity;
+
+function loggingOut() {
+  return Date.now() - loggedOutAt < LOGGING_OUT_MS;
+}
+
 /** Reads again what's here, after a change in this tab or another. */
 async function readList() {
-  if (over) return;
+  if (loggingOut()) return;
+  const before = logOuts;
   const { held, removed } = await filesHere();
+  if (logOuts !== before) return;
   show({ held: new Set(held), removed: new Set(removed) });
   saveLastCheckIn({ files: held.length });
   await openUrls();
@@ -180,9 +193,9 @@ function tabs() {
   if (channel) return channel;
   channel = new BroadcastChannel("ai-multi-files");
   channel.onmessage = ({ data }: MessageEvent<{ userId: string | null; over: boolean }>) => {
-    if (data.userId !== getPageUserId() || files.held === null) return;
+    if (data.userId !== getPageUserId()) return;
     if (data.over) stopEverything();
-    else void readList().catch(() => undefined);
+    else if (files.held !== null) void readList().catch(() => undefined);
   };
   return channel;
 }
@@ -204,6 +217,8 @@ let unconfirmed = false;
 const insisted = new Set<string>();
 /** Files that didn't come out right, and how often: this page gives up on one after the second time. */
 const wentWrong = new Map<string, number>();
+/** Files that didn't make it here, or to the others: how often in a row, and when this page tries again. */
+const setbacks = new Map<string, { times: number; until: number }>();
 /** Files this page has attached, which it knows are whole. */
 const attachedHere = new Set<string>();
 /** The downloads and uploads under way. */
@@ -211,14 +226,26 @@ const gets = new Map<string, { stop: AbortController; done: Promise<void> }>();
 const sends = new Map<string, AbortController>();
 /** Why one of them is stopped for good: its attachment was deleted, or its person logged out. */
 const NOT_NEEDED = "not needed";
-/** Whether this person has logged out of this browser: nothing more to do on this page. */
-let over = false;
 let failures = 0;
 let looks = 0;
 let toldAt = 0;
 
 function givenUp(id: string) {
   return (wentWrong.get(id) ?? 0) > 1 || files.away.get(id) === "full";
+}
+
+/** Tries a file again a while later, longer each time. */
+function setBack(id: string) {
+  const times = (setbacks.get(id)?.times ?? 0) + 1;
+  const wait = RETRY_MS[Math.min(times, RETRY_MS.length) - 1];
+  setbacks.set(id, { times, until: Date.now() + wait });
+  soon(wait);
+}
+
+/** How many milliseconds a file still waits to be tried again. A second more or less doesn't matter, and timers can be early. */
+function waitsFor(id: string) {
+  const left = (setbacks.get(id)?.until ?? 0) - Date.now();
+  return left < SECOND || insisted.has(id) ? 0 : left;
 }
 
 /** The files to ask for: the ones on the screen, and those asked for by hand, that aren't here or coming. */
@@ -233,7 +260,7 @@ let missed = false;
 
 /** Checks in within `ms`, unless it's due sooner already. */
 function soon(ms: number) {
-  if (over || Date.now() + ms >= dueAt) return;
+  if (loggingOut() || Date.now() + ms >= dueAt) return;
   dueAt = Date.now() + ms;
   clearTimeout(timer);
   timer = setTimeout(() => {
@@ -245,7 +272,7 @@ function soon(ms: number) {
 }
 
 function catchUpOnMissed() {
-  if (!missed || document.hidden) return;
+  if (!missed || document.hidden || loggingOut()) return;
   missed = false;
   void checkInNow();
 }
@@ -259,7 +286,9 @@ function start() {
   tabs();
   for (const type of ["visibilitychange", "pointerdown", "keydown"]) document.addEventListener(type, catchUpOnMissed);
   window.addEventListener("online", () => {
-    if (failures > 0) void checkInNow();
+    if (failures === 0 && setbacks.size === 0) return;
+    setbacks.clear();
+    void checkInNow();
   });
 }
 
@@ -282,6 +311,9 @@ function checkInNow(version?: string): Promise<RequestProblem | null> {
     } catch (error) {
       const problem = error instanceof RequestProblem ? error : new RequestProblem("Something went wrong. Try again.");
       if (problem !== error) console.error("Checking in attached files failed:", error);
+      const away = new Map(files.away);
+      for (const id of wantedNow()) if (!away.has(id)) away.set(id, "unreached");
+      show({ away });
       // The session ended: the next page someone opens after logging in goes on.
       if (problem.status !== 401) soon(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
       failures += 1;
@@ -292,7 +324,8 @@ function checkInNow(version?: string): Promise<RequestProblem | null> {
 }
 
 async function checkIn(version?: string) {
-  if (over || !canKeepFiles()) return;
+  if (loggingOut() || !canKeepFiles()) return;
+  const before = logOuts;
   start();
   if (files.held === null) await readList();
   const said = { sent: [...news.sent], removed: [...news.removed], damaged: [...news.damaged], wanted: wantedNow() };
@@ -307,7 +340,7 @@ async function checkIn(version?: string) {
       unconfirmed = true;
       throw error;
     });
-    if (over) return null;
+    if (logOuts !== before) return null;
     if (told.drop.length) await dropFiles(told.drop);
     const removed = said.removed.filter((id) => !told.last.includes(id));
     if (removed.length) await dropFiles(removed, { onPurpose: true });
@@ -317,11 +350,17 @@ async function checkIn(version?: string) {
   if (!answer) return;
 
   if (said.sent.length) toldAt = Date.now();
-  for (const id of said.sent) news.sent.delete(id);
+  for (const id of said.sent) {
+    news.sent.delete(id);
+    // Asked for again, it wasn't all there.
+    if (answer.send.some((link) => link.id === id)) setBack(id);
+    else setbacks.delete(id);
+  }
   for (const id of said.damaged) news.damaged.delete(id);
   const toGet = answer.get.filter(({ id }) => !gets.has(id) && (insisted.has(id) || !givenUp(id)));
   const later = videosMayComeNow() ? [] : toGet.filter(({ id, type }) => type.startsWith("video/") && !insisted.has(id));
-  const now = toGet.filter((file) => !later.includes(file));
+  const now = toGet.filter((file) => !later.includes(file) && !waitsFor(file.id));
+  const setBackStill = [...toGet.filter((file) => !later.includes(file)), ...answer.send].map(({ id }) => waitsFor(id)).filter((wait) => wait > 0);
 
   const away = new Map(files.away);
   for (const id of said.wanted) away.set(id, answer.gone.includes(id) ? "gone" : "waiting");
@@ -329,11 +368,12 @@ async function checkIn(version?: string) {
   for (const { id } of now) away.delete(id);
   show({ away, noRoom: new Set(answer.noRoom) });
   for (const file of now) void get(file);
-  for (const link of answer.send) void send(link);
+  for (const link of answer.send) if (!waitsFor(link.id)) void send(link);
 
-  const busy = gets.size > 0 || sends.size > 0;
-  saveLastCheckIn({ version: answer.version, forWifi: later.length > 0, againAt: busy ? Date.now() + RESUME_MS : answer.again ? Date.now() + answer.again * SECOND : 0 });
+  const unfinished = gets.size > 0 || sends.size > 0 || setBackStill.length > 0;
+  saveLastCheckIn({ version: answer.version, forWifi: later.length > 0, againAt: unfinished ? Date.now() + RESUME_MS : answer.again ? Date.now() + answer.again * SECOND : 0 });
   if (answer.again) soon(answer.again * SECOND);
+  if (setBackStill.length) soon(Math.min(...setBackStill));
   const waiting = said.wanted.some((id) => away.get(id) === "waiting");
   if (waiting) soon(LOOK_AGAIN_MS[Math.min(looks, LOOK_AGAIN_MS.length - 1)]);
   looks = waiting ? looks + 1 : 0;
@@ -381,6 +421,8 @@ async function download(
   try {
     alive();
     const response = await fetch(url, { signal: stop.signal, cache: "no-store" });
+    // It isn't there after all: told so, AI Multi asks a device that has it to send it again.
+    if (response.status === 404) throw new FileProblem("damaged");
     if (!response.ok || !response.body) throw new FileProblem("lost");
     const reader = response.body.getReader();
     for (;;) {
@@ -403,7 +445,10 @@ async function download(
 }
 
 const getInTurn = inTurns(GETS_AT_ONCE);
+const getBigInTurn = inTurns(1);
 const sendInTurn = inTurns(SENDS_AT_ONCE);
+/** A file's bytes are all in memory while they're added up. */
+const addUpInTurn = inTurns(1);
 
 function get(file: CheckInAnswer["get"][number]) {
   const { id, size, type } = file;
@@ -416,18 +461,19 @@ function get(file: CheckInAnswer["get"][number]) {
       const room = await navigator.storage?.estimate?.().catch(() => null);
       if (room?.quota !== undefined && room.usage !== undefined && room.quota - room.usage < size) throw new FileProblem("full");
       const bytes = await download(file, stop, everySoOften((fraction) => show({ coming: withEntry(files.coming, id, fraction) })));
-      if (over || stop.signal.aborted) return;
+      if (stop.signal.aborted) return;
       await keepFile(id, new Blob([bytes], { type }));
       unconfirmed = true;
       wentWrong.delete(id);
+      setbacks.delete(id);
     });
 
-  const done = getInTurn(async () => {
+  const done = (size > STANDARD_FILE_SIZE_LIMIT ? getBigInTurn : getInTurn)(async () => {
     try {
       // Another tab that's getting it says when it's here.
       if (!stop.signal.aborted && !(await arrive())) soon(RESUME_MS);
     } catch (error) {
-      if (over || stop.signal.reason === NOT_NEEDED) return;
+      if (stop.signal.reason === NOT_NEEDED) return;
       const { reason } = fileProblem(error);
       if (reason === "unknown") console.error("Getting an attached file failed:", error);
       if (reason === "damaged") {
@@ -435,7 +481,7 @@ function get(file: CheckInAnswer["get"][number]) {
         news.damaged.add(id);
       }
       show({ away: withEntry(files.away, id, reason === "full" ? "full" : "waiting") });
-      if (reason !== "full") soon(RETRY_MS[0]);
+      if (reason !== "full") setBack(id);
     } finally {
       gets.delete(id);
       insisted.delete(id);
@@ -457,7 +503,7 @@ async function send({ id, checksum, url, headers }: SendLink) {
       await aloneWith(id, async () => {
         const file = await readFile(id);
         if (!file) return;
-        if (!attachedHere.has(id) && (await fileChecksum(await file.arrayBuffer())) !== checksum) {
+        if (!attachedHere.has(id) && (await addUpInTurn(async () => fileChecksum(await file.arrayBuffer()))) !== checksum) {
           // This copy went bad on the disk. Without it here, another device's is asked for.
           await dropFiles([id]);
           unconfirmed = true;
@@ -473,7 +519,7 @@ async function send({ id, checksum, url, headers }: SendLink) {
       if (stop.signal.aborted) return;
       if (fileProblem(error).reason === "unknown") console.error("Sending an attached file failed:", error);
       // The next check-in gives a new link.
-      soon(RETRY_MS[0]);
+      setBack(id);
     } finally {
       sends.delete(id);
       show({ going: withEntry(files.going, id, undefined) });
@@ -494,6 +540,7 @@ export function useFiles(attachments: readonly AttachmentView[]): Files {
     onScreen.set(place, attachments);
     void (async () => {
       if (!canKeepFiles()) return show({ held: new Set(), away: new Map(attachments.map(({ id }) => [id, "unsupported"])) });
+      start();
       if (files.held === null) await readList();
       else await openUrls();
       looks = 0;
@@ -518,6 +565,7 @@ export function useFiles(attachments: readonly AttachmentView[]): Files {
 export async function getFile(id: string): Promise<boolean> {
   insisted.add(id);
   wentWrong.delete(id);
+  setbacks.delete(id);
   try {
     if (files.removed.has(id)) {
       await wantBack(id);
@@ -597,13 +645,19 @@ export async function filesOnlyHere() {
   return (await ask<{ files: { id: string; name: string }[] }>("GET", "/api/attachments/device")).files;
 }
 
+/** Lets go of everything here. Someone who logs in again as the same person goes on from the start on coming back to this page. */
 function stopEverything() {
-  over = true;
+  logOuts += 1;
+  loggedOutAt = Date.now();
   clearTimeout(timer);
+  dueAt = Infinity;
+  missed = true;
   for (const { stop } of gets.values()) stop.abort(NOT_NEEDED);
   for (const stop of sends.values()) stop.abort(NOT_NEEDED);
   for (const url of files.urls.values()) URL.revokeObjectURL(url);
-  show({ ...NOTHING, held: new Set() });
+  for (const told of [news.sent, news.removed, news.damaged]) told.clear();
+  unconfirmed = false;
+  show(NOTHING);
 }
 
 /** Deletes all of this account's files from this browser, as when logging out. */
