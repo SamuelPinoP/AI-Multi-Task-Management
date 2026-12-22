@@ -1,0 +1,197 @@
+/**
+ * Keeping tasks' pull requests current (#283), the parts without a server: how often a project asks GitHub, what GitHub's
+ * answers say, and what a run changes. src/lib/github-sync.ts asks GitHub and writes to the database.
+ */
+import { githubRepoUrl, safeGithubUrl } from "@/lib/github-core";
+import { tasksNamedBy, type TaskMention } from "@/lib/github-mentions";
+
+/** A project asks GitHub at most this often, however many people have it open. */
+export const GITHUB_SYNC_SECONDS = 2 * 60;
+
+/** Seconds until the project may ask GitHub again: 0 once its last run set out 2 minutes ago, or when none ever did. */
+export function secondsUntilGithubSync(startedAt: Date | null, now: Date) {
+  if (!startedAt) return 0;
+  return Math.max(0, Math.ceil(GITHUB_SYNC_SECONDS - (now.getTime() - startedAt.getTime()) / 1000));
+}
+
+/** How far a run looks back past the one before it, for clocks that differ and changes GitHub was still writing down. */
+const OVERLAP_MS = 5 * 60_000;
+
+/**
+ * What came before counts as already seen: the start of the last run that worked, or of the connection before the first
+ * one, less a few minutes. Null when neither is known.
+ */
+export function githubSyncFloor({ syncedAt, connectedAt }: { syncedAt: Date | null; connectedAt: Date | null }) {
+  const since = syncedAt ?? connectedAt;
+  return since && new Date(since.getTime() - OVERLAP_MS);
+}
+
+// ---- GitHub's answers ------------------------------------------------------------------------------------------------
+
+export type GithubItemState = "OPEN" | "DRAFT" | "MERGED" | "CLOSED";
+export type GithubItemKind = "PULL_REQUEST" | "ISSUE";
+
+/** A pull request or an issue as GitHub has it now. */
+export type GithubRecord = {
+  kind: GithubItemKind;
+  number: number;
+  url: string;
+  title: string;
+  /** Who opened it: their GitHub username, or null once that account is deleted. */
+  author: string | null;
+  state: GithubItemState;
+  /** When it was merged, closed or, while open, last updated. */
+  changedAt: Date;
+  updatedAt: Date;
+  mergedAt: Date | null;
+  /** The tasks a pull request names, by number. An issue names none: only a pasted address links one. */
+  names: ReadonlyMap<number, TaskMention>;
+};
+
+type ApiItem = {
+  number?: unknown;
+  title?: unknown;
+  html_url?: unknown;
+  user?: { login?: unknown } | null;
+  state?: unknown;
+  draft?: unknown;
+  merged_at?: unknown;
+  closed_at?: unknown;
+  updated_at?: unknown;
+  body?: unknown;
+  head?: { ref?: unknown } | null;
+};
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+function time(value: unknown) {
+  const date = new Date(text(value));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Reads one of GitHub's pull requests or issues; null for anything else. `repo` is the repository's name, "owner/name". */
+export function readGithubRecord(value: unknown, kind: GithubItemKind, repo: string): GithubRecord | null {
+  const item = (value ?? {}) as ApiItem;
+  const updatedAt = time(item.updated_at);
+  if (typeof item.number !== "number" || !Number.isInteger(item.number) || typeof item.title !== "string" || !updatedAt) return null;
+  const mergedAt = kind === "PULL_REQUEST" ? time(item.merged_at) : null;
+  // GitHub calls a merged pull request closed, and a draft one open.
+  const state = mergedAt ? "MERGED" : item.state === "closed" ? "CLOSED" : kind === "PULL_REQUEST" && item.draft === true ? "DRAFT" : "OPEN";
+  return {
+    kind,
+    number: item.number,
+    url: safeGithubUrl(item.html_url, `${githubRepoUrl(repo)}/${kind === "ISSUE" ? "issues" : "pull"}/${item.number}`),
+    title: item.title,
+    author: text(item.user?.login) || null,
+    state,
+    changedAt: mergedAt ?? (state === "CLOSED" ? time(item.closed_at) : null) ?? updatedAt,
+    updatedAt,
+    mergedAt,
+    names: kind === "ISSUE" ? new Map() : tasksNamedBy({ branch: text(item.head?.ref), title: item.title, description: text(item.body) }),
+  };
+}
+
+export const isOpenOnGithub = (state: GithubItemState) => state === "OPEN" || state === "DRAFT";
+
+// ---- What a run changes ----------------------------------------------------------------------------------------------
+
+/** What a task's link says about its pull request or issue. */
+export type GithubLinkFields = Pick<GithubRecord, "kind" | "number" | "url" | "title" | "author" | "state" | "changedAt"> & {
+  /** Merging it finishes the task. */
+  closes: boolean;
+  /** Only a pasted address holds it to the task. */
+  pasted: boolean;
+};
+export type GithubLink = GithubLinkFields & { id: string; taskId: string };
+
+type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
+/** A task of the connected project. One in the Trash keeps its links current, but nothing moves it. */
+export type LinkableTask = { id: string; number: number; status: TaskStatus; trashed: boolean };
+
+export type GithubMove = { taskId: string; status: "IN_PROGRESS" | "DONE"; /** The pull request that moves it. */ pull: number; /** When it did. */ at: Date };
+
+export type GithubSyncRules = {
+  /** The project's two switches. */
+  startOnOpen: boolean;
+  finishOnMerge: boolean;
+  /** Pull requests merged before this were merged before the app was looking, and finish nothing. */
+  floor: Date | null;
+};
+
+export type GithubSyncPlan = {
+  create: Array<GithubLinkFields & { taskId: string }>;
+  update: Array<{ id: string; fields: GithubLinkFields }>;
+  remove: string[];
+  moves: GithubMove[];
+};
+
+const LINK_FIELDS = ["kind", "number", "url", "title", "author", "state", "closes", "pasted"] as const;
+
+const sameLink = (a: GithubLinkFields, b: GithubLinkFields) =>
+  LINK_FIELDS.every((field) => a[field] === b[field]) && a.changedAt.getTime() === b.changedAt.getTime();
+
+/**
+ * What GitHub's `records` change in a project: `tasks` are its own tasks that they name or are linked to, and `links` the
+ * ones it has to them. Nothing outside `tasks` can change, whatever a pull request says.
+ *
+ * - A task's links are what the pull requests say now, plus the pasted ones.
+ * - A task moves only when a pull request opens or merges between two runs, so whoever moves it back afterwards has the
+ *   last word. Open: To do becomes In progress. Merged, saying "Fixes AM-142": Done. "Part of AM-142" moves nothing.
+ */
+export function planGithubSync({
+  records,
+  tasks,
+  links,
+  rules,
+}: {
+  records: readonly GithubRecord[];
+  tasks: readonly LinkableTask[];
+  links: readonly GithubLink[];
+  rules: GithubSyncRules;
+}): GithubSyncPlan {
+  const plan: GithubSyncPlan = { create: [], update: [], remove: [], moves: [] };
+  const byNumber = new Map(tasks.map((task) => [task.number, task]));
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const statuses = new Map(tasks.map((task) => [task.id, task.status]));
+
+  // In the order things happened, so a task that one pull request starts and another finishes ends up done.
+  for (const record of [...records].sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime() || a.number - b.number)) {
+    const held = new Map(links.filter((link) => link.number === record.number).map((link) => [link.taskId, link]));
+    const wanted = new Map<LinkableTask, TaskMention | null>();
+    for (const [number, says] of record.names) {
+      const task = byNumber.get(number);
+      if (task) wanted.set(task, says);
+    }
+    for (const link of held.values()) {
+      const task = byId.get(link.taskId);
+      if (task && wanted.has(task)) continue;
+      if (task && link.pasted) wanted.set(task, null);
+      else plan.remove.push(link.id);
+    }
+
+    for (const [task, says] of wanted) {
+      const link = held.get(task.id);
+      const { kind, number, url, title, author, state, changedAt } = record;
+      const fields: GithubLinkFields = { kind, number, url, title, author, state, changedAt, closes: says === "closes", pasted: says === null };
+      if (!link) plan.create.push({ taskId: task.id, ...fields });
+      else if (!sameLink(link, fields)) plan.update.push({ id: link.id, fields });
+
+      if (kind !== "PULL_REQUEST" || task.trashed) continue;
+      const status = statuses.get(task.id);
+      const opened = isOpenOnGithub(state) && !(link && isOpenOnGithub(link.state));
+      const merged = record.mergedAt !== null && (link ? link.state !== "MERGED" : rules.floor !== null && record.mergedAt >= rules.floor);
+      let move: GithubMove | null = null;
+      if (opened && says !== "part-of" && status === "TODO" && rules.startOnOpen) move = { taskId: task.id, status: "IN_PROGRESS", pull: number, at: changedAt };
+      if (merged && says === "closes" && status !== "DONE" && rules.finishOnMerge) move = { taskId: task.id, status: "DONE", pull: number, at: changedAt };
+      if (!move) continue;
+      statuses.set(task.id, move.status);
+      plan.moves.push(move);
+    }
+  }
+  return plan;
+}
+
+/** What the task's history says a pull request's move came through: "marked it done via GitHub (PR #12)". */
+export function githubVia(pull: number) {
+  return `GitHub (PR #${pull})`;
+}

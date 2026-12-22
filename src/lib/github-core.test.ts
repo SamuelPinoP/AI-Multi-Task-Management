@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeGithubProblem, githubProblemFor, needsGithubReconnect, parseGithubRepo, summarizeGithubRepo, type GithubProblem } from "./github-core";
+import {
+  describeGithubProblem,
+  githubProblemFor,
+  needsGithubReconnect,
+  parseGithubItemUrl,
+  parseGithubRepo,
+  summarizeGithubRepo,
+  type GithubProblem,
+} from "./github-core";
 
 test("reads owner/name from what people paste", () => {
   assert.equal(parseGithubRepo("vercel/next.js"), "vercel/next.js");
@@ -27,6 +35,32 @@ test("refuses anything that isn't a GitHub repository", () => {
     42,
   ]) {
     assert.equal(parseGithubRepo(input), null, String(input));
+  }
+});
+
+test("reads a pull request's or an issue's address as people copy it", () => {
+  const pull = { repo: "acme/plans", kind: "PULL_REQUEST", number: 12 };
+  assert.deepEqual(parseGithubItemUrl("https://github.com/acme/plans/pull/12"), pull);
+  assert.deepEqual(parseGithubItemUrl("  https://github.com/acme/plans/pull/12/files#diff-1  "), pull);
+  assert.deepEqual(parseGithubItemUrl("github.com/acme/plans/pull/12?w=1"), pull);
+  assert.deepEqual(parseGithubItemUrl("https://www.github.com/acme/plans/issues/7#issuecomment-3"), { repo: "acme/plans", kind: "ISSUE", number: 7 });
+  for (const input of [
+    "",
+    "#12",
+    "acme/plans#12",
+    "https://github.com/acme/plans",
+    "https://github.com/acme/plans/pulls",
+    "https://github.com/acme/plans/pull/12x",
+    "https://github.com/acme/plans/pull/0",
+    "https://github.com/acme/plans/pull/1234567890",
+    "https://github.com/acme/../pull/12",
+    "https://gitlab.com/acme/plans/pull/12",
+    "https://github.com.example.com/acme/plans/pull/12",
+    "javascript:alert(1)//github.com/acme/plans/pull/12",
+    null,
+    12,
+  ]) {
+    assert.equal(parseGithubItemUrl(input), null, String(input));
   }
 });
 
