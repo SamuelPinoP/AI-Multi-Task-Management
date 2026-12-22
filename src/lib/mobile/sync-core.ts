@@ -105,9 +105,14 @@ export type SyncRequest = { account: string | null; cursor: string | null; chang
 
 const ITEM_ID = /^[A-Za-z0-9_-]{1,100}$/;
 /** The phone makes its new items' IDs: random UUIDs, which become the IDs of the rows here. */
-const NEW_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PHONE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The kinds with a trash. The app sends one deleted for good here back as a new item, under the ID it had (#750). */
+const GOES_BACK: readonly string[] = ["task", "note", "event"] satisfies SyncKind[];
 
 export const UNREADABLE = "AI Multi couldn't read this change. Updating the app may help.";
+
+/** An ID the phone made, which nobody else can guess. The others are AI Multi's own, which more people may know. */
+export const isPhoneId = (id: string) => PHONE_ID.test(id);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const optionalText = (value: unknown) => value === undefined || value === null || typeof value === "string";
@@ -156,13 +161,34 @@ function parseChange(change: Record<string, unknown>, kind: string, id: string):
   const deletedAt = change.deletedAt ?? null;
   const fields = change.fields ?? {};
   if ((version !== null && typeof version !== "string") || !isRecord(fields)) return { ok: false, kind, id, reason: UNREADABLE };
-  if (version === null && !NEW_ITEM_ID.test(id)) return { ok: false, kind, id, reason: UNREADABLE };
+  if (version === null && !isPhoneId(id) && !GOES_BACK.includes(kind)) return { ok: false, kind, id, reason: UNREADABLE };
   let deleted: Date | null = null;
   if (deletedAt !== null) {
     deleted = typeof deletedAt === "string" ? parseInstant(deletedAt) : null;
     if (!deleted) return { ok: false, kind, id, reason: UNREADABLE };
   }
   return { ok: true, change: { kind: kind as SyncKind, id, version, deletedAt: deleted, fields } };
+}
+
+/** What the database recorded of an item (SyncRecord): whose it was, and the project it was in. */
+export type ItemRecord = { itemId: string; userId: string | null; projectId: string | null };
+
+/**
+ * Which items deleted for good here this person may send back under the IDs AI Multi gave them (#750), by their records,
+ * oldest first: their own, and those of the projects they can open. Nobody else may: the answer would tell them whether
+ * the item is still there, and with its ID taken, its owner's phone can't send it back. Only an item's last record
+ * counts, the one of its deletion, since an earlier one can name a project the item had left by then. Not everything
+ * that goes with a deleted account is recorded, so its items stay gone: `owners` are the people who still have one.
+ */
+export function mayGoBack(
+  records: readonly ItemRecord[],
+  owners: ReadonlySet<string>,
+  { userId, projects }: { userId: string; projects: ReadonlySet<string> },
+): Set<string> {
+  const last = new Map(records.map((record) => [record.itemId, record]));
+  const mayHave = (record: ItemRecord) =>
+    record.userId === userId || (record.userId !== null && owners.has(record.userId) && record.projectId !== null && projects.has(record.projectId));
+  return new Set([...last.values()].filter(mayHave).map((record) => record.itemId));
 }
 
 /** A time as the API writes them (ISO 8601 in UTC), or null. */
