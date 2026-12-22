@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cleanUpWaitingFiles } from "@/lib/attachments/mailbox";
 import { cleanUpCalendarFeeds } from "@/lib/calendar-feed-store";
 import { runDailyCleanup } from "@/lib/daily-cleanup";
 import { prisma } from "@/lib/prisma";
@@ -25,8 +26,13 @@ export async function GET(request: Request) {
       console.error("calendar_feed_cleanup_failed", { error: error instanceof Error ? error.name : "UnknownError" });
       return null;
     });
-    console.log("daily_cleanup_done", { ...result, calendarFeeds });
-    return NextResponse.json({ ...result, calendarFeeds });
+    // Attached files that waited a week in the cloud for a device, or that nobody needs there any more (#743).
+    const waitingFiles = await cleanUpWaitingFiles().catch((error: unknown) => {
+      console.error("waiting_files_cleanup_failed", { error: error instanceof Error ? error.name : "UnknownError" });
+      return null;
+    });
+    console.log("daily_cleanup_done", { ...result, calendarFeeds, waitingFiles });
+    return NextResponse.json({ ...result, calendarFeeds, waitingFiles });
   } catch (error) {
     console.error("daily_cleanup_failed", { error: error instanceof Error ? error.message : "Unknown error" });
     return NextResponse.json({ error: "The daily cleanup failed." }, { status: 500 });

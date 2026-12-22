@@ -3,14 +3,17 @@ import test from "node:test";
 import {
   attachmentKind,
   attachmentTypeLabel,
-  attachmentUrls,
   canPreviewKind,
+  chatAttachmentUrls,
   extensionLabel,
   formatDuration,
+  formatFileSize,
   mediaGridLayout,
+  opensInTab,
   parseCsv,
+  shownType,
   textFormat,
-} from "./project-chat-attachment-display";
+} from "./display";
 
 test("detects the kind from the stored type or the extension", () => {
   assert.equal(attachmentKind("image/png", "shot.png"), "image");
@@ -88,7 +91,7 @@ test("gallery layout fills every row of the 6-column grid", () => {
 });
 
 test("builds encoded attachment URLs", () => {
-  assert.deepEqual(attachmentUrls("p 1", "a/2"), {
+  assert.deepEqual(chatAttachmentUrls("p 1", "a/2"), {
     view: "/api/projects/p%201/attachments/a%2F2/download",
     download: "/api/projects/p%201/attachments/a%2F2/download?download=1",
     preview: "/api/projects/p%201/attachments/a%2F2/preview",
@@ -106,4 +109,45 @@ test("parses CSV with quotes, escaped quotes and CRLF", () => {
     ["c", "d"],
   ]);
   assert.deepEqual(parseCsv("x"), [["x"]]);
+});
+
+test("sound files have a kind of their own", () => {
+  assert.equal(attachmentKind("audio/mpeg", "talk.mp3"), "audio");
+  assert.equal(attachmentKind("", "Recording.m4a"), "audio");
+  assert.equal(attachmentTypeLabel("audio", "talk.mp3"), "MP3 audio");
+  assert.equal(canPreviewKind("audio"), true);
+});
+
+test("sizes go up to gigabytes", () => {
+  assert.equal(formatFileSize(900), "900 B");
+  assert.equal(formatFileSize(1536), "1.5 KB");
+  assert.equal(formatFileSize(12.5 * 1024 * 1024), "12.5 MB");
+  assert.equal(formatFileSize(1024 ** 3), "1.0 GB");
+});
+
+test("a file is never shown with a type that can run a script", () => {
+  for (const [type, name] of [
+    ["text/html", "page.html"],
+    ["image/svg+xml", "logo.svg"],
+    ["application/xhtml+xml", "page.xhtml"],
+    ["text/xml", "feed.xml"],
+    ["application/javascript", "code.js"],
+    ["TEXT/HTML", "notes"],
+    ["", "page.htm"],
+    ["", "noextension"],
+  ]) {
+    const shown = shownType(type, name);
+    assert.equal(shown, "application/octet-stream", `${type} ${name}`);
+    assert.equal(opensInTab(shown), false, `${type} ${name}`);
+  }
+  // A page that says it's a picture is shown as a picture, which can't run anything either.
+  assert.equal(shownType("text/html", "page.png"), "image/png");
+});
+
+test("a file's own type is kept when it's safe, and its extension's fills in for a missing one", () => {
+  assert.equal(shownType("image/webp", "photo"), "image/webp");
+  assert.equal(shownType("", "Clip.MP4"), "video/mp4");
+  assert.equal(shownType("application/octet-stream", "report.pdf"), "application/pdf");
+  assert.equal(opensInTab(shownType("", "report.pdf")), true);
+  assert.equal(opensInTab(shownType("", "report.docx")), false);
 });

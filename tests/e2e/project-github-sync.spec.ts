@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { Pool } from "pg";
 import { loginToGithub } from "./github-app-stub";
 import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
@@ -175,8 +175,18 @@ test("the project's switches say what pull requests do, and whoever moves a task
   expect(refused.status()).toBe(403);
   await editor.context().close();
 
+  // Each is saved on its own: flipping the second counts while the first is still being saved.
+  const settings = `**/api/projects/${projectId}/github`;
+  const saves: Route[] = [];
+  await page.route(settings, (route) => void saves.push(route));
   await opened(page).click();
   await merged(page).click();
+  await expect.poll(() => saves.length, { message: "both are being saved" }).toBe(2);
+  for (const save of saves) {
+    await save.continue();
+    expect((await save.request().response())?.ok()).toBe(true);
+  }
+  await page.unroute(settings);
   for (const rule of [opened(page), merged(page)]) await expect(rule).not.toBeChecked();
   await page.reload();
   for (const rule of [opened(page), merged(page)]) await expect(rule).not.toBeChecked();

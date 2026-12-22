@@ -70,13 +70,14 @@ test("someone has teammates when they share a project with anyone", () => {
 // shared write functions, which send one), unless it's listed here with the reason nobody else sees its change.
 const NO_LIVE_HINTS: Record<string, string> = {
   "account/route.ts": "changes only the person's own account",
+  "attachments/[id]/file/route.ts": "stands in for the bucket in development; the check-in that follows sends the hint",
   "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from someone's own goal",
   "projects/[id]/attachments/uploads/route.ts": "only reserves an upload; the message that uses it sends the hint",
 };
 const SHARED_WRITES =
-  /\b(?:prisma|tx)\.(?:task|taskComment|taskLabel|taskLink|taskDependency|event|project|projectMember|projectSection|projectPhoto|projectComment|projectInvitation|directChat|directMessage|note|label)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
+  /\b(?:prisma|tx)\.(?:task|taskComment|taskLabel|taskLink|taskDependency|event|project|projectMember|projectSection|projectPhoto|projectComment|projectInvitation|directChat|directMessage|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
 /** An import of the shared write functions (not of their types only), whose follow-ups send the hint. */
-const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project)-writes|task-comments-server)";/m;
+const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project)-writes|task-comments-server|attachments\/(?:server|mailbox))";/m;
 
 test("every API route that changes what teammates see sends a live hint", () => {
   const root = path.join(process.cwd(), "src/app/api");

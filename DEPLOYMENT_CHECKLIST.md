@@ -183,10 +183,11 @@ In production, deployment validation requires an explicit default storage target
 
 1. Create a private S3 bucket with Block all public access enabled.
 2. Add bucket CORS for the exact deployed app origin so browser-direct presigned PUT uploads can succeed. Add `http://localhost:3000` only for local live testing.
-3. Create a dedicated IAM user or role that can only `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` under the configured project-chat prefix.
-4. Add the AWS environment variables above in Vercel, redeploy, then upload/download/delete one disposable video before using production data.
+3. Create a dedicated IAM user or role that can only `s3:PutObject`, `s3:GetObject`, and `s3:DeleteObject` under the configured project-chat prefix and `waiting-files/`.
+4. Add the lifecycle rule that deletes what's under `waiting-files/` after 7 days.
+5. Add the AWS environment variables above in Vercel, redeploy, then upload/download/delete one disposable video before using production data.
 
-See `docs/aws-s3-storage.md` for the exact CORS and IAM policy examples.
+See `docs/aws-s3-storage.md` for the exact CORS, IAM policy and lifecycle rule.
 
 ## Troubleshooting
 

@@ -82,6 +82,12 @@ export default function PrivacyPage() {
           upload, and the email addresses of people you invite to a project.
         </p>
         <p>
+          <strong>Files on notes and tasks.</strong> A file you attach to a note or a task is kept in the browsers of
+          everyone who can see it, not on AI Multi&apos;s servers. To reach them it waits in cloud storage until each
+          browser that is signed in has it, for 7 days at most. AI Multi keeps its name, type, size and SHA-256
+          fingerprint, a preview of a few kilobytes, and which signed-in browsers have it.
+        </p>
+        <p>
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
           fingerprint of its secret. Other cookies and your browser&apos;s local storage remember your time zone, theme,
           accent color, text size, how you left the sidebar, chats and calendar, and whether this browser has signed in to
@@ -215,7 +221,9 @@ export default function PrivacyPage() {
         <ul className={legalListClass}>
           <li>
             <strong>People you work with.</strong> Members of a project you share see your name, email address and what you
-            add to that project. People you invite get an email with your name and the project&apos;s name.
+            add to that project, and the files you attach to its notes and tasks are copied to their browsers. AI Multi
+            deletes those copies when someone leaves the project, but not one they saved somewhere else. People you invite
+            get an email with your name and the project&apos;s name.
           </li>
           <li>
             <strong>Your calendar link.</strong> If you make a calendar subscription link, anyone with that link can see your
@@ -230,7 +238,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Service providers</strong> that process data for AI Multi, under their own privacy terms: Vercel hosts
-            the app and counts visits (Web Analytics); Neon holds the database; Cloudflare R2 stores uploaded files, the calendar copies behind calendar links, and database backups;
+            the app and counts visits (Web Analytics); Neon holds the database; Cloudflare R2 stores the files in project chats, those on notes and tasks while they wait for
+            people&apos;s browsers, the calendar copies behind calendar links, and database backups;
             Cloudflare Workers keeps a connection to your open pages so they show a teammate&apos;s changes within seconds,
             passing on only which kind of thing changed and the IDs of the project and people concerned, never its content; Google sends email
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
@@ -255,6 +264,11 @@ export default function PrivacyPage() {
         <ul className={legalListClass}>
           <li>Your account and what you create: until you delete them or ask for your account to be deleted.</li>
           <li>Items you delete wait in Trash until you empty it or delete them for good.</li>
+          <li>
+            Files on notes and tasks: in cloud storage until every browser that needs them has them, 7 days at most. In a
+            browser: until the file or its note or task is deleted for good, you can no longer see it, you remove it there,
+            or you log out there.
+          </li>
           <li>Guest workspaces: deleted 30 days after their last use.</li>
           <li>Sign-in sessions: they end 30 days after their last use, and a year after signing in at the latest.</li>
           <li>Sign-in history: a year.</li>

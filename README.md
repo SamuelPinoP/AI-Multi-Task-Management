@@ -18,6 +18,7 @@ More in [Screenshots](#screenshots).
 - Project-specific Kanban boards for organizing tasks by status
 - Project collaboration with invitations and Owner, Admin and Editor roles enforced server-side: everyone edits, admins invite, remove and promote members, and only the owner dismisses or removes an admin
 - Project chat with file attachments using local, Vercel Blob, or private AWS S3 storage
+- Attachments on notes and tasks, picked, dropped or pasted, that are on every device of everyone who can see them before they open them
 - A sidebar where each project opens to its Overview, Board and Chat, with unread chat counts
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
@@ -483,6 +484,70 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
   - A message costs the server about 10 to 20 ms of CPU, measured with the fake
     model on a local production build: the model's wait is the rest.
 
+## Attachments
+
+Photos, videos and other files go on notes and tasks (#743): picked, dropped, or
+pasted anywhere on the page. A file reaches every device of everyone who can see
+the note or task before they open it, and stays on those devices. The cloud only
+passes it on.
+
+1. **Adding.** The device keeps the file in its own storage, works out its
+   SHA-256 and a preview of a few KB, and tells AI Multi
+   (`POST /api/attachments`). If another device needs the file, the answer has a
+   link to upload it straight to the R2 bucket, signed for that one file and a
+   few minutes, so the bytes never pass through Vercel.
+2. **Arriving.** Every other device downloads it the same way, and keeps it only
+   if its SHA-256 matches: within seconds where AI Multi is open and the project
+   is shared (see "Live updates" below), otherwise the next time AI Multi is
+   opened there. A phone leaves videos for Wi-Fi, or for a tap.
+3. **Leaving the cloud.** A file is deleted from R2 as soon as every device has
+   it. After 7 days it goes anyway: the daily cleanup deletes it, and a lifecycle
+   rule on the bucket ([how to add it](docs/aws-s3-storage.md#attached-files-on-their-way))
+   deletes whatever a bug leaves behind.
+4. **Later.** A device that needs a file R2 no longer has, such as a new
+   member's, asks for it when the note or task is opened there, and a device that
+   has it sends it again the same way: one of the person's own first, then the
+   other members'. Until then the preview shows, with "Waiting for a device that
+   has this file". When no device has it any more, it says so.
+
+**Who gets a file:** a project's owner and members, or only its own person when
+the note or task is in no project. Everyone who can edit the note or task can add
+files to it and delete them; guests can't add any. Someone who leaves a project
+gets no more links to its files, and their devices delete their copies the next
+time they check in. **Delete** deletes an attachment from every device; **Remove
+from this device** deletes one copy, and asks first when it's the last.
+
+**A device** is a browser that's signed in: a `Device` goes with its `Session`.
+Logging out deletes its files, and warns first when some are nowhere else yet. A
+session that ends by itself leaves them there for when its person logs in again.
+Browsers can clear a site's storage on their own (Safari does after 7 days of
+browsing without a visit, unless AI Multi is installed), so a device says each
+time which files it really has, and one it lost comes again when it's opened. The
+Android app doesn't keep attachments yet.
+
+**The check-in,** `POST /api/attachments/device`, is all a device asks to keep its
+files right: it says which files it has and what it sent, wants, removed or
+couldn't use, and is told what to download, send and delete (`CheckIn` and
+`CheckInAnswer` in `src/lib/attachments/core.ts`). Every step can be repeated, so a
+lost answer or a closed tab is made good by the next check-in. A browser checks in
+when the files' version, which comes with the sidebar's counts, isn't the one its
+last check-in answered, so a page with nothing new asks nothing.
+
+**Limits:** the project chat's types and sizes (videos up to 100 MB, other files
+up to 10 MB), and 20 files on a note or task. What waits in R2 counts toward the
+8 GB that chat files share (`PROJECT_CHAT_S3_QUOTA_BYTES`), and each person can
+have 500 MB waiting at once (`PROJECT_CHAT_USER_QUOTA_BYTES`), apart from their
+chat files. When there's no room, a file stays on the device that added it, which
+sends it once there is.
+
+**On something else,** such as a comment or an event, attachments use these same
+parts: `src/lib/attachments/items.ts` lists what a new kind of item needs, and
+`<Attachments>` (`src/components/attachments/attachments.tsx`) brings the rest.
+
+Without a bucket, as in development and the e2e tests, files wait in a temporary
+folder that the app serves itself. On a Vercel preview with its own database they
+have nowhere to wait, so they stay on the device that added them.
+
 ## Project chat attachment storage
 
 Route uploads with `PROJECT_CHAT_DEFAULT_STORAGE_PROVIDER` and
@@ -536,8 +601,9 @@ Pago Pago (UTC-11), New York, Kolkata (UTC+5:30) and Kiritimati (UTC+14), so
 date code that only works in UTC fails here too. CI runs both.
 
 `npm run test:storage` runs Node tests for project-chat attachment validation,
-provider selection, S3 upload planning, provider-aware downloads/deletes, and
-failure cleanup. These tests mock storage behavior and do not contact AWS.
+provider selection, S3 upload planning, provider-aware downloads/deletes,
+failure cleanup, and the links attached files are sent and fetched with. These
+tests mock storage behavior and do not contact AWS.
 
 `npm run test:e2e` starts a local Next.js dev server on port `3100` by default
 and runs Playwright browser tests against it. The E2E runner forces
@@ -708,7 +774,8 @@ logins per account per 15 minutes, whether its email or its username was typed
 (a successful login clears the account count), 5 sign-ups and 5 password reset requests per network per hour, 3 reset
 requests per account per hour, 10 reset submissions per network per 15
 minutes, 10 guest workspaces per network per hour, 30 invitations per user per
-hour, 60 upload requests per user per 10 minutes, 120 direct messages per user per 10 minutes and 20
+hour, 60 upload requests per user per 10 minutes, 120 direct messages per user per 10 minutes, 200 files
+attached to notes and tasks and 600 check-ins of a user's devices per 10 minutes, and 20
 returns from GitHub to connect a repository per user per 10 minutes. Forms show "Too many …
 Try again in N minutes"; API routes answer 429 with a `Retry-After` header.
 The client IP is the first `x-forwarded-for` entry, which Vercel overwrites;
@@ -737,8 +804,9 @@ webpack builds ship the same file. `src/components/pwa.tsx` registers it in
 production builds only. It keeps a copy of each page you open and of the data
 those pages load (tasks, notes, events, projects, goals), and offline it
 serves those copies with an "offline" notice. Saving, signing in, uploads and
-attachment downloads always go to the network. Saved copies are deleted when
-you log out or open a signed-out page. Icons are drawn by
+downloads of chat attachments always go to the network; files on notes and tasks
+open offline too, from the browser's own copies (see "Attachments" above). Saved
+pages are deleted when you log out or open a signed-out page. Icons are drawn by
 `node scripts/generate-app-icons.mjs`. Playwright blocks the service worker
 except in `tests/e2e/pwa.spec.ts`, which runs against a production build.
 
@@ -875,7 +943,10 @@ connect (see "GitHub links" above) are left out; they're
 short-lived and useless after a restore. So are the Android app's records of
 what changed (#688): a restore makes every phone read everything again at its
 next sync, and drop what the backup doesn't have; and where its push messages
-go (#689), which each phone sends again with its next sync. A second call within 20
+go (#689), which each phone sends again with its next sync; and which devices keep
+attached files (#743), which each says again at its next check-in. The files
+themselves are on people's devices, so a backup holds only their names and
+previews. A second call within 20
 hours does nothing, so the route is safe to leave public; set `CRON_SECRET` in
 Vercel to require it anyway. Locally the backups go to `./backups/` (ignored by
 git).
@@ -911,6 +982,8 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
   One that still holds only its sample goes sooner, when its browser logs in to
   an account (#544);
 - chat uploads that expired without being attached, with their stored files;
+- attached files that wait in R2 with no device left that needs them, or since
+  almost 7 days ago, and those whose attachment is gone (see "Attachments" above);
 - the repositories someone could connect, an hour after GitHub listed them (see
   "GitHub links" above);
 - hourly email counts older than 35 days (see "Free-tier usage" below);
@@ -1024,7 +1097,8 @@ e2e tests use a stand-in that speaks the same protocol
 ## Free-tier usage
 
 The app runs on free plans, so `/usage` shows how close it is to each limit:
-chat attachments against the app's own R2 cap, everything in R2 (attachments
+attachments (the chats' files, and those of notes and tasks on their way to
+people's devices) against the app's own R2 cap, everything in R2 (attachments
 plus the database backups, from one list request) against R2's free 10 GB, the
 database's size against Neon Free's storage, and emails sent in the last 24
 hours against the email provider's daily limit (`EmailHourlyCount`, written by

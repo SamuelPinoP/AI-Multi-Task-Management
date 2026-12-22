@@ -14,9 +14,10 @@
  * - `/notes?openNote=<id>&focus=title|content` opens a note directly.
  */
 
-import { ListPlus, Maximize2, Minimize2, Search, Trash2 } from "lucide-react";
+import { ListPlus, Maximize2, Minimize2, Paperclip, Search, Trash2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Attachments } from "@/components/attachments/attachments";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { QUICK_ADD_INPUT_ID, QuickAdd } from "@/components/home/quick-add";
 import { NoteLinksPanel } from "@/components/notes/note-links-panel";
@@ -24,6 +25,7 @@ import { SessionEndedText } from "@/components/session-ended-text";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toaster";
+import type { AttachmentView } from "@/lib/attachments/core";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/home-summary";
 import { dropDraft, keepDraft, readDraft } from "@/lib/local-drafts";
@@ -43,6 +45,8 @@ type Note = {
   updatedAt: string;
   projectId: string | null;
   project: Project | null;
+  /** The list of notes brings them (#743); the answer to a change of the note's text doesn't. */
+  attachments?: AttachmentView[];
 };
 
 type FocusTarget = "title" | "content";
@@ -172,7 +176,8 @@ export default function NotesPage() {
   }, []);
 
   // Notes changed on another device show up on coming back. The note open in the
-  // editor keeps the copy here, so a refresh never undoes what was just typed.
+  // editor keeps the copy here, so a refresh never undoes what was just typed, and
+  // takes only the files attached to it since.
   useRefreshOnReturn(() => {
     void fetchProjects();
     void (async () => {
@@ -181,7 +186,10 @@ export default function NotesPage() {
         if (!response.ok) return;
         const fresh = (await response.json()) as Note[];
         setNotes((current) =>
-          fresh.map((note) => (note.id === editingNoteId ? (current.find((item) => item.id === note.id) ?? note) : note)),
+          fresh.map((note) => {
+            const open = note.id === editingNoteId && current.find((item) => item.id === note.id);
+            return open ? { ...open, attachments: note.attachments } : note;
+          }),
         );
       } catch {
         // Offline or a hiccup: keep the list; the next return tries again.
@@ -326,8 +334,8 @@ export default function NotesPage() {
         current.map((note) =>
           note.id === noteId
             ? latest.noteId === noteId
-              ? { ...updated, title: latest.title, content: latest.content, projectId: latest.projectId || null }
-              : updated
+              ? { ...updated, title: latest.title, content: latest.content, projectId: latest.projectId || null, attachments: note.attachments }
+              : { ...updated, attachments: note.attachments }
             : note,
         ),
       );
@@ -567,6 +575,13 @@ export default function NotesPage() {
                     ) : null}
                     {/* Typed here, never saved (#619): opening the note brings it back. */}
                     {note.id !== editingNoteId && note.id !== savingNoteId && unsavedCopy(note) ? <span className="font-semibold text-warning">Unsaved changes</span> : null}
+                    {note.attachments?.length ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Paperclip aria-hidden="true" className="h-3 w-3" />
+                        {note.attachments.length}
+                        <span className="sr-only"> attachment{note.attachments.length === 1 ? "" : "s"}</span>
+                      </span>
+                    ) : null}
                     <span>Edited {relativeTime(new Date(note.updatedAt), realNow) === "now" ? "just now" : `${relativeTime(new Date(note.updatedAt), realNow)} ago`}</span>
                   </span>
                 </div>
@@ -692,6 +707,20 @@ export default function NotesPage() {
             </button>
             {activeNote ? <span className="ml-auto">Last updated {new Date(activeNote.updatedAt).toLocaleString()}</span> : null}
           </div>
+          {activeNote ? (
+            <div className="border-t border-line pt-3">
+              <Attachments
+                key={activeNote.id}
+                heading="h3"
+                parent={{ kind: "note", id: activeNote.id }}
+                attachments={activeNote.attachments ?? []}
+                canAdd
+                onChange={(change) =>
+                  setNotes((current) => current.map((note) => (note.id === activeNote.id ? { ...note, attachments: change(note.attachments ?? []) } : note)))
+                }
+              />
+            </div>
+          ) : null}
           {activeNote ? (
             <NoteLinksPanel
               noteId={activeNote.id}

@@ -6,12 +6,12 @@ import { AiDockSlot } from "@/components/ai/ai-dock";
 import { useChatSearch } from "@/components/chats/chat-search";
 import { ChatSearchPanel, Highlighted } from "@/components/chats/chat-search-panel";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { AttachmentGallery, ComposerAttachmentTray } from "@/components/project-chat-attachments";
-import { pageUserHeadersFor } from "@/components/session-watch";
+import { ComposerAttachmentTray, MessageAttachments } from "@/components/project-chat-files";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { keepToastsAbove } from "@/components/ui/toaster";
 import { useUserTimeZone } from "@/components/user-time-zone";
+import { formatFileSize } from "@/lib/attachments/display";
 import {
   chatVersionOf,
   createChatChecks,
@@ -23,7 +23,8 @@ import { searchChat } from "@/lib/chat-search";
 import { formatUnreadCount } from "@/lib/chats";
 import { cn } from "@/lib/cn";
 import { useLiveConnected } from "@/lib/live-updates";
-import { formatFileSize } from "@/lib/project-chat-attachment-display";
+import { ACCEPTED_FILE_TYPES, attachmentSizeLimit, MAX_FILES_PER_MESSAGE } from "@/lib/project-chat-attachment-validation";
+import { sendWithProgress } from "@/lib/send-with-progress";
 import { sendsChatMessage } from "@/lib/shortcuts";
 import { isPageIdle, onReturnRefresh } from "@/lib/use-page-activity";
 import { formatInstant } from "@/lib/user-time";
@@ -73,12 +74,6 @@ type AttachmentUploadPlan =
       expiresAt: string;
     };
 
-const MAX_FILES_PER_MESSAGE = 5;
-const STANDARD_FILE_SIZE_LIMIT = 10 * 1024 * 1024;
-const VIDEO_FILE_SIZE_LIMIT = 100 * 1024 * 1024;
-const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
-const ACCEPTED_FILE_TYPES =
-  ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.png,.jpg,.jpeg,.gif,.webp,.mp4,.mov,.webm,.m4v,.zip";
 // The message box grows with its text, like WhatsApp's (GrowingTextarea): up to 6 lines on a phone
 // and 10 on wider screens, never past 40% of the screen's height, then it scrolls. Phones get 16px
 // text, so iOS doesn't zoom in when the box is tapped. One line is as tall as the round buttons
@@ -106,53 +101,6 @@ function scrollMessageIntoThread(thread: HTMLElement | null, id: string, smooth:
   const offset = element.getBoundingClientRect().top - thread.getBoundingClientRect().top;
   const top = thread.scrollTop + offset - Math.max(16, (thread.clientHeight - element.offsetHeight) / 2);
   thread.scrollTo({ top: Math.max(0, top), behavior: smooth && !prefersReducedMotion() ? "smooth" : "auto" });
-}
-
-function getFileExtension(fileName: string) {
-  const dotIndex = fileName.lastIndexOf(".");
-  return dotIndex >= 0 ? fileName.slice(dotIndex).toLowerCase() : "";
-}
-
-function isVideoFile(file: File) {
-  return (
-    file.type.startsWith("video/") ||
-    VIDEO_EXTENSIONS.has(getFileExtension(file.name))
-  );
-}
-
-function fileSizeLimit(file: File) {
-  return isVideoFile(file) ? VIDEO_FILE_SIZE_LIMIT : STANDARD_FILE_SIZE_LIMIT;
-}
-
-/** Like fetch, but reports upload progress, which fetch can't. */
-function sendWithProgress(
-  url: string,
-  init: { method: string; headers?: Record<string, string>; body: XMLHttpRequestBodyInit },
-  onProgress: (fraction: number) => void,
-) {
-  return new Promise<Response>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(init.method, url);
-    // To this site's API it says who the page was made for, as fetch does (#611); storage gets only its own headers.
-    for (const [name, value] of Object.entries({ ...init.headers, ...pageUserHeadersFor(url) })) {
-      xhr.setRequestHeader(name, value);
-    }
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      const hasBody = ![204, 205, 304].includes(xhr.status);
-      resolve(
-        new Response(hasBody ? xhr.responseText : null, {
-          status: xhr.status,
-          headers: { "Content-Type": xhr.getResponseHeader("Content-Type") || "text/plain" },
-        }),
-      );
-    };
-    xhr.onerror = () => reject(new Error("The upload was interrupted. Check your connection and try again."));
-    xhr.onabort = () => reject(new Error("The upload was cancelled."));
-    xhr.send(init.body);
-  });
 }
 
 function isEdited(comment: ProjectComment) {
@@ -447,10 +395,10 @@ export function ProjectChatWorkspace({
       return;
     }
 
-    const oversized = nextFiles.find((file) => file.size > fileSizeLimit(file));
+    const oversized = nextFiles.find((file) => file.size > attachmentSizeLimit(file));
     if (oversized) {
       setError(
-        `${oversized.name} is ${formatFileSize(oversized.size)} and exceeds the ${formatFileSize(fileSizeLimit(oversized))} limit for this file type.`,
+        `${oversized.name} is ${formatFileSize(oversized.size)} and exceeds the ${formatFileSize(attachmentSizeLimit(oversized))} limit for this file type.`,
       );
       return;
     }
@@ -1117,7 +1065,7 @@ export function ProjectChatWorkspace({
                       </p>
                     ) : null}
                     {comment.attachments.length > 0 ? (
-                      <AttachmentGallery
+                      <MessageAttachments
                         projectId={projectId ?? ""}
                         attachments={
                           isPending

@@ -1,4 +1,6 @@
-import path from "path";
+// Which files can be attached, how big they can be and what they're called. The project chat, notes and tasks (#743) share
+// these rules, and so do the browser and the server, so this file has no Node or browser-only APIs.
+import { fileExtension, shownType } from "@/lib/attachments/display";
 
 export const STANDARD_FILE_SIZE_LIMIT = 10 * 1024 * 1024;
 export const VIDEO_FILE_SIZE_LIMIT = 100 * 1024 * 1024;
@@ -12,33 +14,12 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
 
-const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
-  ".csv": "text/csv",
-  ".doc": "application/msword",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".gif": "image/gif",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".jpeg": "image/jpeg",
-  ".jpg": "image/jpeg",
-  ".json": "application/json",
-  ".m4v": "video/x-m4v",
-  ".mov": "video/quicktime",
-  ".mp4": "video/mp4",
-  ".pdf": "application/pdf",
-  ".ppt": "application/vnd.ms-powerpoint",
-  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".png": "image/png",
-  ".txt": "text/plain",
-  ".webm": "video/webm",
-  ".webp": "image/webp",
-  ".zip": "application/zip",
-};
+/** For a file picker's `accept`. With it, an iPhone turns its photos into JPEGs as they're picked. */
+export const ACCEPTED_FILE_TYPES = [...ALLOWED_EXTENSIONS].join(",");
 
 export function sanitizeAttachmentName(name: string) {
   return (
-    path
-      .basename(name)
+    (name.split("/").pop() ?? "")
       .replace(/[\u0000-\u001f\u007f]/g, "")
       .replace(/[^\p{L}\p{N}._()\- ]/gu, "-")
       .trim()
@@ -47,13 +28,12 @@ export function sanitizeAttachmentName(name: string) {
 }
 
 export function isVideoAttachment(file: Pick<File, "name" | "type">) {
-  return VIDEO_EXTENSIONS.has(path.extname(file.name).toLowerCase());
+  return VIDEO_EXTENSIONS.has(fileExtension(file.name));
 }
 
 /** Derive a safe server-trusted content type from the validated extension. */
 export function attachmentContentType(file: Pick<File, "name">) {
-  return CONTENT_TYPES_BY_EXTENSION[path.extname(file.name).toLowerCase()] ||
-    "application/octet-stream";
+  return shownType("", file.name);
 }
 
 export function attachmentSizeLimit(file: Pick<File, "name" | "type">) {
@@ -65,11 +45,11 @@ export type AttachmentValidationError = "invalid-type" | "unsafe-name" | "too-la
 export function validateProjectChatAttachment(
   file: Pick<File, "name" | "type" | "size">,
 ): AttachmentValidationError | null {
-  if (!file.name || file.name !== path.basename(file.name) || /[\u0000-\u001f\u007f]/.test(file.name)) {
+  if (!file.name || file.name.includes("/") || /[\u0000-\u001f\u007f]/.test(file.name)) {
     return "unsafe-name";
   }
 
-  const extension = path.extname(file.name).toLowerCase();
+  const extension = fileExtension(file.name);
   if (!extension || !ALLOWED_EXTENSIONS.has(extension)) return "invalid-type";
   if (file.size > attachmentSizeLimit(file)) return "too-large";
   return null;

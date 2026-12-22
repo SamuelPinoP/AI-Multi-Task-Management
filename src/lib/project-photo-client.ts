@@ -14,7 +14,8 @@ export class ProjectPhotoError extends Error {}
 
 type DecodedImage = { source: CanvasImageSource; width: number; height: number; close: () => void };
 
-async function decode(file: Blob): Promise<DecodedImage> {
+/** A picture ready to be drawn on a canvas. Attached photos' previews use it too (#743). */
+export async function decodeImage(file: Blob): Promise<DecodedImage> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
@@ -34,8 +35,11 @@ async function decode(file: Blob): Promise<DecodedImage> {
   }
 }
 
-function canvasBlob(canvas: HTMLCanvasElement, type: string) {
-  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.86));
+/** What's drawn on a canvas, as WebP where the browser can write it and JPEG elsewhere, or null when it can write neither. */
+export async function compactPicture(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  const write = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+  const webp = await write("image/webp");
+  return webp?.type === "image/webp" ? webp : write("image/jpeg");
 }
 
 /**
@@ -48,7 +52,7 @@ export async function prepareProjectPhoto(file: File): Promise<Blob> {
 
   let image: DecodedImage;
   try {
-    image = await decode(file);
+    image = await decodeImage(file);
   } catch {
     throw new ProjectPhotoError(UNREADABLE);
   }
@@ -67,8 +71,7 @@ export async function prepareProjectPhoto(file: File): Promise<Blob> {
     context.imageSmoothingQuality = "high";
     context.drawImage(image.source, sx, sy, side, side, 0, 0, size, size);
 
-    const webp = await canvasBlob(canvas, "image/webp");
-    const blob = webp?.type === "image/webp" ? webp : await canvasBlob(canvas, "image/jpeg");
+    const blob = await compactPicture(canvas, 0.86);
     if (!blob) throw new ProjectPhotoError("This browser can't prepare photos. Try another one.");
     return blob;
   } finally {

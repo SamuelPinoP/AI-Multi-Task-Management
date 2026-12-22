@@ -1,0 +1,62 @@
+// What the app does about attached files on every page (#743): gets them here before anyone opens what they're attached
+// to, and loses none unasked when their person logs out. The code that does it loads only when there's something to do.
+import { useEffect } from "react";
+import { currentConnection, videosMayComeNow } from "@/lib/attachments/connection";
+import { checkInDueIn, lastCheckIn } from "@/lib/attachments/last-check-in";
+
+/** Logging out waits no longer than this for a stuck storage or a slow connection. */
+const LOG_OUT_WAITS_MS = 5_000;
+
+const load = () => import("@/lib/attachments/client");
+const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+
+/** Mounted by the app shell. `version` is what the sidebar's counts say about the files (`WorkspaceNav.files`). */
+export function useFilesOnEveryPage(version: string) {
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(timer);
+      const due = checkInDueIn(version, lastCheckIn(), Date.now(), videosMayComeNow());
+      if (due !== null) timer = setTimeout(() => void load().then(({ catchUp }) => catchUp(version)), due);
+    };
+    look();
+    // A phone that finds Wi-Fi can get its videos.
+    const connection = currentConnection() as EventTarget | undefined;
+    connection?.addEventListener?.("change", look);
+    return () => {
+      clearTimeout(timer);
+      connection?.removeEventListener?.("change", look);
+    };
+  }, [version]);
+}
+
+/**
+ * What to ask before logging out, or null when nothing would be lost: logging out takes the account's files out of this
+ * browser, and some may be nowhere else yet.
+ */
+export async function lostOnLogOut(): Promise<string | null> {
+  if (lastCheckIn().files === 0) return null;
+  const onlyHere = load()
+    .then(({ filesOnlyHere }) => filesOnlyHere())
+    .catch(() => null);
+  return lostOnLogOutText(await Promise.race([onlyHere, after(LOG_OUT_WAITS_MS, null)]));
+}
+
+/** `onlyHere` are the files no other device has, or null when AI Multi couldn't say. */
+export function lostOnLogOutText(onlyHere: readonly { name: string }[] | null) {
+  if (!onlyHere) return "Logging out deletes the attached files kept in this browser, and AI Multi couldn't check which of them another device has.";
+  if (onlyHere.length === 0) return null;
+  const names = onlyHere.slice(0, 3).map(({ name }) => `“${name}”`);
+  if (onlyHere.length > 3) names.push(`${onlyHere.length - 3} more`);
+  const listed = new Intl.ListFormat("en").format(names);
+  return `Logging out deletes the attached files kept in this browser. No other device has ${listed} yet, so ${onlyHere.length === 1 ? "it's" : "they're"} gone for good, for everyone.`;
+}
+
+/** Takes the account's files out of this browser, before its session ends. */
+export async function dropAccountFiles() {
+  if (lastCheckIn().files === 0) return;
+  const dropped = load()
+    .then(({ removeAllFromDevice }) => removeAllFromDevice())
+    .catch(() => undefined);
+  await Promise.race([dropped, after(LOG_OUT_WAITS_MS, undefined)]);
+}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { ATTACHMENT_PARENTS } from "./attachments/core";
 import { refreshesOnEveryReturn, STAMP_SKIPPED, STAMP_TABLES } from "./workspace-stamp-core";
 
 // A page someone comes back to refreshes only when the workspace stamp changed. A table the stamp doesn't read
@@ -23,6 +24,10 @@ test("every table is either read by the workspace stamp or skipped with a reason
 
 test("the stamp's query reads every table it lists", () => {
   for (const table of STAMP_TABLES) assert.ok(stampQuery.includes(`FROM "${table}"`), `the query doesn't read "${table}"`);
+});
+
+test("a file attached to any kind of item moves the stamp", () => {
+  for (const kind of ATTACHMENT_PARENTS) assert.match(stampQuery, new RegExp(`FROM "Attachment" WHERE .*"${kind}Id" IN`), `the query doesn't read the files on a ${kind}`);
 });
 
 test("only the pages that show every account's data refresh on each return", () => {

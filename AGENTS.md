@@ -19,10 +19,11 @@ Claude Code loads the guide for a folder (`tests/`, `prisma/`, `src/`, `src/lib/
 
 ## Rules
 
+- **AI agents print no text while they work.** No plan, progress note, finding or explanation before, between or after steps, not even one line. The only text is the summary at the [end](#end-of-a-session), and only what's necessary in it: what blocks you and what you need to ask go there too.
 - Work the way a strong team would: the repository is public, so follow common industry practice and never put secrets or personal data in it.
 - Free tiers only; only the owner runs live AI evaluations.
 - Never sign in or create data on production.
-- Never ask for a key, token or password. When work needs one, or anything else only the owner can give (an account, a dashboard setting, a decision), say so in one line and carry on with what isn't blocked.
+- Never ask for a key, token or password. When work needs one, or anything else only the owner can give (an account, a dashboard setting, a decision), carry on with what isn't blocked and say so in one line of the summary.
 - Ask the owner before a new dependency, a behavior change, a non-additive migration, touching production data or spending money.
 - Prove a bug with a failing test before fixing it. Fix causes; never weaken a test. Don't poll CI.
 
@@ -35,7 +36,6 @@ Every step resends the whole conversation, so the number of steps and their size
 - Batch commands that don't depend on each other into one step.
 - Take screenshots only to prove a visual change, and look at each one once.
 - Before the end, run only the specs you touch; run `npm run evidence` once, on the final commit, and again only if the code changes after it.
-- Skip running commentary: tell the owner what blocks you, and the rest in the end-of-session summary.
 - One issue per session, started fresh: after a long pause, start a new session that links to the PR instead of resuming. Start build sessions at high effort, keep max for hard design or debugging, and run one big session at a time.
 
 ## Issues
@@ -110,7 +110,7 @@ The steps a person takes in the app to see that the PR works, each with what it 
 
 ## End of a session
 
-An AI agent ends every session with a short summary for the owner:
+An AI agent ends its work with one short summary for the owner, the only text it prints:
 
 - What changed, with the PR link.
 - What's next.

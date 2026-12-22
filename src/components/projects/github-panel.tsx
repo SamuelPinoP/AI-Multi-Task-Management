@@ -168,7 +168,8 @@ export function GithubPanel({
   const [opening, setOpening] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState(canConnect ? describeGithubArrival(arrival) : "");
-  const [savingRule, setSavingRule] = useState(false);
+  /** Whether each switch is being saved. One for each: flipping a switch counts while the other is still being saved. */
+  const [savingRules, setSavingRules] = useState<Partial<Record<keyof Rules, boolean>>>({});
   const [syncing, setSyncing] = useState(false);
   const [syncNote, setSyncNote] = useState("");
   const section = useRef<HTMLElement>(null);
@@ -262,17 +263,20 @@ export function GithubPanel({
   }
 
   async function changeRule(name: keyof Rules) {
-    if (savingRule) return;
+    if (savingRules[name]) return;
     const on = !rules[name];
-    setSavingRule(true);
-    setRules({ ...rules, [name]: on });
+    // Only this switch: the other may have been flipped since, which the answer can't know yet.
+    const show = (value: boolean) => setRules((current) => ({ ...current, [name]: value }));
+    const setSaving = (saving: boolean) => setSavingRules((current) => ({ ...current, [name]: saving }));
+    setSaving(true);
+    show(on);
     const result = await changeGithub<Rules>(endpoint, "PATCH", { [name]: on }, "Couldn't save the setting. Try again.");
-    setSavingRule(false);
+    setSaving(false);
     if (result && "answer" in result) {
-      setRules(result.answer);
+      show(result.answer[name]);
       return;
     }
-    setRules((current) => ({ ...current, [name]: !on }));
+    show(!on);
     if (result) toast.error(result.error);
   }
 

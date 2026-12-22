@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { accountMenuButton, continueAsGuest, expectHome, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
+import { accountMenuButton, continueAsGuest, expectHome, pressToOpen, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
 
 /*
  * The guest's log-in pop-up (#543): in a guest workspace, Log in opens over the page, like Sign up,
@@ -155,8 +155,8 @@ test("Log in works from the keyboard alone, and Esc goes back to where it opened
   await continueAsGuest(page);
   const open = page.getByRole("region", { name: "Guest workspace" }).getByRole("button", { name: "Log in", exact: true });
   await open.focus();
-  await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Log in to AI Multi" });
+  await pressToOpen(page, "Enter", dialog);
   await expect(dialog.getByRole("button", { name: "Continue with Google" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

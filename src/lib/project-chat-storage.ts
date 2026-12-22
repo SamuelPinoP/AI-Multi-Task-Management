@@ -108,14 +108,50 @@ function parseProvider(value: string | undefined, variable: string): StorageProv
   throw new ProjectChatStorageConfigError(`Invalid ${variable}. Use "local", "vercel-blob", or "aws-s3".`);
 }
 
+/** The S3-compatible bucket, and how many seconds the links it signs work for. */
+export type S3Target = { bucket: string; client: S3Client; expiresIn: number };
+
 /**
  * The S3-compatible bucket (Cloudflare R2 in production), or null where it
- * isn't configured (local development and previews). Database backups use it.
+ * isn't configured (local development and previews). Database backups use it,
+ * and so do attached files on their way to other devices (#743).
  */
-export function projectChatS3Target() {
+export function projectChatS3Target(): S3Target | null {
   if (!process.env.AWS_S3_BUCKET_NAME?.trim() || !process.env.AWS_REGION?.trim()) return null;
-  const { bucket, client } = s3Config();
-  return { bucket, client };
+  const { bucket, client, expiresIn } = s3Config();
+  return { bucket, client, expiresIn };
+}
+
+type S3File = { key: string; type: string; size: number };
+
+/**
+ * A link a browser can PUT exactly this file to. Its type and its number of bytes are signed into the link, so
+ * nothing bigger than what the storage quota made room for can be sent.
+ */
+export function signS3Upload({ bucket, client, expiresIn }: S3Target, file: S3File) {
+  const command = new PutObjectCommand({ Bucket: bucket, Key: file.key, ContentType: file.type, ContentLength: file.size });
+  return projectChatStorageTestHooks.presign(client, command, { expiresIn });
+}
+
+/** A link to a stored file; `response` says how the browser should take it. */
+export function signS3Download({ bucket, client, expiresIn }: S3Target, key: string, response: { disposition?: string; type?: string } = {}) {
+  const command = new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentDisposition: response.disposition, ResponseContentType: response.type });
+  return projectChatStorageTestHooks.presign(client, command, { expiresIn });
+}
+
+/** Throws unless all of a file sent with `signS3Upload` arrived, as the type it was signed for. */
+export async function checkS3Upload({ bucket, client }: S3Target, file: S3File) {
+  const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: file.key }));
+  if (result.ContentLength !== file.size) throw new Error("Uploaded attachment size did not match.");
+  const storedContentType = result.ContentType?.split(";")[0]?.trim().toLowerCase();
+  if (storedContentType && storedContentType !== file.type.toLowerCase()) {
+    throw new Error("Uploaded attachment content type did not match.");
+  }
+}
+
+/** Deletes a stored file. One that's gone already is no error. */
+export async function deleteS3File({ bucket, client }: S3Target, key: string) {
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
 }
 
 export function configuredUploadProviders(env: Record<string, string | undefined> = process.env) {
@@ -338,12 +374,10 @@ const s3Adapter: StorageAdapter = {
     const config = s3Config();
     assertPrefixedKey(attachment.storageKey, config.prefix, "aws-s3");
     try {
-      const url = await projectChatStorageTestHooks.presign(config.client, new GetObjectCommand({
-        Bucket: config.bucket,
-        Key: attachment.storageKey,
-        ResponseContentDisposition: projectChatAttachmentContentDisposition(options?.fileName || path.basename(attachment.storageKey), options?.disposition || "inline"),
-        ResponseContentType: attachment.fileType,
-      }), { expiresIn: config.expiresIn });
+      const url = await signS3Download(config, attachment.storageKey, {
+        disposition: projectChatAttachmentContentDisposition(options?.fileName || path.basename(attachment.storageKey), options?.disposition || "inline"),
+        type: attachment.fileType,
+      });
       return { kind: "redirect", url };
     } catch (error) {
       console.error("project_chat_storage_download_url_failed", { provider: "aws-s3", operation: "GetObjectPresign", errorName: error instanceof Error ? error.name : "UnknownError" });
@@ -354,7 +388,7 @@ const s3Adapter: StorageAdapter = {
     const config = s3Config();
     assertPrefixedKey(attachment.storageKey, config.prefix, "aws-s3");
     try {
-      await config.client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: attachment.storageKey }));
+      await deleteS3File(config, attachment.storageKey);
     } catch (error) {
       console.error("project_chat_storage_delete_failed", { provider: "aws-s3", operation: "DeleteObject", errorName: error instanceof Error ? error.name : "UnknownError" });
       throw new Error("The stored attachment could not be deleted.");
@@ -379,15 +413,7 @@ export async function createProjectChatAttachmentUploadPlan(file: Pick<File, "na
   const config = s3Config();
   const storedAttachment = s3StoredAttachment(file, config.prefix);
   try {
-    const command = new PutObjectCommand({
-      Bucket: config.bucket,
-      Key: storedAttachment.storageKey,
-      ContentType: storedAttachment.fileType,
-      // Signs content-length into the URL, so the browser can only PUT the
-      // number of bytes the storage quota reserved for this upload.
-      ContentLength: storedAttachment.fileSize,
-    });
-    const uploadUrl = await projectChatStorageTestHooks.presign(config.client, command, { expiresIn: config.expiresIn });
+    const uploadUrl = await signS3Upload(config, { key: storedAttachment.storageKey, type: storedAttachment.fileType, size: storedAttachment.fileSize });
     return {
       strategy: "direct-s3",
       storedAttachment,
@@ -407,15 +433,10 @@ export async function confirmProjectChatDirectUploadedAttachment(attachment: Pro
   const config = s3Config();
   assertPrefixedKey(attachment.storageKey, config.prefix, "aws-s3");
   try {
-    const result = await config.client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: attachment.storageKey }));
-    if (result.ContentLength !== attachment.fileSize) throw new Error("Uploaded attachment size did not match.");
-    const storedContentType = result.ContentType?.split(";")[0]?.trim().toLowerCase();
-    if (storedContentType && storedContentType !== attachment.fileType.toLowerCase()) {
-      throw new Error("Uploaded attachment content type did not match.");
-    }
+    await checkS3Upload(config, { key: attachment.storageKey, type: attachment.fileType, size: attachment.fileSize });
   } catch (error) {
     try {
-      await config.client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: attachment.storageKey }));
+      await deleteS3File(config, attachment.storageKey);
     } catch (cleanupError) {
       console.error("project_chat_storage_upload_confirm_cleanup_failed", { provider: "aws-s3", operation: "DeleteObject", errorName: cleanupError instanceof Error ? cleanupError.name : "UnknownError" });
     }

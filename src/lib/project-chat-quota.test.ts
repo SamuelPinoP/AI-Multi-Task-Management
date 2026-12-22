@@ -17,6 +17,7 @@ import {
   projectChatQuotaRejection,
   projectChatS3TotalBytes,
   projectChatS3Usage,
+  waitingFilesUsage,
 } from "./project-chat-quota";
 
 const GIB = 1024 ** 3;
@@ -24,20 +25,21 @@ const MIB = 1024 ** 2;
 
 const config = { totalBytes: 1000, userBytes: 300, guestUploadsEnabled: false };
 
-type AggregateArgs = { where: Record<string, unknown> };
+type AggregateArgs = { where?: Record<string, unknown>; _sum: Record<string, true> };
 
 /** Fake Prisma client: each aggregate answers from `sums` keyed by model and whether it filters by user. */
 function fakeUsageDb(sums: Record<string, number | null>) {
   const calls: { model: string; where: Record<string, unknown> }[] = [];
   const model = (name: string) => ({
-    aggregate: async ({ where }: AggregateArgs) => {
+    aggregate: async ({ where = {}, _sum }: AggregateArgs) => {
       calls.push({ model: name, where });
-      return { _sum: { fileSize: sums[`${name}${"userId" in where ? ":user" : ""}`] ?? null } };
+      return { _sum: { [Object.keys(_sum)[0]]: sums[`${name}${"userId" in where ? ":user" : ""}`] ?? null } };
     },
   });
   const db = {
     projectCommentAttachment: model("attachment"),
     projectChatAttachmentUpload: model("upload"),
+    waitingFile: model("waiting"),
   } as unknown as Parameters<typeof projectChatS3Usage>[0];
   return { db, calls };
 }
@@ -119,32 +121,49 @@ test("blocks guest uploads unless the switch is on", () => {
   assert.doesNotThrow(() => assertProjectChatGuestUploadsAllowed({ isGuest: false }, config));
 });
 
-test("sums saved attachments and pending uploads stored in S3", async () => {
+/** What every total counts: the bucket's files, whoever they're from. */
+const EVERYONES = [
+  { model: "attachment", where: { storageProvider: "AWS_S3" } },
+  // Pending uploads count whether or not they have expired: the object may
+  // already be in the bucket until cleanup deletes it.
+  { model: "upload", where: { storageProvider: "AWS_S3" } },
+  { model: "waiting", where: {} },
+];
+
+test("sums saved attachments and pending uploads stored in S3, and the files on their way to other devices", async () => {
   const { db, calls } = fakeUsageDb({
     attachment: 4000,
     "attachment:user": 1000,
     upload: 600,
     "upload:user": 200,
+    waiting: 50,
+    "waiting:user": 30,
   });
 
-  assert.deepEqual(await projectChatS3Usage(db, "user-1"), { totalBytes: 4600, userBytes: 1200 });
+  // A person's waiting files have a limit of their own, so they take nothing from the chat's.
+  assert.deepEqual(await projectChatS3Usage(db, "user-1"), { totalBytes: 4650, userBytes: 1200 });
   assert.deepEqual(calls, [
-    { model: "attachment", where: { storageProvider: "AWS_S3" } },
+    ...EVERYONES,
     { model: "attachment", where: { storageProvider: "AWS_S3", userId: "user-1" } },
-    // Pending uploads count whether or not they have expired: the object may
-    // already be in the bucket until cleanup deletes it.
-    { model: "upload", where: { storageProvider: "AWS_S3" } },
     { model: "upload", where: { storageProvider: "AWS_S3", userId: "user-1" } },
   ]);
 });
 
+test("a file on its way to other devices shares the bucket's limit, and counts for its sender apart from the chat (#743)", async () => {
+  const sums = { attachment: 900, "attachment:user": 290, waiting: 60, "waiting:user": 40 };
+  const { db, calls } = fakeUsageDb(sums);
+  const usage = await waitingFilesUsage(db, "user-1");
+  assert.deepEqual(usage, { totalBytes: 960, userBytes: 40 });
+  assert.deepEqual(calls, [...EVERYONES, { model: "waiting", where: { userId: "user-1" } }]);
+  assert.equal(projectChatQuotaRejection({ config, usage, incomingBytes: 40 }), null, "their chat files leave them all of their 300");
+  assert.equal(projectChatQuotaRejection({ config, usage, incomingBytes: 41 }), PROJECT_CHAT_STORAGE_FULL_MESSAGE);
+  assert.equal(projectChatQuotaRejection({ config, usage: { totalBytes: 0, userBytes: 280 }, incomingBytes: 21 }), PROJECT_CHAT_USER_QUOTA_MESSAGE);
+});
+
 test("the usage page's total counts the same bytes as the cap, for everyone together (#286)", async () => {
-  const { db, calls } = fakeUsageDb({ attachment: 4000, "attachment:user": 1000, upload: 600, "upload:user": 200 });
-  assert.equal(await projectChatS3TotalBytes(db), 4600);
-  assert.deepEqual(calls, [
-    { model: "attachment", where: { storageProvider: "AWS_S3" } },
-    { model: "upload", where: { storageProvider: "AWS_S3" } },
-  ]);
+  const { db, calls } = fakeUsageDb({ attachment: 4000, "attachment:user": 1000, upload: 600, "upload:user": 200, waiting: 50 });
+  assert.equal(await projectChatS3TotalBytes(db), 4650);
+  assert.deepEqual(calls, EVERYONES);
   assert.equal(await projectChatS3TotalBytes(fakeUsageDb({}).db), 0);
 });
 

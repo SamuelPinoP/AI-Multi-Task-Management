@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { attachmentsFor } from "@/lib/attachments/server";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { guestLimitResponse } from "@/lib/guest-limits";
@@ -24,7 +25,7 @@ export async function GET() {
         ],
       },
       orderBy: { createdAt: "desc" },
-      include: { project: { select: { id: true, name: true, color: true } } },
+      include: { project: { select: { id: true, name: true, color: true } }, attachments: attachmentsFor(authUser.id) },
     });
 
     return NextResponse.json(notes);
