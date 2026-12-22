@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+/* A text size other than Default (src/lib/text-size.ts), for what can't simply scale with it: LogoMark (#732). */
+@custom-variant text-scaled (&:where(html[data-text-size]:not([data-text-size="default"]) *));
 
 /*
  * Design tokens (DES-04). One teal accent, a green-tinted neutral scale and

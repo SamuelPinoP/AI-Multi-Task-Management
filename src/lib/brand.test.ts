@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 // sharp comes with Next.js, like in scripts/generate-app-icons.mjs.
 import sharp from "sharp";
 import manifest from "../app/manifest";
-import { LogoMark } from "../components/brand/logo-mark";
+import { LOGO_SCALES, LOGO_SIZES, LogoMark } from "../components/brand/logo-mark";
 import { BRAND_SEAFOAM, LOGO_ARROW_PATH, LOGO_HUB_PATH, LOGO_INK, LOGO_TILE_TRANSFORM, LOGO_TURNS } from "./brand";
 
 const root = process.cwd();
@@ -58,35 +58,114 @@ test("the Apple touch icon is 180 x 180", () => {
   assert.equal(pngSize(read("public/icons/apple-touch-icon.png")), "180x180");
 });
 
-test("favicon.ico holds 16, 32 and 48 px PNGs", () => {
+/** The images in favicon.ico, each with its size. */
+function faviconImages() {
   const ico = read("src/app/favicon.ico");
   assert.equal(ico.readUInt16LE(2), 1, "an icon file");
-  const count = ico.readUInt16LE(4);
-  const sizes = Array.from({ length: count }, (_, index) => {
+  return Array.from({ length: ico.readUInt16LE(4) }, (_, index) => {
     const entry = 6 + 16 * index;
     const image = ico.subarray(ico.readUInt32LE(entry + 12), ico.readUInt32LE(entry + 12) + ico.readUInt32LE(entry + 8));
     assert.equal(pngSize(image), `${ico.readUInt8(entry)}x${ico.readUInt8(entry + 1)}`);
-    return ico.readUInt8(entry);
+    return { size: ico.readUInt8(entry), image };
   });
-  assert.deepEqual(sizes, [16, 32, 48]);
-});
-
-/** The tile, the logo's group and its paths, in whatever order a renderer writes their attributes. */
-function shapes(svg: string) {
-  const attributes = (tag = "") => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
-  const { width, height, rx, fill } = attributes(svg.match(/<rect\b[^>]*>/)?.[0]);
-  const group = attributes(svg.match(/<g\b[^>]*>/)?.[0]);
-  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => attributes(tag)).map((path) => `${path.transform ?? ""} ${path.d}`);
-  return { tile: { width, height, rx, fill }, logo: { transform: group.transform, fill: group.fill }, paths: paths.sort() };
 }
 
-test("the app and the generated icon.svg draw the same logo: five turned arrows and the hub, white on a seafoam tile", () => {
-  const app = shapes(renderToStaticMarkup(createElement(LogoMark)));
-  assert.deepEqual(app.tile, { width: "48", height: "48", rx: "12", fill: BRAND_SEAFOAM });
-  assert.deepEqual(app.logo, { transform: LOGO_TILE_TRANSFORM, fill: LOGO_INK });
+/**
+ * How many separate white shapes an image of the logo shows, counting pixels at
+ * least half white and pixels that touch at a corner as one: 6 when the hub and
+ * the five arrows stand apart.
+ */
+async function whiteShapes(image: Buffer) {
+  const { data, info } = await sharp(image).flatten({ background: BRAND_SEAFOAM }).raw().toBuffer({ resolveWithObject: true });
+  const red = parseInt(BRAND_SEAFOAM.slice(1, 3), 16);
+  const { width, height, channels } = info;
+  const white = Array.from({ length: width * height }, (_, pixel) => (data[pixel * channels] - red) / (255 - red) >= 0.5);
+  const seen = new Set<number>();
+  let count = 0;
+  for (let start = 0; start < white.length; start += 1) {
+    if (!white[start] || seen.has(start)) continue;
+    count += 1;
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const pixel = stack.pop()!;
+      const [x, y] = [pixel % width, Math.floor(pixel / width)];
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny += 1) {
+        for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx += 1) {
+          const next = ny * width + nx;
+          if (white[next] && !seen.has(next)) {
+            seen.add(next);
+            stack.push(next);
+          }
+        }
+      }
+    }
+  }
+  return count;
+}
+
+test("favicon.ico holds a PNG for each tab size: 16 px at every display scale from 100% to 400%", () => {
+  assert.deepEqual(
+    faviconImages().map(({ size }) => size),
+    [16, 20, 24, 28, 32, 36, 40, 48, 56, 64],
+  );
+});
+
+test("each tab size shows the hub and the five arrows apart, which the drawing scaled down doesn't", async () => {
+  for (const { size, image } of faviconImages()) assert.equal(await whiteShapes(image), 6, `${size} px`);
+});
+
+/** The attributes of a tag, in whatever order a renderer writes them. */
+const attributes = (tag = ""): Record<string, string> =>
+  Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+
+test("the app's logo is an image made for each display scale: fitted under 2x, the drawing from 2x up", () => {
+  for (const size of LOGO_SIZES) {
+    const html = renderToStaticMarkup(createElement(LogoMark, { size }));
+    // HTML ignores the case of attribute names, and React writes srcSet.
+    const [fitted, drawing] = [...html.matchAll(/<img\b[^>]*>/g)].map(([tag]) =>
+      Object.fromEntries(Object.entries(attributes(tag)).map(([name, value]) => [name.toLowerCase(), value])),
+    );
+    assert.ok(fitted && drawing, html);
+    assert.deepEqual(
+      { src: fitted.src, srcset: fitted.srcset, width: fitted.width, height: fitted.height, alt: fitted.alt },
+      {
+        src: `/icons/logo-${size}.png`,
+        srcset: [1, 1.25, 1.5, 1.75].map((scale) => `/icons/logo-${size * scale}.png ${scale}x`).concat("/icons/logo.svg 2x").join(", "),
+        width: `${size}`,
+        height: `${size}`,
+        alt: "",
+      },
+    );
+    // At another text size the logo is a size no image is made for: it's the drawing then, loaded only if shown.
+    assert.deepEqual({ src: drawing.src, alt: drawing.alt, loading: drawing.loading }, { src: "/icons/logo.svg", alt: "", loading: "lazy" });
+    assert.match(fitted.class, /(^| )text-scaled:hidden( |$)/);
+    assert.match(drawing.class, /(^| )hidden( |$)/);
+    assert.match(drawing.class, /(^| )text-scaled:block( |$)/);
+  }
+});
+
+test("each of the app's logo images under 2x is its size in pixels and shows the hub and the five arrows apart", async () => {
+  for (const size of LOGO_SIZES) {
+    for (const scale of LOGO_SCALES) {
+      const file = `public/icons/logo-${size * scale}.png`;
+      const image = read(file);
+      assert.equal(pngSize(image), `${size * scale}x${size * scale}`, file);
+      assert.equal(await whiteShapes(image), 6, file);
+    }
+  }
+});
+
+test("logo.svg, the app's logo from 2x up, draws five turned arrows and the hub, white on a seafoam tile", () => {
+  const svg = read("public/icons/logo.svg").toString("utf8");
+  assert.equal(attributes(svg.match(/<svg\b[^>]*>/)?.[0]).viewBox, "0 0 48 48");
+  const tile = attributes(svg.match(/<rect\b[^>]*>/)?.[0]);
+  assert.deepEqual({ width: tile.width, height: tile.height, rx: tile.rx, fill: tile.fill }, { width: "48", height: "48", rx: "12", fill: BRAND_SEAFOAM });
+  const group = attributes(svg.match(/<g\b[^>]*>/)?.[0]);
+  assert.deepEqual({ transform: group.transform, fill: group.fill }, { transform: LOGO_TILE_TRANSFORM, fill: LOGO_INK });
+  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => attributes(tag)).map((path) => `${path.transform ?? ""} ${path.d}`);
   const arrows = LOGO_TURNS.map((turn) => `rotate(${turn} 50 50) ${LOGO_ARROW_PATH}`);
-  assert.deepEqual(app.paths, [...arrows, ` ${LOGO_HUB_PATH}`].sort());
-  assert.deepEqual(shapes(read("public/icons/icon.svg").toString("utf8")), app);
+  assert.deepEqual(paths.sort(), [...arrows, ` ${LOGO_HUB_PATH}`].sort());
 });
 
 test("generate-app-icons.mjs draws the arrow, hub, turns, colors and size of brand.ts", () => {

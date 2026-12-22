@@ -13,7 +13,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { continueAsGuest, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { confirmationLink, continueAsGuest, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Sign-in for AI apps (#477): the MCP SDK's own OAuth client finds the consent page from the
 // endpoint's metadata, registers, and trades the code for tokens; the person clicks Allow or
@@ -367,6 +367,43 @@ test("someone signed out logs in first and comes back to the consent page", asyn
   } finally {
     await visitorContext.close();
   }
+});
+
+test("a link asking to create an account (prompt=create) sends someone signed out to sign up, then back to the consent page", async ({ browser, page }) => {
+  // The Android app's Create account button (#725).
+  const { name, clientId } = await registerApp(page.request);
+  const { path } = consentLink(clientId, { prompt: "create" });
+
+  const visitorContext = await browser.newContext();
+  try {
+    const visitor = await visitorContext.newPage();
+    await visitor.goto(path);
+    await expect(visitor.getByRole("heading", { name: "Start your workspace" })).toBeVisible();
+    const signup = new URL(visitor.url());
+    expect(signup.pathname).toBe("/signup");
+    expect(signup.searchParams.get("next")).toBe(path);
+
+    const id = randomBytes(4).toString("hex");
+    const email = `e2e-create-${id}@example.test`;
+    const password = `e2e-${randomBytes(12).toString("hex")}`;
+    await visitor.getByLabel("Name", { exact: true }).fill(`E2E create ${id}`);
+    await visitor.getByLabel("Username").fill(`e2e_create_${id}`);
+    await visitor.getByLabel("Email").fill(email);
+    await visitor.getByLabel("Password", { exact: true }).fill(password);
+    await visitor.getByLabel("Confirm password").fill(password);
+    await visitor.getByRole("button", { name: "Create account" }).click();
+    await expect(visitor.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    // The confirmation email's link carries the consent page along.
+    await visitor.goto(await confirmationLink(email, { next: path }));
+    await expect(visitor.getByRole("heading", { level: 1, name: `${name} wants to use your AI Multi account` })).toBeVisible();
+  } finally {
+    await visitorContext.close();
+  }
+
+  // Signed in, the same link goes straight to the consent page.
+  await signUpAndLogIn(page, "OAuth create signed in");
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1, name: `${name} wants to use your AI Multi account` })).toBeVisible();
 });
 
 test("a guest is asked to sign up, since apps connect to an account, and can cancel", async ({ page, request }) => {

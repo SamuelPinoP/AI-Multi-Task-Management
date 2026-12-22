@@ -247,7 +247,7 @@ export function returnAddress(redirectUri: string, params: Record<string, string
  * The site's address for sign-in: APP_BASE_URL, or the one the request came in on, as on the
  * Integrations page (#480), so the address apps are given and the one they sign in to agree.
  */
-export function oauthOrigin(env: Env, headers: { get(name: string): string | null }, url?: string) {
+export function signInOrigin(env: Env, headers: { get(name: string): string | null }, url?: string) {
   return configuredOrigin(env) ?? originFromHeaders(headers) ?? (url ? new URL(url).origin : "http://localhost");
 }
 
@@ -409,6 +409,8 @@ export function authorizationServerMetadata(origin: string) {
     code_challenge_methods_supported: ["S256"],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: true,
+    // OpenID Connect's account creation: the consent link's prompt=create opens sign-up for someone signed out (#725).
+    prompt_values_supported: ["create"],
   };
 }
 

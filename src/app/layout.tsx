@@ -29,8 +29,9 @@ export const metadata: Metadata = {
   description: "AI productivity app for notes, tasks, and events.",
   applicationName: "AI Multi",
   appleWebApp: { capable: true, title: "AI Multi", statusBarStyle: "default" },
-  // The logo (#716): an SVG for the browser tab, with app/favicon.ico as the fallback.
-  icons: { icon: { url: "/icons/icon.svg", type: "image/svg+xml" }, apple: "/icons/apple-touch-icon.png" },
+  // The logo (#716). The browser tab's is app/favicon.ico alone: an SVG would win over it
+  // and look soft at tab sizes (docs/conventions.md).
+  icons: { apple: "/icons/apple-touch-icon.png" },
   // Google Search Console's tag, once GOOGLE_SITE_VERIFICATION is set (#358).
   verification: siteVerification(process.env),
 };

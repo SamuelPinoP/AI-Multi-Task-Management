@@ -13,7 +13,7 @@ import { AI_NOTICE_VERSION, hasAcceptedNotice, noticeDetails, NOTICE_REQUIRED_ME
 import { parseApplyRequest } from "@/lib/ai/proposals-core";
 import { applyProposal, cancelProposal } from "@/lib/ai/proposals-server";
 import { streamAgentChat } from "@/lib/ai/server";
-import { oauthOrigin } from "@/lib/mcp/oauth";
+import { signInOrigin } from "@/lib/mcp/oauth";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
@@ -26,7 +26,7 @@ const chatNotFound = () => NextResponse.json({ error: CHAT_NOT_FOUND_MESSAGE }, 
 
 /** The data notice, with the address of the Privacy Policy on this server, for an answer that needs an agreement first. */
 function currentNotice(request: Request) {
-  return noticeDetails(oauthOrigin(process.env, request.headers, request.url));
+  return noticeDetails(signInOrigin(process.env, request.headers, request.url));
 }
 
 /** Names and codes only: a database error's message can quote what was written. */
