@@ -4,8 +4,8 @@
 // (src/components/attachments/attachments.tsx). The README's "Attachments" has the whole picture.
 import { useEffect, useSyncExternalStore } from "react";
 import { fileChecksum } from "@/lib/attachments/checksum";
-import { cleanAttachmentName, type AttachmentParent, type AttachmentView, type HeldAnswer } from "@/lib/attachments/core";
-import { filesInFolder, openFile, removeAllFiles, removeFile, writeFileFrom } from "@/lib/attachments/device-files";
+import { cleanAttachmentName, HELD_MAX, type AttachmentParent, type AttachmentView, type HeldAnswer } from "@/lib/attachments/core";
+import { filesInFolder, finishFile, openFile, removeAllFiles, removeFile, writeFileFrom } from "@/lib/attachments/device-files";
 import { deviceIndex, forgetDeviceIndex, saveDeviceIndex, useDeviceIndex } from "@/lib/attachments/device-index";
 import { shownType } from "@/lib/attachments/display";
 import { answerDevices, connectToHolder } from "@/lib/attachments/peers";
@@ -60,32 +60,36 @@ export function isHere(id: string) {
   return deviceIndex().ids.includes(id);
 }
 
-/** Puts a whole file on this browser's list. From then on it answers the person's other devices. */
-function hold(id: string) {
+// These three change what this browser holds, so they run in `oneTabAtATime()`.
+
+/** Keeps a whole file. From then on this browser gives it to the person's other devices. */
+async function hold(id: string) {
+  await finishFile(id);
   if (!isHere(id)) saveDeviceIndex({ ids: [...deviceIndex().ids, id] });
   needLiveUpdates("files", { whileHidden: true });
 }
 
+/** Lets a file go, whole or not. One that another tab is still writing is left for `sayWhatIsHeld()` to tidy. */
 async function letGo(id: string) {
   if (isHere(id)) saveDeviceIndex({ ids: deviceIndex().ids.filter((held) => held !== id) });
   closeUrl(id);
-  await removeFile(id);
+  await removeFile(id).catch(() => undefined);
 }
 
 /**
  * Tells AI Multi which files this browser holds, and drops the ones deleted from another device. Answers which of them
- * no other device has. `tidy` first checks the list against the storage, and clears out halves of files. Holds the lock.
+ * no other device has. `tidy` first makes the list again from the storage, and clears out halves of files.
  */
 async function sayWhatIsHeld({ tidy = false } = {}) {
-  const files = tidy ? await filesInFolder() : null;
-  const { deviceId, ids } = deviceIndex();
-  const held = files ? ids.filter((id) => files.has(id)) : ids;
-  const { gone, onlyHere } = await ask<HeldAnswer>("POST", "/api/attachments/copies", { deviceId, held });
-  saveDeviceIndex({ ids: held.filter((id) => !gone.includes(id)), checkedAt: Date.now() });
-  for (const id of gone) await letGo(id);
-  for (const [name, writtenAt] of files ?? []) {
-    if (!ids.includes(name) && Date.now() - writtenAt > ABANDONED_MS) await removeFile(name);
+  if (tidy) {
+    const { whole, unfinished } = await filesInFolder();
+    for (const [id, writtenAt] of unfinished) if (Date.now() - writtenAt > ABANDONED_MS) await letGo(id);
+    saveDeviceIndex({ ids: [...whole] });
   }
+  const { deviceId, ids } = deviceIndex();
+  const { gone, onlyHere } = await ask<HeldAnswer>("POST", "/api/attachments/copies", { deviceId, held: ids.slice(0, HELD_MAX) });
+  for (const id of gone) await letGo(id);
+  saveDeviceIndex({ checkedAt: Date.now() });
   return onlyHere;
 }
 
@@ -126,6 +130,8 @@ async function receive({ id, size, checksum }: AttachmentView, signal: AbortSign
   // One tab gets a given file; another that wants it meanwhile waits, and finds it here.
   await navigator.locks.request(`ai-multi-file:${id}`, { signal }, async () => {
     if (isHere(id)) return;
+    // From here on this browser has something to tidy, should the file never be finished.
+    await oneTabAtATime(async () => saveDeviceIndex({}));
     let from = (await openFile(id))?.size ?? 0;
     if (from > size) from = 0;
     if (from < size) {
@@ -147,13 +153,14 @@ async function receive({ id, size, checksum }: AttachmentView, signal: AbortSign
         await file.close();
       }
     }
+    show(id, { progress: 1, problem: null });
     const file = await openFile(id);
     if (!file || file.size !== size || (await fileChecksum(file)) !== checksum) {
       await removeFile(id);
       throw new FileProblem("damaged");
     }
     await oneTabAtATime(async () => {
-      hold(id);
+      await hold(id);
       // The file is here either way; the record is put right the next time it's told.
       await sayWhatIsHeld().catch(() => undefined);
     });
@@ -175,9 +182,11 @@ export function getFile(attachment: AttachmentView): Promise<boolean> {
       show(id, null);
       return true;
     },
-    (error: unknown) => {
+    async (error: unknown) => {
       const { reason } = stop.signal.aborted ? new FileProblem("cancelled") : fileProblem(error);
       if (reason === "unknown") console.error("Getting an attached file failed:", error);
+      // Half a file only takes up the room there isn't.
+      if (reason === "full") await oneTabAtATime(() => letGo(id));
       show(id, reason === "cancelled" ? null : { progress: null, problem: reason });
       return false;
     },
@@ -242,6 +251,8 @@ async function openUrl({ id, type, name }: AttachmentView) {
 export function useFileUrls(attachments: readonly AttachmentView[]) {
   const { ids } = useDeviceIndex();
   useEffect(() => {
+    // Another tab removed these.
+    for (const id of [...urls.keys()]) if (!ids.includes(id)) closeUrl(id);
     for (const attachment of attachments) if (ids.includes(attachment.id)) void openUrl(attachment);
   }, [attachments, ids]);
   return useSyncExternalStore(
@@ -273,8 +284,8 @@ export async function attachFile(id: string, parent: AttachmentParent, file: Fil
     // Asks the browser not to clear this site's files by itself when the disk fills up.
     void navigator.storage.persist?.();
     const attachment = await oneTabAtATime(async () => {
-      // On the list first: a page that closes now leaves a file AI Multi will say it doesn't know, never one it lost.
-      hold(id);
+      // Kept first: a page that closes now leaves a file AI Multi will say it doesn't know, never one it lost.
+      await hold(id);
       const name = cleanAttachmentName(file.name);
       return ask<AttachmentView>("POST", "/api/attachments", { id, parent, name, type: file.type, size: file.size, checksum, deviceId: deviceIndex().deviceId });
     });
@@ -282,7 +293,7 @@ export async function attachFile(id: string, parent: AttachmentParent, file: Fil
     await openUrl(attachment);
     return attachment;
   } catch (error) {
-    await oneTabAtATime(() => letGo(id)).catch(() => undefined);
+    await oneTabAtATime(() => letGo(id));
     throw error;
   }
 }
@@ -304,40 +315,58 @@ export async function deleteAttachment(id: string) {
     if (!(error instanceof RequestProblem && error.status === 404)) throw error;
   }
   stopGettingFile(id);
+  await coming.get(id)?.done;
   await oneTabAtATime(() => letGo(id));
 }
 
 /**
- * Runs while this browser holds files (the app shell starts it): answers the person's other devices when they open one
- * of them, and once a day tells AI Multi what's here. Returns the stop.
+ * Runs on every page of a browser that keeps files for the account (on-every-page.ts starts it): answers the person's
+ * other devices when they open one that's here, and once a day tells AI Multi what is. Returns the stop.
  */
 export function shareFiles() {
-  needLiveUpdates("files", { whileHidden: true });
+  if (deviceIndex().ids.length > 0) needLiveUpdates("files", { whileHidden: true });
   const stop = answerDevices({ has: isHere, open: openFile });
   const isDue = () => Date.now() - deviceIndex().checkedAt > DAY_MS;
-  if (isDue()) {
+  const checkIfDue = () => {
+    if (!isDue()) return;
     void oneTabAtATime(async () => {
       if (isDue()) await sayWhatIsHeld({ tidy: true });
     }).catch(() => undefined);
-  }
+  };
+  checkIfDue();
+  // A page left open for days checks when it's come back to.
+  document.addEventListener("visibilitychange", checkIfDue);
   return () => {
+    document.removeEventListener("visibilitychange", checkIfDue);
     stop();
     needLiveUpdates("files", null);
   };
 }
 
-/** The files that no other device has, to warn about before they leave this one. */
+/** The files no other device has, to warn about before they leave this one. */
 export function filesOnlyHere() {
   return oneTabAtATime(() => sayWhatIsHeld());
 }
 
-/** Deletes all of this account's files from this browser, as when logging out. */
-export function removeAllFromDevice() {
-  return oneTabAtATime(async () => {
+/** Deletes all of this account's files from this browser, as when logging out, and tells AI Multi it has none any more. */
+export async function removeAllFromDevice() {
+  // A file that's being written can't be deleted.
+  await Promise.all(
+    [...coming.values()].map(({ stop, done }) => {
+      stop.abort();
+      return done;
+    }),
+  );
+  await oneTabAtATime(async () => {
     const { deviceId } = deviceIndex();
-    if (deviceId) await ask("POST", "/api/attachments/copies", { deviceId, held: [] }).catch(() => undefined);
     for (const id of [...urls.keys()]) closeUrl(id);
-    await removeAllFiles();
+    await Promise.all([deviceId ? ask("POST", "/api/attachments/copies", { deviceId, held: [] }).catch(() => undefined) : null, removeAllFiles()]);
     forgetDeviceIndex();
   });
+}
+
+/** Deletes what a guest left in this browser (`forgottenGuests()`). */
+export async function removeFilesOf(userId: string) {
+  await removeAllFiles(userId);
+  forgetDeviceIndex(userId);
 }

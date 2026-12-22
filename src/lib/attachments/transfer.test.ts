@@ -201,17 +201,19 @@ test("the checksum is the same on every device, and changes with any byte", asyn
 });
 
 test("each problem says what happened and what to do, naming the devices", () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60_000 - 1_000).toISOString();
   const attachment = {
     name: "sunset.jpg",
     copies: [
-      { deviceId: "this", deviceName: "Firefox on Linux" },
-      { deviceId: "a", deviceName: "Chrome on Windows" },
-      { deviceId: "b", deviceName: "Chrome on Windows" },
-      { deviceId: "c", deviceName: "Safari on iPhone" },
+      { deviceId: "this", deviceName: "Firefox on Linux", seenAt: daysAgo(0) },
+      { deviceId: "a", deviceName: "Chrome on Windows", seenAt: daysAgo(1) },
+      { deviceId: "b", deviceName: "Chrome on Windows", seenAt: daysAgo(40) },
+      { deviceId: "c", deviceName: "Safari on iPhone", seenAt: daysAgo(0) },
     ],
   };
   assert.equal(otherDevices(attachment, "this"), "Chrome on Windows and Safari on iPhone");
   assert.equal(otherDevices({ copies: attachment.copies.slice(0, 1) }, "this"), null);
+  assert.equal(otherDevices({ copies: attachment.copies.slice(2) }, "this", "or"), "Chrome on Windows (last seen 40 days ago) or Safari on iPhone");
   assert.equal(problemText("nobody", attachment, "this"), "“sunset.jpg” is on Chrome on Windows or Safari on iPhone, which can't be reached now. Open AI Multi there, then try again.");
   assert.equal(problemText("nobody", { ...attachment, copies: [] }, "this"), "None of your devices has “sunset.jpg” any more.");
   assert.equal(problemText("cancelled", attachment, "this"), null);

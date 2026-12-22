@@ -234,7 +234,7 @@ export function Attachments({
           </>
         ) : null}
       </div>
-      {items.length > 0 ? <AttachmentGallery items={items} label="Attachments" onGet={(id) => getById(shown, id)} onStop={stopGettingFile} /> : null}
+      {items.length > 0 ? <AttachmentGallery items={items} label="Attachments" compact onGet={(id) => getById(shown, id)} onStop={stopGettingFile} /> : null}
       {shown.map((attachment) => {
         const problem = activity.get(attachment.id)?.problem;
         const why = problem ? problemText(problem, attachment, device.deviceId) : null;
@@ -262,7 +262,7 @@ export function Attachments({
         title={toDelete?.last ? "Delete the last copy?" : "Delete this attachment?"}
         message={
           toDelete?.last
-            ? `None of your other devices has “${toDelete.attachment.name}”, so removing it from this one deletes it for good.`
+            ? `No other device you've used this month has “${toDelete.attachment.name}”, so removing it from this one deletes it for good.`
             : `“${toDelete?.attachment.name}” is deleted from all your devices, for good.`
         }
         loading={deleting}

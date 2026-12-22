@@ -4,7 +4,7 @@ import "server-only";
 // comes here. The rules a request is read with are in core.ts, which the browser shares.
 import type { Prisma } from "@prisma/client";
 import type { AttachmentParentKind, AttachmentView, HeldAnswer, NewAttachment } from "@/lib/attachments/core";
-import { ATTACHMENTS_PER_ITEM } from "@/lib/attachments/core";
+import { ATTACHMENTS_PER_ITEM, COPY_COUNTS_DAYS } from "@/lib/attachments/core";
 import { visibleNoteWhere } from "@/lib/note-access";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
@@ -51,7 +51,11 @@ export function attachmentsFor(userId: string) {
       size: true,
       checksum: true,
       user: { select: { id: true, name: true } },
-      copies: { where: { attachment: { userId } }, orderBy: [{ createdAt: "asc" }, { deviceId: "asc" }], select: { deviceId: true, deviceName: true } },
+      copies: {
+        where: { attachment: { userId } },
+        orderBy: [{ seenAt: "desc" }, { deviceId: "asc" }],
+        select: { deviceId: true, deviceName: true, seenAt: true },
+      },
     },
   } satisfies Prisma.Note$attachmentsArgs & Prisma.Task$attachmentsArgs;
 }
@@ -120,10 +124,12 @@ export async function deleteAttachment(actor: WriteActor, id: string): Promise<W
  * record both ways. So a call that never arrived, or a browser whose files were cleared, is put right by the next one.
  */
 export async function recordHeld(userId: string, device: { id: string; name: string }, held: string[]): Promise<HeldAnswer> {
+  const now = new Date();
+  const countsSince = new Date(now.getTime() - COPY_COUNTS_DAYS * 24 * 60 * 60_000);
   const [attachments, recorded] = await Promise.all([
     prisma.attachment.findMany({
       where: { id: { in: held }, userId },
-      select: { id: true, name: true, _count: { select: { copies: { where: { deviceId: { not: device.id } } } } } },
+      select: { id: true, name: true, _count: { select: { copies: { where: { deviceId: { not: device.id }, seenAt: { gt: countsSince } } } } } },
     }),
     prisma.attachmentCopy.findMany({ where: { deviceId: device.id, attachment: { userId } }, select: { attachmentId: true } }),
   ]);
@@ -131,6 +137,9 @@ export async function recordHeld(userId: string, device: { id: string; name: str
   const known = new Set(recorded.map((copy) => copy.attachmentId));
   const added = [...here].filter((id) => !known.has(id));
   const dropped = [...known].filter((id) => !here.has(id));
+  if (known.size > dropped.length) {
+    await prisma.attachmentCopy.updateMany({ where: { deviceId: device.id, attachment: { userId } }, data: { seenAt: now, deviceName: device.name } });
+  }
   if (added.length) {
     await prisma.attachmentCopy.createMany({ data: added.map((attachmentId) => ({ attachmentId, deviceId: device.id, deviceName: device.name })), skipDuplicates: true });
   }

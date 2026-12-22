@@ -70,6 +70,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
+import { dropAccountFiles, lostOnLogOut, useFilesOnEveryPage } from "@/lib/attachments/on-every-page";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
@@ -714,11 +715,21 @@ function AccountMenu({
   const logoutForm = useRef<HTMLFormElement>(null);
   const installPrompt = useInstallPrompt();
   const [leaving, setLeaving] = useState(false);
+  /** The attached files that logging out would delete for good (#743), as words. */
+  const [lost, setLost] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
   const displayName = user.isGuest ? "Guest" : user.name || user.email;
-  const logOut = () => {
-    // Saved offline copies, and text this account typed and didn't save (#619), go before the session does.
+  const logOut = async () => {
+    // Saved offline copies, attached files, and text this account typed and didn't save (#619), go before the session does.
+    setLoggingOut(true);
     dropAccountDrafts();
-    void clearOfflineData().finally(() => logoutForm.current?.requestSubmit());
+    await Promise.allSettled([clearOfflineData(), dropAccountFiles()]);
+    logoutForm.current?.requestSubmit();
+  };
+  const askToLogOut = async () => {
+    const warning = await lostOnLogOut();
+    if (warning) setLost(warning);
+    else await logOut();
   };
 
   const trigger = variant === "gear" ? (
@@ -872,7 +883,7 @@ function AccountMenu({
           ) : null}
           <DropdownMenuSeparator />
           {/* A guest workspace has no password, so leaving it is for good (#458): it asks first. */}
-          <DropdownMenuItem onSelect={user.isGuest ? () => setLeaving(true) : logOut}>
+          <DropdownMenuItem onSelect={() => (user.isGuest ? setLeaving(true) : void askToLogOut())}>
             <LogOut />
             {user.isGuest ? "Leave guest workspace" : "Log out"}
           </DropdownMenuItem>
@@ -900,10 +911,22 @@ function AccountMenu({
           title="Leave the guest workspace?"
           message="A guest workspace has no password, so you can't come back to it after you leave. Sign up free first to keep your work."
           confirmLabel="Leave"
-          onConfirm={logOut}
+          loading={loggingOut}
+          onConfirm={() => void logOut()}
           onCancel={() => setLeaving(false)}
         />
-      ) : null}
+      ) : (
+        <ConfirmDialog
+          open={Boolean(lost)}
+          kind="confirm"
+          title="Log out and delete files?"
+          message={lost ?? ""}
+          confirmLabel="Log out"
+          loading={loggingOut}
+          onConfirm={() => void logOut()}
+          onCancel={() => setLost(null)}
+        />
+      )}
     </>
   );
 }
@@ -1337,6 +1360,7 @@ export function AppShell({
   // Someone who works alone is connected too while this browser holds attached files, or wants one: their devices
   // find each other through the same Worker (#743).
   const userId = currentUser?.id ?? null;
+  useFilesOnEveryPage(Boolean(currentUser?.isGuest));
   const liveNeeded = useLiveUpdatesNeeded();
   const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && (nav?.hasTeammates || liveNeeded));
   useEffect(() => {

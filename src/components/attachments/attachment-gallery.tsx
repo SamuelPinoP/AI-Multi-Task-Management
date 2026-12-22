@@ -186,11 +186,14 @@ export function FileBadge({ kind, fileName, size = "md" }: { kind: AttachmentKin
 export function AttachmentGallery({
   items,
   label,
+  compact = false,
   onGet,
   onStop,
 }: {
   items: GalleryItem[];
   label: string;
+  /** For a page the files are only part of: a photo on its own stays small there. */
+  compact?: boolean;
   /** Gets a file that's on another device. Resolves with whether it's here now. */
   onGet?: (id: string) => Promise<boolean>;
   /** Stops a file that's on its way here. */
@@ -214,9 +217,10 @@ export function AttachmentGallery({
     <div className="flex flex-col gap-2">
       {media.length > 0 ? (
         <div
-          className={`grid w-full grid-cols-6 gap-1 overflow-hidden rounded-2xl ring-1 ring-zinc-200/80 dark:ring-zinc-800 ${
-            media.length === 1 ? "max-w-xl" : "max-w-2xl"
-          }`}
+          className={cn(
+            "grid w-full grid-cols-6 gap-1 overflow-hidden rounded-2xl ring-1 ring-zinc-200/80 dark:ring-zinc-800",
+            media.length > 1 ? "max-w-2xl" : compact ? "max-w-sm" : "max-w-xl",
+          )}
         >
           {media.map((item, index) => (
             <MediaTile key={item.id} item={item} layout={layout[index]} single={media.length === 1} onOpen={() => open(item)} />
@@ -224,7 +228,7 @@ export function AttachmentGallery({
         </div>
       ) : null}
       {documents.length > 0 ? (
-        <div className={`grid w-full max-w-2xl grid-cols-1 gap-2 ${documents.length > 1 ? "sm:grid-cols-2" : "sm:max-w-sm"}`}>
+        <div className={cn("grid w-full max-w-2xl grid-cols-1 gap-2", documents.length > 1 ? "sm:grid-cols-2" : "sm:max-w-sm", compact && "items-start")}>
           {documents.map((item) => (
             <DocumentCard key={item.id} item={item} onOpen={() => open(item)} onStop={onStop ? () => onStop(item.id) : undefined} />
           ))}
@@ -453,12 +457,12 @@ function DocumentCard({ item, onOpen, onStop }: { item: GalleryItem; onOpen: () 
       </div>
       {busy ? (
         onStop ? (
-          <button type="button" onClick={onStop} aria-label={`Stop getting ${name}`} title="Stop" className={cn(cardActionClass, "h-9 w-9")}>
+          <button type="button" onClick={onStop} aria-label={`Stop getting ${name}`} title="Stop" className={cn(cardActionClass, "bottom-4 h-9 w-9")}>
             <Icon path={CLOSE_PATH} />
           </button>
         ) : null
       ) : item.menu ? (
-        <div className={cardActionClass}>{item.menu}</div>
+        <div className={cn(cardActionClass, "bottom-4")}>{item.menu}</div>
       ) : item.downloadUrl ? (
         <a href={item.downloadUrl} download={name} aria-label={`Download ${name}`} title="Download" className={cn(cardActionClass, "h-9 w-9")}>
           <Icon path={DOWNLOAD_PATH} />

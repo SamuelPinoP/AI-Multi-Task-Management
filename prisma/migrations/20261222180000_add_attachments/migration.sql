@@ -18,7 +18,7 @@ CREATE TABLE "AttachmentCopy" (
     "attachmentId" TEXT NOT NULL,
     "deviceId" TEXT NOT NULL,
     "deviceName" TEXT NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "seenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "AttachmentCopy_pkey" PRIMARY KEY ("attachmentId","deviceId")
 );

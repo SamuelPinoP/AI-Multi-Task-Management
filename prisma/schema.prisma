@@ -1061,7 +1061,9 @@ model AttachmentCopy {
   deviceId     String
   /// Such as "Chrome on Windows".
   deviceName   String
-  createdAt    DateTime @default(now())
+  /// When the device last said it has the file, at least once a day while it's in use. A browser whose data was cleared
+  /// never says that it lost its files; it only stops being seen.
+  seenAt       DateTime @default(now())
 
   attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
 

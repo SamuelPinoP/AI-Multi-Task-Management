@@ -1,29 +1,47 @@
 // Which attached files this browser has, for the page's account (#743). The files are in private storage
-// (device-files.ts), which answers only later; this list, in localStorage, tells every tab at once. A file is on it
-// only once it's whole and checked, so whatever else is in the storage is half a file.
+// (device-files.ts), which answers only later; this list of the whole ones, in localStorage, tells every tab at once.
+// It's made again from the storage once a day, so nothing is lost if it's ever wrong.
 import { useSyncExternalStore } from "react";
 import { isAttachmentId } from "@/lib/attachments/core";
 import { getPageUserId } from "@/lib/page-user";
 
-/** `deviceId` names this browser to AI Multi, for this account; `checkedAt` is when it last said what it holds. */
-export type DeviceIndex = { deviceId: string; ids: readonly string[]; checkedAt: number };
+/**
+ * `deviceId` names this browser to AI Multi, for this account; `checkedAt` is when it last said what it holds. `guest`
+ * is whether the account was a guest workspace then.
+ */
+export type DeviceIndex = { deviceId: string; ids: readonly string[]; checkedAt: number; guest: boolean };
 
 const KEY_PREFIX = "ai-multi-files:";
-const NOTHING: DeviceIndex = { deviceId: "", ids: [], checkedAt: 0 };
+const NOTHING: DeviceIndex = { deviceId: "", ids: [], checkedAt: 0, guest: false };
+/** AI Multi deletes a guest workspace nobody can come back to after 30 days (INACTIVE_GUEST_DAYS in daily-cleanup.ts). */
+const GUEST_KEPT_MS = 30 * 24 * 60 * 60_000;
 
 /** The list as it was saved, or null for anything else: storage can hold what an older version wrote. */
 export function readDeviceIndex(raw: string | null): DeviceIndex | null {
   try {
-    const { deviceId, ids, checkedAt } = JSON.parse(raw ?? "null") as Record<string, unknown>;
+    const { deviceId, ids, checkedAt, guest } = JSON.parse(raw ?? "null") as Record<string, unknown>;
     if (!isAttachmentId(deviceId) || !Array.isArray(ids) || !ids.every(isAttachmentId)) return null;
-    return { deviceId, ids, checkedAt: typeof checkedAt === "number" ? checkedAt : 0 };
+    return { deviceId, ids, checkedAt: typeof checkedAt === "number" ? checkedAt : 0, guest: guest === true };
   } catch {
     return null;
   }
 }
 
-function key() {
-  const userId = getPageUserId();
+/**
+ * The guests who left files in this browser that nothing can use any more: logging in from a guest workspace leaves it
+ * behind, and it's deleted a month later. Any other account's files wait for it to log in again.
+ */
+export function forgottenGuests(saved: Iterable<readonly [key: string, raw: string | null]>, currentUserId: string, now: number) {
+  const forgotten: string[] = [];
+  for (const [key, raw] of saved) {
+    const userId = key.startsWith(KEY_PREFIX) ? key.slice(KEY_PREFIX.length) : "";
+    const index = userId && userId !== currentUserId ? readDeviceIndex(raw) : null;
+    if (index?.guest && now - index.checkedAt > GUEST_KEPT_MS) forgotten.push(userId);
+  }
+  return forgotten;
+}
+
+function key(userId = getPageUserId()) {
   return userId ? `${KEY_PREFIX}${userId}` : null;
 }
 
@@ -54,9 +72,9 @@ export function saveDeviceIndex(change: Partial<Omit<DeviceIndex, "deviceId">>) 
   for (const listener of [...listeners]) listener();
 }
 
-/** Forgets this browser's list, and with it the name it had for AI Multi. */
-export function forgetDeviceIndex() {
-  const own = key();
+/** Forgets an account's list, the page's unless another is given, and with it the name this browser had for AI Multi. */
+export function forgetDeviceIndex(userId?: string) {
+  const own = key(userId);
   if (own) window.localStorage.removeItem(own);
   for (const listener of [...listeners]) listener();
 }

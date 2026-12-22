@@ -12,6 +12,8 @@ export const ATTACHMENTS_PER_ITEM = 20;
 export const ATTACHMENT_NAME_MAX = 180;
 /** The most files one device says it holds at a time. */
 export const HELD_MAX = 5_000;
+/** A device that hasn't said what it holds for this long doesn't count when the last copy of a file is about to go. */
+export const COPY_COUNTS_DAYS = 30;
 
 /**
  * The kinds of item a file can be attached to. A new kind, such as an event or a comment, needs its name here, its
@@ -21,7 +23,10 @@ export const ATTACHMENT_PARENTS = ["note", "task"] as const;
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENTS)[number];
 export type AttachmentParent = { kind: AttachmentParentKind; id: string };
 
-/** An attachment as pages get it. `copies` are the devices that have the file, which only the person who attached it sees. */
+/**
+ * An attachment as pages get it. `copies` are the devices that have the file, the last seen first, which only the person
+ * who attached it sees.
+ */
 export type AttachmentView = {
   id: string;
   name: string;
@@ -29,7 +34,7 @@ export type AttachmentView = {
   size: number;
   checksum: string;
   user: { id: string; name: string | null };
-  copies: { deviceId: string; deviceName: string }[];
+  copies: { deviceId: string; deviceName: string; seenAt: string | Date }[];
 };
 
 /** A new attachment, as the device that has the file sends it. */
@@ -43,7 +48,10 @@ export type NewAttachment = {
   deviceId: string;
 };
 
-/** What a device hears back about the files it holds: which no longer exist, so it drops them, and which no other device has. */
+/**
+ * What a device hears back about the files it holds: which no longer exist, so it drops them, and which no other device
+ * has, of those seen in the last COPY_COUNTS_DAYS.
+ */
 export type HeldAnswer = { gone: string[]; onlyHere: { id: string; name: string }[] };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
