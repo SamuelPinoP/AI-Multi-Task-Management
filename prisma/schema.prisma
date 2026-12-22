@@ -1112,9 +1112,9 @@ model ProjectMember {
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
-  tasks   Task[]
+  project     Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user        User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  tasks       Task[]
 
   @@unique([projectId, userId])
   @@index([projectId])

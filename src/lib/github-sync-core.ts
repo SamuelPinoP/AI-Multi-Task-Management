@@ -232,12 +232,15 @@ export function isGithubVia(via: string | null) {
 
 // ---- When a run sets out ---------------------------------------------------------------------------------------------
 
+/** The pages with tasks of all the reader's projects. */
+const PAGES_WITH_ALL_TASKS = ["/", "/tasks", "/board", "/today", "/events", "/events/calendar", "/roadmap"];
+
 /**
  * Which projects' tasks the page at `pathname` shows, for someone who comes back to it: one project's, the project's of
  * one task, all of the reader's, or null for a page without tasks. Opening these pages sets off a run too.
  */
 export function githubSyncScopeOf(pathname: string): { projectId?: string; taskId?: string } | null {
-  if (["/", "/tasks", "/board", "/today"].includes(pathname)) return {};
+  if (PAGES_WITH_ALL_TASKS.includes(pathname)) return {};
   const [, area, id, view, ...rest] = pathname.split("/");
   if (!id || rest.length > 0) return null;
   if (area === "tasks" && view === undefined) return { taskId: id };

@@ -273,7 +273,7 @@ test("Sync now says what came of it", () => {
 });
 
 test("the pages that show a connected project's tasks set off a run", () => {
-  for (const page of ["/", "/tasks", "/board", "/today"]) assert.deepEqual(githubSyncScopeOf(page), {}, page);
+  for (const page of ["/", "/tasks", "/board", "/today", "/events", "/events/calendar", "/roadmap"]) assert.deepEqual(githubSyncScopeOf(page), {}, page);
   assert.deepEqual(githubSyncScopeOf("/tasks/t1"), { taskId: "t1" });
   assert.deepEqual(githubSyncScopeOf("/projects/p1"), { projectId: "p1" });
   assert.deepEqual(githubSyncScopeOf("/projects/p1/board"), { projectId: "p1" });
