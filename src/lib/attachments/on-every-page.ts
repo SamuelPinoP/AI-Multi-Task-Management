@@ -10,9 +10,13 @@ const LOG_OUT_WAITS_MS = 5_000;
 const load = () => import("@/lib/attachments/client");
 const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
-/** Mounted by the app shell. `version` is what the sidebar's counts say about the files (`WorkspaceNav.files`). */
-export function useFilesOnEveryPage(version: string) {
+/**
+ * Mounted by the app shell, with the sidebar's counts: their `files` says when there may be something to do. Every answer is
+ * looked at, also one that says the same as the last, as after a file was attached here and someone else deleted it.
+ */
+export function useFilesOnEveryPage(counts: { files: string } | null) {
   useEffect(() => {
+    const version = counts?.files ?? "";
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
       clearTimeout(timer);
@@ -27,7 +31,7 @@ export function useFilesOnEveryPage(version: string) {
       clearTimeout(timer);
       connection?.removeEventListener?.("change", look);
     };
-  }, [version]);
+  }, [counts]);
 }
 
 /**

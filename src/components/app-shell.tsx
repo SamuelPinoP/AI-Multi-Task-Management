@@ -1354,7 +1354,7 @@ export function AppShell({
   }, [loadedMidSync, refreshIfChanged, showWorkspaceShell]);
 
   // Attached files (#743) come here before anyone opens the note or task they're on, whenever the counts say there are new ones.
-  useFilesOnEveryPage(nav?.files ?? "");
+  useFilesOnEveryPage(nav);
 
   // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker

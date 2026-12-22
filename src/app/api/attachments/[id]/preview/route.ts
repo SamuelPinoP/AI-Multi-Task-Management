@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { attachmentPreview } from "@/lib/attachments/server";
+import { attachmentPreview } from "@/lib/attachments/reads";
 import { requireApiUser } from "@/lib/auth";
 
 type RouteContext = { params: Promise<{ id: string }> };

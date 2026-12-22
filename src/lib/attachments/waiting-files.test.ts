@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { projectChatStorageTestHooks } from "../project-chat-storage";
-import { findWaitingFileStore, waitingFileKey } from "./waiting-files";
+import { findWaitingFileStore, readLocalLink, waitingFileKey } from "./waiting-files";
 
 const ID = "3f2b8c1e-0d4a-4b6f-9a57-6f0c1d2e3a4b";
 const FILE = { key: waitingFileKey(ID), attachmentId: ID, size: 2_048 };
@@ -97,5 +97,29 @@ test("previews with a database of their own never reach production's bucket, and
 
   delete process.env.VERCEL;
   delete process.env.VERCEL_ENV;
-  assert.equal(await link(), `/api/attachments/${ID}/file`);
+  assert.match((await link())!, new RegExp(`^/api/attachments/${ID}/file\\?`));
+});
+
+test("in development a link is signed like the bucket's: for one file, one way, all of its bytes and ten minutes", async ({ mock }) => {
+  withoutBucket();
+  for (const name of ["VERCEL", "VERCEL_ENV", "PREVIEW_DATABASE_URL"]) delete process.env[name];
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T10:00:00Z") });
+  const store = findWaitingFileStore()!;
+  const { url, headers } = await store.uploadLink(FILE);
+  assert.deepEqual(headers, { "Content-Type": "application/octet-stream" });
+  const send = `http://localhost:3000${url}`;
+  const get = `http://localhost:3000${await store.downloadLink(FILE)}`;
+  assert.equal(readLocalLink("PUT", ID, send)?.size, 2_048);
+  assert.ok(readLocalLink("GET", ID, get));
+
+  const another = "9b2f8c1e-0d4a-4b6f-9a57-6f0c1d2e3a4b";
+  assert.equal(readLocalLink("GET", ID, send), null, "a link to send a file doesn't get it");
+  assert.equal(readLocalLink("PUT", ID, get), null, "nor the other way round");
+  assert.equal(readLocalLink("GET", another, get), null, "another file");
+  assert.equal(readLocalLink("PUT", ID, send.replace("size=2048", "size=4096")), null, "more bytes");
+  assert.equal(readLocalLink("GET", ID, `http://localhost:3000/api/attachments/${ID}/file`), null, "no signature");
+  mock.timers.tick(store.linkSeconds * 1000 - 1);
+  assert.ok(readLocalLink("GET", ID, get));
+  mock.timers.tick(1);
+  assert.equal(readLocalLink("GET", ID, get), null, "too late");
 });

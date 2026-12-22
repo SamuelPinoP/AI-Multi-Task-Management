@@ -75,6 +75,14 @@ const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a,
 // A cold Neon start can take longer than Prisma's 5-second default for an interactive transaction.
 const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 15_000 };
 
+/**
+ * What goes with the Android app's connection when it ends: its phone's address for push messages (#689), and the phone as
+ * a device that keeps attached files (#748), so the cloud keeps none for it any more.
+ */
+function forgetPhone(db: Pick<PrismaClient, "phonePush" | "device">, where: { grantId: string; grant?: { userId: string } }) {
+  return [db.phonePush.deleteMany({ where }), db.device.deleteMany({ where })];
+}
+
 const isUniqueViolation = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 
 export function prismaOAuthStore(db: PrismaClient): OAuthStore {
@@ -173,8 +181,7 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
         const devicesLeft = await tx.mcpRefreshToken.count({ where: { grantId, expiresAt: { gt: now } } });
         if (devicesLeft === 0) {
           await tx.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } });
-          // Its phone's address for push messages goes with it (#689).
-          await tx.phonePush.deleteMany({ where: { grantId } });
+          for (const step of forgetPhone(tx, { grantId })) await step;
         }
       }, TRANSACTION_OPTIONS);
     },
@@ -183,7 +190,7 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
       await db.$transaction([
         db.mcpGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } }),
         db.mcpRefreshToken.deleteMany({ where: { grantId } }),
-        db.phonePush.deleteMany({ where: { grantId } }),
+        ...forgetPhone(db, { grantId }),
       ]);
     },
   };
@@ -198,7 +205,7 @@ export type ConnectedApp = {
   lastUsedAt: Date | null;
 };
 
-type GrantDb = Pick<PrismaClient, "mcpGrant" | "mcpRefreshToken" | "phonePush" | "$transaction">;
+type GrantDb = Pick<PrismaClient, "mcpGrant" | "mcpRefreshToken" | "phonePush" | "device" | "$transaction">;
 
 /** The apps connected to an account, newest first, for Connected apps on the Integrations page. */
 export function listConnectedApps(db: Pick<PrismaClient, "mcpGrant">, userId: string): Promise<ConnectedApp[]> {
@@ -210,16 +217,14 @@ export function listConnectedApps(db: Pick<PrismaClient, "mcpGrant">, userId: st
 }
 
 /**
- * Disconnect on the Integrations page: revokes the grant and its refresh tokens at once, and forgets its phone's
- * address for push messages (#689). False when
- * the grant isn't this person's or was already revoked.
+ * Disconnect on the Integrations page: revokes the grant and its refresh tokens at once, and forgets its phone. False
+ * when the grant isn't this person's or was already revoked.
  */
 export async function disconnectApp(db: GrantDb, userId: string, grantId: string, now: Date) {
   const [revoked] = await db.$transaction([
     db.mcpGrant.updateMany({ where: { id: grantId, userId, revokedAt: null }, data: { revokedAt: now } }),
     db.mcpRefreshToken.deleteMany({ where: { grantId, grant: { userId } } }),
-    // The Android app's address for push messages goes with the connection (#689).
-    db.phonePush.deleteMany({ where: { grantId, grant: { userId } } }),
+    ...forgetPhone(db, { grantId, grant: { userId } }),
   ]);
   return revoked.count === 1;
 }

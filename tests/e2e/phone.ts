@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { mintAccessToken } from "../../src/lib/mcp/access-token";
 import { MOBILE_APP_IDS, MOBILE_APP_NAME } from "../../src/lib/mobile/app";
+import { fcmStubUrl } from "./fcm-stub";
 import { queryDatabase, sessionUserId } from "./helpers";
 
 // A phone connected to an account, for the Android app's API (#688, #715): a token the test mints and a grant put
@@ -36,5 +37,20 @@ export async function connectPhone(page: Page, request: APIRequestContext, scope
     [grantId, userId, clientId, MOBILE_APP_NAME, MOBILE_APP_IDS[0], scopes],
   );
   const resource = `${await serverOrigin(request)}/api/mobile`;
+  // The phone keeps a token to get new ones with, for as long as it's connected.
+  await queryDatabase(
+    `INSERT INTO "McpRefreshToken" (id, "grantId", "tokenHash", scopes, resource, "expiresAt") VALUES ($1, $2, $1, $3::text[], $4, (now() AT TIME ZONE 'utc') + interval '30 days')`,
+    [`e2e-phone-token-${randomUUID()}`, grantId, scopes, resource],
+  );
   return { userId, grantId, clientId, request, token: phoneToken({ userId, grantId, clientId, scopes, resource }) };
+}
+
+/** A Firebase installation ID (#689) of a phone of this test's own: where its push messages go. */
+export const newAddress = () => `e2e-fid-${randomUUID()}`;
+
+/** The push messages Firebase's stand-in (./fcm-stub.ts) took for an address, oldest first, with when each came. */
+export async function messagesFor(request: APIRequestContext, address: string) {
+  const response = await request.get(`${fcmStubUrl()}/test/messages?fid=${address}`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as { at: number }[];
 }
