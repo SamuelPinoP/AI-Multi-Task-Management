@@ -11,9 +11,24 @@ import { E2E_GITHUB_APP } from "../../scripts/e2e-github-app.mjs";
  * secret, the callback address, PKCE, and that a token opens only what it was given for.
  *
  * `loginToGithub` gives a browser its own GitHub account, so tests running at once don't meet. The account says how it
- * went: what each token was asked for, and whether the person's was given back.
+ * went: what each token was asked for, whether the person's was given back, and what the app asked about (#283).
  */
-type Repository = { id: number; name: string; private: boolean; pulls: string[]; issues: string[] };
+type Item = {
+  number: number;
+  title: string;
+  body: string;
+  /** A pull request's branch. */
+  branch: string;
+  author: string;
+  draft: boolean;
+  state: "open" | "closed";
+  updated_at: string;
+  closed_at: string | null;
+  merged_at: string | null;
+};
+/** What a test opens or changes: a pull request or an issue of its own, or with `number`, one that's there. */
+type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "draft">> & { close?: boolean; merge?: boolean };
+type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[] };
 type Account = {
   login: string;
   /** Clicked Authorize once; GitHub doesn't ask again. */
@@ -26,6 +41,8 @@ type Account = {
   personTokens: string[];
   /** What each installation token was asked for. */
   installationTokens: { repository_ids: number[]; permissions: Record<string, string> }[];
+  /** What the app asked for with those tokens, and the answers' statuses. */
+  requests: { path: string; status: number }[];
 };
 type AccountOptions = {
   repositories: { name: string; private?: boolean; pulls?: string[]; issues?: string[] }[];
@@ -76,15 +93,54 @@ const apiRepository = ({ id, name, private: isPrivate, issues, pulls }: Reposito
   open_issues_count: issues.length + pulls.length,
 });
 
-const apiItems = (name: string, titles: string[], first: number, kind: "pull" | "issues") =>
-  titles.map((title, index) => ({
-    number: first + index,
-    title,
-    html_url: `https://github.com/${name}/${kind}/${first + index}`,
-    user: { login: "mona" },
-    updated_at: "2026-10-20T15:00:00Z",
-    ...(kind === "pull" ? { pull_request: {} } : {}),
-  }));
+const newItem = (number: number, title: string): Item => ({
+  number,
+  title,
+  body: "",
+  branch: `change-${number}`,
+  author: "mona",
+  draft: false,
+  state: "open",
+  updated_at: "2026-10-20T15:00:00Z",
+  closed_at: null,
+  merged_at: null,
+});
+
+/** Opens or changes one of `items` now, in whole seconds like GitHub's times. */
+function changeItem(items: Item[], first: number, { number, close, merge, ...fields }: ItemChange) {
+  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  let item = items.find((existing) => existing.number === number);
+  if (!item) items.push((item = newItem(first + items.length, "A change")));
+  Object.assign(item, fields, { updated_at: now });
+  if (close || merge) Object.assign(item, { state: "closed", closed_at: now });
+  if (merge) item.merged_at = now;
+  return item;
+}
+
+/** Pull requests are numbered from 21 and issues from 1, so none has another's number. */
+const FIRST = { pulls: 21, issues: 1 };
+
+const apiItem = (name: string, item: Item, kind: "pull" | "issues") => ({
+  number: item.number,
+  title: item.title,
+  body: item.body,
+  html_url: `https://github.com/${name}/${kind}/${item.number}`,
+  user: { login: item.author },
+  state: item.state,
+  updated_at: item.updated_at,
+  closed_at: item.closed_at,
+});
+const apiPull = (name: string, item: Item) => ({ ...apiItem(name, item, "pull"), draft: item.draft, merged_at: item.merged_at, head: { ref: item.branch } });
+/** As an issue, which GitHub counts pull requests as too: no branch, and the merge is told elsewhere. */
+const apiPullAsIssue = (name: string, item: Item) => ({ ...apiItem(name, item, "pull"), draft: item.draft, pull_request: { merged_at: item.merged_at } });
+
+/** A page of a list as GitHub gives it: the open ones unless asked for all, the last changed first. */
+function pageOf<T extends { state: string; updated_at: string }>(items: T[], params: URLSearchParams) {
+  const size = Number(params.get("per_page") ?? 30);
+  const first = (Number(params.get("page") ?? 1) - 1) * size;
+  const listed = items.filter((item) => params.get("state") === "all" || item.state === "open");
+  return listed.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(first, first + size);
+}
 
 /** Answers the App's part of GitHub; false when the request isn't part of it. */
 export async function answerGithubApp(request: http.IncomingMessage, response: http.ServerResponse, url: URL): Promise<boolean> {
@@ -115,7 +171,13 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
   if (testLogin) {
     if (request.method === "PUT") {
       const { repositories, installed, authorized = false, needsApproval = false } = JSON.parse(body) as AccountOptions;
-      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [] }) => ({ id: (lastId += 1), name, private: isPrivate, pulls, issues }));
+      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [] }) => ({
+        id: (lastId += 1),
+        name,
+        private: isPrivate,
+        pulls: pulls.map((title, index) => newItem(FIRST.pulls + index, title)),
+        issues: issues.map((title, index) => newItem(FIRST.issues + index, title)),
+      }));
       accounts.set(testLogin, {
         login: testLogin,
         authorized,
@@ -126,12 +188,20 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
           : null,
         personTokens: [],
         installationTokens: [],
+        requests: [],
       });
     }
     const account = accounts.get(testLogin);
     if (!account) return json(404, {});
     if (testAction === "uninstall") account.installation = null;
     if (testAction === "suspend" && account.installation) account.installation.suspended = true;
+    if (testAction === "pulls" || testAction === "issues" || testAction === "rename") {
+      const { repository: name, to, ...change } = JSON.parse(body) as ItemChange & { repository: string; to?: string };
+      const repository = account.repositories.find((existing) => existing.name === name);
+      if (!repository) return json(404, {});
+      if (testAction !== "rename") return json(200, changeItem(repository[testAction], FIRST[testAction], change));
+      repository.name = to ?? name;
+    }
     return json(200, account);
   }
 
@@ -236,12 +306,28 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (!grant || !account) return json(401, { message: "Bad credentials" });
     if (account.installation?.suspended) return json(403, { message: "This installation has been suspended" });
     const repository = account.repositories.find(({ id }) => id === grant.repository);
-    if (!repository || !account.installation?.repositories.includes(repository.id)) return json(404, { message: "Not Found" });
-    const pulls = apiItems(repository.name, repository.pulls, 21, "pull");
-    if (url.pathname === `/repositories/${repository.id}`) return json(200, apiRepository(repository));
-    if (url.pathname === `/repos/${repository.name}/pulls`) return json(200, pulls);
-    if (url.pathname === `/repos/${repository.name}/issues`) return json(200, [...pulls, ...apiItems(repository.name, repository.issues, 1, "issues")]);
-    return json(404, { message: "Not Found" });
+    const answer = (status: number, value: unknown) => {
+      account.requests.push({ path: `${url.pathname}${url.search}`, status });
+      if (status !== 304) return json(status, value);
+      response.writeHead(304).end();
+      return true;
+    };
+    if (!repository || !account.installation?.repositories.includes(repository.id)) return answer(404, { message: "Not Found" });
+    const { id, name, pulls, issues } = repository;
+    if (url.pathname === `/repositories/${id}`) return answer(200, apiRepository(repository));
+    const base = [`/repositories/${id}`, `/repos/${name}`].find((start) => url.pathname.startsWith(`${start}/`));
+    const [, kind, number] = /^\/(pulls|issues)(?:\/(\d+))?$/.exec(base ? url.pathname.slice(base.length) : "") ?? [];
+    if (!kind) return answer(404, { message: "Not Found" });
+    const all = kind === "pulls" ? pulls.map((item) => apiPull(name, item)) : [...pulls.map((item) => apiPullAsIssue(name, item)), ...issues.map((item) => apiItem(name, item, "issues"))];
+    if (number) {
+      const found = all.find((item) => item.number === Number(number));
+      return found ? answer(200, found) : answer(404, { message: "Not Found" });
+    }
+    // While nothing on the page changed, whoever sends its tag back gets only that.
+    const page = pageOf(all, url.searchParams);
+    const tag = `W/"${createHash("sha256").update(JSON.stringify(page)).digest("hex")}"`;
+    response.setHeader("ETag", tag);
+    return request.headers["if-none-match"] === tag ? answer(304, null) : answer(200, page);
   }
   return false;
 }
@@ -259,5 +345,20 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
   const account = { ...options, repositories: repositories.map((repository) => ({ ...repository, name: full(repository.name) })), installed: installed?.map(full) };
   await ask("", { method: "PUT", body: JSON.stringify(account) });
   await context.addCookies([{ name: "github_login", value: login, url: stub }]);
-  return { login, full, state: () => ask(), uninstall: () => ask("/uninstall", { method: "POST" }), suspend: () => ask("/suspend", { method: "POST" }) };
+  const change = async (kind: "pulls" | "issues", repository: string, fields: ItemChange) => {
+    const response = await fetch(`${stub}/test/accounts/${login}/${kind}`, { method: "POST", body: JSON.stringify({ ...fields, repository: full(repository) }) });
+    if (!response.ok) throw new Error(`GitHub's stand-in answered ${response.status}`);
+    return (await response.json()) as Item;
+  };
+  return {
+    login,
+    full,
+    state: () => ask(),
+    uninstall: () => ask("/uninstall", { method: "POST" }),
+    suspend: () => ask("/suspend", { method: "POST" }),
+    /** Opens a pull request, or with `number`, changes, merges or closes one. */
+    pull: (repository: string, fields: ItemChange) => change("pulls", repository, fields),
+    issue: (repository: string, fields: ItemChange) => change("issues", repository, fields),
+    rename: (repository: string, to: string) => ask("/rename", { method: "POST", body: JSON.stringify({ repository: full(repository), to: full(to) }) }),
+  };
 }

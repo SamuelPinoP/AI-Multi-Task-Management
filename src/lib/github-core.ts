@@ -24,6 +24,19 @@ export function parseGithubRepo(input: unknown): string | null {
   return `${owner}/${name}`;
 }
 
+/**
+ * The pull request or issue a pasted address opens, or null: https://github.com/owner/name/pull/12, with or without what
+ * follows the number in the address bar (/files, #issuecomment-1), or the same with /issues/.
+ */
+export function parseGithubItemUrl(input: unknown): { repo: string; kind: "PULL_REQUEST" | "ISSUE"; number: number } | null {
+  if (typeof input !== "string") return null;
+  const match = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/?#]+\/[^/?#]+)\/(pull|issues)\/(\d{1,9})(?:[/?#]|$)/i.exec(input.trim());
+  const repo = match && parseGithubRepo(match[1]);
+  const number = Number(match?.[3]);
+  if (!match || !repo || number < 1) return null;
+  return { repo, kind: match[2].toLowerCase() === "pull" ? "PULL_REQUEST" : "ISSUE", number };
+}
+
 export function githubRepoUrl(repo: string) {
   return `https://github.com/${repo}`;
 }
@@ -45,7 +58,7 @@ export const LATEST_PULLS = "/pulls?state=open&sort=updated&direction=desc&per_p
 export const LATEST_ISSUES = "/issues?state=open&sort=updated&direction=desc&per_page=15";
 
 /** Only links into github.com are shown, whatever the API answers. */
-function safeGithubUrl(value: unknown, fallback: string) {
+export function safeGithubUrl(value: unknown, fallback: string) {
   return typeof value === "string" && value.startsWith("https://github.com/") ? value : fallback;
 }
 
@@ -157,4 +170,10 @@ export function describeGithubProblem(problem: GithubProblem, repo: string) {
   if (problem === "suspended") return `AI Multi is suspended on GitHub, so it can't read ${repo} until the suspension is lifted there.`;
   if (problem === "not-included") return `AI Multi can't read ${repo} any more. It was taken out of the repositories the app can open on GitHub, or deleted.`;
   return "GitHub couldn't be reached. The latest issues and pull requests will show again soon.";
+}
+
+/** The same for something a person just asked for, and can ask for again: connecting, Sync now, a pasted address. */
+export function describeGithubFailure(problem: GithubProblem, repo: string) {
+  if (needsGithubReconnect(problem)) return describeGithubProblem(problem, repo);
+  return problem === "rate-limited" ? "GitHub is limiting requests right now. Try again in a few minutes." : "GitHub couldn't be reached. Try again.";
 }

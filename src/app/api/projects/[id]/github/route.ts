@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { requireApiUser, type AuthUser } from "@/lib/auth";
 import { fetchGithubSummary, lookUpGithubRepo } from "@/lib/github";
 import { getGithubChoices, getGithubInstallations, githubConnection } from "@/lib/github-connect";
-import { describeGithubProblem, needsGithubReconnect, parseGithubRepo, type GithubProblem } from "@/lib/github-core";
+import { describeGithubFailure, describeGithubProblem, needsGithubReconnect, parseGithubRepo } from "@/lib/github-core";
+import { setProjectRepository, syncGithubAfter } from "@/lib/github-sync";
 import { accountRequiredResponse } from "@/lib/guest-limits";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, isProjectOwner, type ProjectAccess } from "@/lib/project-access";
@@ -25,9 +26,12 @@ async function checkAccess(context: RouteContext): Promise<Check | { response: N
 
 const ownerOnly = () => NextResponse.json({ error: "Only the project owner can change the linked repository." }, { status: 403 });
 
+/** Changing the repository also takes its links off the project's tasks, which can be many. */
+const CHANGE_TRANSACTION = { maxWait: 10_000, timeout: 15_000 };
+
 /**
  * The project's repository with its latest open pull requests and issues: a public one linked by its name (SMART-12), or
- * one connected through the AI Multi app (#487). `{ repo: null }` when there is none.
+ * one connected through the AI Multi app (#487), with when its tasks last synced (#283). `{ repo: null }` when there is none.
  */
 export async function GET(_req: Request, context: RouteContext) {
   try {
@@ -41,14 +45,17 @@ export async function GET(_req: Request, context: RouteContext) {
     // Without the app's settings, a connected repository reads as a public link: it shows unless it's private.
     const installations = connection ? getGithubInstallations() : null;
     const result = connection && installations ? await installations.summary(connection) : await fetchGithubSummary(repo);
-    if ("problem" in result) return NextResponse.json({ repo, problem: result.problem, message: describeGithubProblem(result.problem, repo) });
+    // Read last: opening the page may have set off a sync, which is done by now if GitHub was quick.
+    const synced = connection && installations ? await prisma.project.findUnique({ where: { id: check.projectId }, select: { githubSyncedAt: true } }) : null;
+    const syncedAt = synced?.githubSyncedAt ?? null;
+    if ("problem" in result) return NextResponse.json({ repo, syncedAt, problem: result.problem, message: describeGithubProblem(result.problem, repo) });
 
     const { summary } = result;
     if (connection && installations && summary.repo !== repo) {
       // Renamed on GitHub since. Only while it's still this project's repository.
       await prisma.project.updateMany({ where: { id: check.projectId, githubRepositoryId: connection.repositoryId }, data: { githubRepo: summary.repo } });
     }
-    return NextResponse.json({ repo, summary });
+    return NextResponse.json({ repo, syncedAt, summary });
   } catch (error) {
     console.error("GET /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to load the repository" }, { status: 500 });
@@ -82,7 +89,7 @@ async function link({ access, projectId }: Check, input: unknown) {
   }
   // GitHub busy or unreachable: link it anyway; the panel retries on its own.
   const repo = "repo" in lookup ? lookup.repo : parsed;
-  await prisma.project.update({ where: { id: projectId }, data: { githubRepo: repo, githubInstallationId: null, githubRepositoryId: null } });
+  await prisma.$transaction((tx) => setProjectRepository(tx, projectId, { githubRepo: repo, githubInstallationId: null, githubRepositoryId: null }), CHANGE_TRANSACTION);
   notifyLive({ projectIds: [projectId] });
   return NextResponse.json({ repo, checked: "repo" in lookup });
 }
@@ -103,24 +110,51 @@ async function connect({ user, access, projectId }: Check, repositoryId: unknown
   // And only if the app still can, which its first token proves.
   const found = await installations.repository(connection);
   if ("problem" in found) {
-    return NextResponse.json({ error: connectProblem(found.problem, choice.name) }, { status: needsGithubReconnect(found.problem) ? 409 : 502 });
+    return NextResponse.json({ error: describeGithubFailure(found.problem, choice.name) }, { status: needsGithubReconnect(found.problem) ? 409 : 502 });
   }
 
   const repo = found.repository.full_name;
-  await prisma.$transaction([
-    prisma.project.update({
-      where: { id: projectId },
-      data: { githubRepo: repo, githubInstallationId: connection.installationId, githubRepositoryId: connection.repositoryId },
-    }),
-    prisma.githubRepositoryList.deleteMany({ where: { userId: user.id } }),
-  ]);
+  await prisma.$transaction(async (tx) => {
+    await setProjectRepository(tx, projectId, { githubRepo: repo, githubInstallationId: connection.installationId, githubRepositoryId: connection.repositoryId });
+    await tx.githubRepositoryList.deleteMany({ where: { userId: user.id } });
+  }, CHANGE_TRANSACTION);
   notifyLive({ projectIds: [projectId] });
+  // The first sync links the tasks that recent pull requests name (#283).
+  await syncGithubAfter({ userId: user.id, projectId });
   return NextResponse.json({ repo });
 }
 
-function connectProblem(problem: GithubProblem, repo: string) {
-  if (needsGithubReconnect(problem)) return describeGithubProblem(problem, repo);
-  return problem === "rate-limited" ? "GitHub is limiting requests right now. Try again in a few minutes." : "GitHub couldn't be reached. Try again.";
+/**
+ * The project's two switches (#283), for the owner and admins: `{ startOnOpen }`, whether an open pull request moves a To
+ * do task to In progress, and `{ finishOnMerge }`, whether merging one that fixes a task moves it to Done.
+ */
+export async function PATCH(req: Request, context: RouteContext) {
+  try {
+    const check = await checkAccess(context);
+    if ("response" in check) return check.response;
+    const { access, projectId } = check;
+    if (!canConnectGithub(access.accessLevel)) {
+      return NextResponse.json({ error: "Only the project's owner and admins can change this." }, { status: 403 });
+    }
+    const body = (await req.json().catch(() => null)) as { startOnOpen?: unknown; finishOnMerge?: unknown } | null;
+    const { startOnOpen, finishOnMerge } = body ?? {};
+    if (typeof startOnOpen !== "boolean" && typeof finishOnMerge !== "boolean") {
+      return NextResponse.json({ error: "Choose whether the switch is on or off." }, { status: 400 });
+    }
+    const project = await prisma.project.update({
+      where: { id: projectId },
+      data: {
+        githubStartOnOpen: typeof startOnOpen === "boolean" ? startOnOpen : undefined,
+        githubFinishOnMerge: typeof finishOnMerge === "boolean" ? finishOnMerge : undefined,
+      },
+      select: { githubStartOnOpen: true, githubFinishOnMerge: true },
+    });
+    notifyLive({ projectIds: [projectId] }, "change", {}, { phones: false });
+    return NextResponse.json({ startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge });
+  } catch (error) {
+    console.error("PATCH /api/projects/[id]/github error:", error);
+    return NextResponse.json({ error: "Failed to save the setting" }, { status: 500 });
+  }
 }
 
 /** Unlinks a public repository, for the owner, or disconnects one connected through the app, for the owner and admins. */
@@ -130,12 +164,10 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if ("response" in check) return check.response;
     const { access, projectId } = check;
     if (!canConnectGithub(access.accessLevel)) return ownerOnly();
-    const { count } = await prisma.project.updateMany({
-      // An admin's request takes nothing but a connection, even if the owner links a public repository meanwhile.
-      where: { id: projectId, ...(isProjectOwner(access) ? {} : { githubInstallationId: { not: null } }) },
-      data: { githubRepo: null, githubInstallationId: null, githubRepositoryId: null },
-    });
-    if (count === 0) return ownerOnly();
+    const none = { githubRepo: null, githubInstallationId: null, githubRepositoryId: null };
+    // An admin's request takes nothing but a connection, even if the owner links a public repository meanwhile.
+    const connected = isProjectOwner(access) ? {} : { githubInstallationId: { not: null } };
+    if (!(await prisma.$transaction((tx) => setProjectRepository(tx, projectId, none, connected), CHANGE_TRANSACTION))) return ownerOnly();
     notifyLive({ projectIds: [projectId] });
     return NextResponse.json({ repo: null });
   } catch (error) {

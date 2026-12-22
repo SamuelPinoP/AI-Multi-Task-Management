@@ -7,6 +7,7 @@ import {
   parseTaskNumber,
   parseTaskNumberQuery,
   taskBranchName,
+  taskClosingLine,
   taskNumberPath,
   taskNumberSpans,
 } from "./task-number";
@@ -15,6 +16,7 @@ test("a task's number reads AM-142, and its short address is /t/142", () => {
   assert.equal(formatTaskNumber(142), "AM-142");
   assert.equal(formatTaskNumber(1), "AM-1");
   assert.equal(taskNumberPath(142), "/t/142");
+  assert.equal(taskClosingLine(142), "Fixes AM-142");
 });
 
 test("the branch name is the number and the title in lowercase", () => {

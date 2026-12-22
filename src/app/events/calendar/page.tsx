@@ -360,7 +360,8 @@ export default function EventsCalendarPage() {
 
   /**
    * Saves a change to a task. The API takes the whole task, so its other
-   * fields go along as they are (labels stay when `labelIds` is left out).
+   * fields go along as they are (labels stay when `labelIds` is left out, and
+   * the status when `statusSeen` says this page didn't change it).
    */
   async function patchTask(task: CalendarTask, change: { status?: CalendarTaskStatus; dueDate?: string | null }) {
     try {
@@ -371,6 +372,7 @@ export default function EventsCalendarPage() {
         body: JSON.stringify({
           title: task.title,
           status: change.status ?? task.status,
+          statusSeen: change.status ? undefined : task.status,
           description: task.description ?? "",
           priority: task.priority,
           dueDate: change.dueDate !== undefined ? change.dueDate : task.dueDate,

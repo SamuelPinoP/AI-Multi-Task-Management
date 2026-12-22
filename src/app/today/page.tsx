@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requirePageUser } from "@/lib/auth";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { normalizeRecurrence } from "@/lib/recurrence";
 import { TodayWorkspace } from "@/components/today-workspace";
 
@@ -7,6 +8,7 @@ import { TodayWorkspace } from "@/components/today-workspace";
 export default async function TodayPage() {
   const user = await requirePageUser();
 
+  const loadedAt = new Date().toISOString();
   const [tasks, events] = user
     ? await Promise.all([
         prisma.task.findMany({
@@ -21,9 +23,11 @@ export default async function TodayPage() {
         }),
       ])
     : [[], []];
+  if (user) await syncGithubAfter({ userId: user.id });
 
   return (
     <TodayWorkspace
+      loadedAt={loadedAt}
       initialTasks={tasks.map((task) => ({ ...task, dueDate: task.dueDate ? task.dueDate.toISOString() : null }))}
       initialEvents={events.map((event) => ({
         ...event,

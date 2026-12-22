@@ -332,6 +332,7 @@ test("update_task: finds the task by its exact title, ignoring case, and hands u
         {
           title: "Write the release notes",
           status: "DONE",
+          statusSeen: "IN_PROGRESS",
           priority: "URGENT",
           recurrence: "NONE",
           dueDate: parseTaskDueDateForStorage("2026-11-25"),
@@ -413,6 +414,8 @@ test("update_task: assignees are members of the task's project, by name or \"me\
   assert.deepEqual(calls[2].args[1], {
     title: "Fix the hero image on the home page",
     status: "IN_PROGRESS",
+    // The status it started from, so the task keeps the one it has by the time this is saved (#283).
+    statusSeen: "IN_PROGRESS",
     priority: "URGENT",
     recurrence: "NONE",
     dueDate: new Date("2026-11-18T00:00:00.000Z"),

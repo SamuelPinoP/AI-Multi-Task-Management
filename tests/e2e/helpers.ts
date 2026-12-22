@@ -1,5 +1,6 @@
 import "dotenv/config";
-import { expect, test, type BrowserContext, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { allowanceFor, untilReset } from "../../src/lib/ai/allowance";
@@ -172,6 +173,12 @@ export async function longPress(target: Locator) {
   await target.click({ delay: 700 });
 }
 
+/** Half a minute away (say, on the phone), then the window gets focus again. The page's clock is Playwright's (`page.clock.install()`). */
+export async function comeBack(page: Page) {
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
 /** Runs one query against the test database (the server's DATABASE_URL). */
 export async function queryDatabase<T extends Record<string, unknown> = Record<string, unknown>>(text: string, values: unknown[] = []) {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -307,4 +314,24 @@ export async function signUpAndLogIn(
   }
 
   return { name, username, email, password };
+}
+
+/** Someone in the owner's project who can't manage it, in a browser of their own. */
+export async function addEditor(browser: Browser, owner: Page, projectId: string, label: string) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const { email } = await signUpAndLogIn(page, label);
+  expect((await owner.request.post(`/api/projects/${projectId}/invitations`, { data: { email, role: "EDITOR" } })).ok()).toBe(true);
+  const [invitation] = (await (await page.request.get("/api/project-invitations")).json()) as { id: string }[];
+  expect((await page.request.patch(`/api/project-invitations/${invitation.id}`, { data: { action: "ACCEPT" } })).ok()).toBe(true);
+  return page;
+}
+
+/** The page has nothing WCAG A or AA forbids, as far as axe can tell, and fits the screen's width. `state` names it in a failure. */
+export async function expectAccessible(page: Page, state: string) {
+  // Animations change colors, so let the dialogs' finish first.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
+  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.target.join(" ")}`), state).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${state} fits the screen`).toBeLessThanOrEqual(0);
 }

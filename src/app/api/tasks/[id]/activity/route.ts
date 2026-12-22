@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { isGithubVia } from "@/lib/github-sync-core";
 import { prisma } from "@/lib/prisma";
 import { COMMENT_SELECT, commentJson, displayName, findVisibleTask } from "@/lib/task-comments-server";
 import { canCommentOnTask } from "@/lib/task-history-server";
@@ -32,7 +33,8 @@ export async function GET(_req: Request, context: RouteContext) {
 
     return NextResponse.json({
       comments: comments.map((comment) => commentJson(comment, user.id)),
-      events: events.map(({ actor, ...event }) => ({ ...event, actor: displayName(actor) })),
+      // Nobody marked it done when its pull request merged (#283): "AI Multi marked it done via GitHub (PR #12)".
+      events: events.map(({ actor, ...event }) => ({ ...event, actor: !actor && isGithubVia(event.via) ? "AI Multi" : displayName(actor) })),
       canComment,
     });
   } catch (error) {

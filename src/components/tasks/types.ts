@@ -1,3 +1,4 @@
+import type { TaskGithubLink } from "@/lib/github-links";
 import type { Label } from "@/lib/labels";
 import type { Priority } from "@/lib/priority";
 import type { Section } from "@/lib/sections";
@@ -43,6 +44,8 @@ export type Task = {
   blockedBy?: Array<{ blockedBy: RelatedTask }>;
   /** #276: read them with `labelsOfTask`. */
   labels?: Array<{ label: Label }>;
+  /** Its pull requests and issues on GitHub (#283). */
+  links?: TaskGithubLink[];
 };
 
 export type RelatedTask = { id: string; title: string; status: TaskStatus };

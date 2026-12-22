@@ -9,6 +9,7 @@ import type { Prisma } from "@prisma/client";
 import { createActivity } from "@/lib/activity";
 import { gainsEstimate, newSubtaskFollows } from "@/lib/ai/estimate-core";
 import type { Db } from "@/lib/db-client";
+import { githubVia, type GithubMove } from "@/lib/github-sync-core";
 import { dropLabelsOutsideScope, labelScopeFor, resolveTaskLabelIds, setTaskLabels } from "@/lib/labels-server";
 import { visibleNoteWhere } from "@/lib/note-access";
 import { prisma } from "@/lib/prisma";
@@ -16,7 +17,7 @@ import { canEditProjectContent, getProjectAccess, projectAccessWhere, unauthoriz
 import type { TaskCreateData, TaskUpdateData } from "@/lib/schemas/task";
 import { findSectionFor } from "@/lib/section-writes";
 import { nextCompletedAt } from "@/lib/task-completion";
-import { loadHistoryStates, recordTaskChanges, recordTaskCreated } from "@/lib/task-history-server";
+import { loadHistoryStates, recordTaskChanges, recordTaskCreated, type HistoryActor } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 import { activityText, refuse, type WriteActor, type WriteResult } from "@/lib/writes";
 
@@ -162,6 +163,8 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     select: { id: true, status: true, title: true, userId: true, projectId: true, assigneeId: true, description: true, parentId: true, sectionId: true },
   });
   if (!existingTask) return refuse(404, "Task not found");
+  // A save that leaves the status alone doesn't write it: a pull request can merge while the save is under way (#283).
+  const keepsStatus = input.status === input.statusSeen;
 
   if (existingTask.projectId) {
     const existingAccess = await getProjectAccess(existingTask.projectId, actor.id, db);
@@ -188,10 +191,9 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     data: {
       title: input.title,
       description: input.description || null,
-      status: input.status,
+      ...(keepsStatus ? {} : { status: input.status, completedAt: nextCompletedAt(existingTask.status, input.status) }),
       priority: input.priority,
       dueDate: input.dueDate,
-      completedAt: nextCompletedAt(existingTask.status, input.status),
       recurrence: input.recurrence,
       projectId,
       assigneeId,
@@ -211,11 +213,11 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     await db.task.updateMany({ where: { parentId: id }, data: { sectionId } });
   }
   if (labels.ids) await setTaskLabels(id, labels.ids, db === prisma ? undefined : db);
-  await recordTaskChanges(before, actor, db);
+  await recordTaskChanges(before, actor, db, { except: keepsStatus ? "STATUS" : undefined });
 
   const task = await db.task.findUnique({ where: { id }, include: taskInclude(actor.id) });
   if (!task) return refuse(404, "Task not found");
-  const completed = existingTask.status !== "DONE" && task.status === "DONE";
+  const completed = !keepsStatus && existingTask.status !== "DONE" && task.status === "DONE";
   // Edits in the app show in the task's history only; the AI assistant's show in Activity too (#310).
   if (completed || actor.via) {
     await createActivity(
@@ -276,6 +278,40 @@ export async function trashTask(actor: WriteActor, id: string, db: Db = prisma):
     db,
   );
   return { ok: true, value: existingTask, followUp: { feeds: { userIds: [existingTask.userId], projectIds: [existingTask.projectId] } } };
+}
+
+/**
+ * Moves tasks as their pull requests say (#283); the history and Activity say "via GitHub (PR #12)". Nothing here asks
+ * who may: the caller chose the moves among the tasks of the repository's own project, which it holds locked. `actorId`
+ * is who pasted the pull request's address, or null when a sync found it. Returns whose tasks moved, for the follow-ups.
+ */
+export async function moveTasksForPulls(moves: readonly GithubMove[], actorId: HistoryActor["id"], db: Db): Promise<string[]> {
+  const owners = new Set<string>();
+  const now = new Date();
+  for (const { taskId, status, pull, at } of moves) {
+    const via = githubVia(pull);
+    const before = await loadHistoryStates([taskId], db);
+    const task = await db.task.update({
+      where: { id: taskId },
+      // Done when it merged, which can be a while before anyone opened the project.
+      data: { status, completedAt: status === "DONE" ? (at < now ? at : now) : null },
+      select: { id: true, title: true, userId: true, projectId: true },
+    });
+    await recordTaskChanges(before, { id: actorId, via }, db);
+    await createActivity(
+      {
+        userId: task.userId,
+        action: status === "DONE" ? "COMPLETED_TASK" : "UPDATED_TASK",
+        message: `${status === "DONE" ? "Completed task" : "Updated task"}: “${task.title}” via ${via}`,
+        entityType: "TASK",
+        entityId: task.id,
+        projectId: task.projectId,
+      },
+      db,
+    );
+    owners.add(task.userId);
+  }
+  return [...owners];
 }
 
 /** Records the web address a new task comes from (#479), such as the pull request an AI app made it for. */

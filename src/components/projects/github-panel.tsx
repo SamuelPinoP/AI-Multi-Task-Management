@@ -1,21 +1,33 @@
 "use client";
 
-import { ExternalLink, GitPullRequest, CircleDot, Lock, Star, GitFork } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ExternalLink, GitPullRequest, CircleDot, Lock, RefreshCw, Star, GitFork } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { changeGithub } from "@/components/projects/github-change";
 import { GithubRepositoryPicker } from "@/components/projects/github-repository-picker";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
+import { SwitchTrack } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
+import { useTodayKey, useUserTimeZone } from "@/components/user-time-zone";
 import { cn } from "@/lib/cn";
 import { describeGithubArrival, type GithubArrival } from "@/lib/github-connect-core";
 import { githubRepoUrl, needsGithubReconnect, type GithubItem, type GithubProblem, type GithubSummary } from "@/lib/github-core";
+import { dayAndTime } from "@/lib/github-links";
+import type { GithubSyncRules } from "@/lib/github-sync-core";
+import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 
-type PanelData = { summary?: GithubSummary; problem?: GithubProblem; message?: string };
+type PanelData = { summary?: GithubSummary; problem?: GithubProblem; message?: string; syncedAt?: string | null };
 /** The project's repository, and whether it's connected through the AI Multi app or linked by its public address. */
 type Linked = { repo: string | null; connected: boolean };
 
 const sameLink = (a: Linked, b: Linked) => a.repo === b.repo && a.connected === b.connected;
+
+/** The project's two switches (#283). */
+type Rules = Pick<GithubSyncRules, "startOnOpen" | "finishOnMerge">;
+
+/** The later of two of the project's syncs, as ISO times. */
+const later = (a: string | null, b: string | null | undefined) => (b && (!a || b > a) ? b : a);
 
 const fieldClass =
   "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-accent focus:ring-2 focus:ring-accent/25";
@@ -59,15 +71,47 @@ function ItemList({ title, icon: Icon, items, empty }: { title: string; icon: ty
   );
 }
 
+/** One of the project's switches: what happens on GitHub, what it does to the task, and whether it's on. */
+function RuleSwitch({ name, effect, on, onChange }: { name: string; effect: string; on: boolean; onChange: (() => void) | null }) {
+  const id = useId();
+  return (
+    <li className="flex items-center justify-between gap-4 border-b border-line py-3">
+      <div className="min-w-0">
+        <p id={`${id}-name`} className="text-sm font-medium">
+          {name}
+        </p>
+        <p id={`${id}-effect`} className="mt-0.5 text-xs text-muted">
+          {effect}
+        </p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-effect`}
+        disabled={!onChange}
+        onClick={() => onChange?.()}
+        className="-m-1.5 shrink-0 rounded-full p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <SwitchTrack on={on} />
+      </button>
+    </li>
+  );
+}
+
 /**
  * The project's GitHub repository with its open pull requests and issues, on the project page. The owner links a public
  * one by its address (SMART-12). With the AI Multi app set up, the owner and admins connect any repository they can open
- * on GitHub, private ones too, and disconnect it (#487). Everyone else in the project sees the repository, without buttons.
+ * on GitHub, private ones too, and disconnect it (#487). A connected repository's pull requests move the tasks they name,
+ * as two switches say, and anyone in the project can sync them now (#283, design 6B).
  */
 export function GithubPanel({
   projectId,
   repo: initialRepo,
   connected: initialConnected,
+  rules: initialRules,
+  syncedAt: initialSyncedAt,
   canLink,
   canConnect,
   arrival,
@@ -75,6 +119,9 @@ export function GithubPanel({
   projectId: string;
   repo: string | null;
   connected: boolean;
+  rules: Rules;
+  /** When its pull requests last reached the tasks. */
+  syncedAt: string | null;
   /** The owner: links and unlinks a public repository. */
   canLink: boolean;
   /** The owner and admins, when the AI Multi app is set up here. */
@@ -82,14 +129,33 @@ export function GithubPanel({
   /** How the trip to GitHub that just ended went. */
   arrival: GithubArrival | null;
 }) {
+  const router = useRouter();
+  const timeZone = useUserTimeZone();
+  const todayKey = useTodayKey();
   const endpoint = `/api/projects/${projectId}/github`;
   const initial = { repo: initialRepo, connected: initialConnected };
   const [linked, setLinked] = useState<Linked>(initial);
+  const [syncedAt, setSyncedAt] = useState(initialSyncedAt);
   // When someone else changes the repository, the page comes again with the new one (#496).
   const [seen, setSeen] = useState<Linked>(initial);
   if (!sameLink(seen, initial)) {
     setSeen(initial);
-    if (!sameLink(linked, initial)) setLinked(initial);
+    if (!sameLink(linked, initial)) {
+      setLinked(initial);
+      setSyncedAt(initialSyncedAt);
+    }
+  }
+  // The same goes for a switch or a sync of theirs.
+  const [rules, setRules] = useState(initialRules);
+  const [seenRules, setSeenRules] = useState(initialRules);
+  if (seenRules.startOnOpen !== initialRules.startOnOpen || seenRules.finishOnMerge !== initialRules.finishOnMerge) {
+    setSeenRules(initialRules);
+    setRules(initialRules);
+  }
+  const [seenSync, setSeenSync] = useState(initialSyncedAt);
+  if (seenSync !== initialSyncedAt) {
+    setSeenSync(initialSyncedAt);
+    setSyncedAt(later(syncedAt, initialSyncedAt));
   }
   const { repo, connected } = linked;
   const [loaded, setLoaded] = useState<{ of: Linked; data: PanelData } | null>(null);
@@ -102,6 +168,9 @@ export function GithubPanel({
   const [opening, setOpening] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState(canConnect ? describeGithubArrival(arrival) : "");
+  const [savingRule, setSavingRule] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState("");
   const section = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -113,6 +182,7 @@ export function GithubPanel({
         const body = (await response.json().catch(() => null)) as (PanelData & { error?: string }) | null;
         if (!response.ok || !body) throw new Error(body?.error ?? "Couldn't load the repository.");
         setLoaded({ of: linked, data: body });
+        setSyncedAt((at) => later(at, body.syncedAt));
       } catch (loadError) {
         if (controller.signal.aborted) return;
         setLoaded({ of: linked, data: { message: loadError instanceof Error ? loadError.message : "Couldn't load the repository." } });
@@ -186,7 +256,44 @@ export function GithubPanel({
       return;
     }
     setLinked({ repo: null, connected: false });
+    setSyncedAt(null);
+    setSyncNote("");
     toast.success(connected ? "Repository disconnected" : "Repository unlinked");
+  }
+
+  async function changeRule(name: keyof Rules) {
+    if (savingRule) return;
+    const on = !rules[name];
+    setSavingRule(true);
+    setRules({ ...rules, [name]: on });
+    const result = await changeGithub<Rules>(endpoint, "PATCH", { [name]: on }, "Couldn't save the setting. Try again.");
+    setSavingRule(false);
+    if (result && "answer" in result) {
+      setRules(result.answer);
+      return;
+    }
+    setRules((current) => ({ ...current, [name]: !on }));
+    if (result) toast.error(result.error);
+  }
+
+  async function syncNow() {
+    setSyncing(true);
+    setSyncNote("");
+    const result = await changeGithub<{ syncedAt: string | null; message: string; changed: boolean }>(`${endpoint}/sync`, "POST", {}, "Couldn't sync with GitHub. Try again.");
+    setSyncing(false);
+    if (!result) return;
+    if ("error" in result) {
+      setSyncNote(result.error);
+      return;
+    }
+    const { answer } = result;
+    setSyncNote(answer.message);
+    // What it changed, or what a sync did since this page was drawn, shows on the project's tasks right away.
+    if (answer.changed || later(syncedAt, answer.syncedAt) !== syncedAt) {
+      router.refresh();
+      notifyWorkspaceChanged();
+    }
+    setSyncedAt(later(syncedAt, answer.syncedAt));
   }
 
   if (!repo && !canLink && !canConnect) return null;
@@ -214,7 +321,9 @@ export function GithubPanel({
           <div className="grid grid-cols-1 gap-6">
             {canConnect ? (
               <div className="grid justify-items-start gap-3">
-                <p className="text-sm text-muted">Connect a repository, private or public, to show its open pull requests and issues here.</p>
+                <p className="text-sm text-muted">
+                  Connect a repository, private or public, to show its open pull requests and issues here, and to have pull requests move the tasks they name.
+                </p>
                 {connectButton("Connect GitHub", true)}
                 {noticeText}
               </div>
@@ -321,6 +430,34 @@ export function GithubPanel({
                 {broken && !canConnect ? " The project's owner or an admin can reconnect it." : ""}
               </p>
             )}
+            {connected ? (
+              <div className="mt-5 border-t border-line">
+                <ul aria-label="What pull requests do to tasks">
+                  <RuleSwitch
+                    name="Pull request opened"
+                    effect="Moves the task it names from To do to In progress."
+                    on={rules.startOnOpen}
+                    onChange={canConnect ? () => void changeRule("startOnOpen") : null}
+                  />
+                  <RuleSwitch
+                    name="Pull request merged"
+                    effect="Moves the task to Done when the pull request says “Fixes AM-142”, with the task's own number."
+                    on={rules.finishOnMerge}
+                    onChange={canConnect ? () => void changeRule("finishOnMerge") : null}
+                  />
+                </ul>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+                  <div className="min-w-0 text-xs text-muted">
+                    <p>{syncedAt ? `Last synced ${dayAndTime(syncedAt, timeZone, todayKey)}` : "Not synced yet"}</p>
+                    <p role="status">{syncNote}</p>
+                  </div>
+                  <button type="button" onClick={() => void syncNow()} disabled={syncing} className={cn(uiButtonClass, "px-3 py-1.5")}>
+                    <RefreshCw aria-hidden="true" className={cn("h-4 w-4 text-muted", syncing && "animate-spin motion-reduce:animate-none")} />
+                    {syncing ? "Syncing..." : "Sync now"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </>
         )}
       </div>
@@ -337,6 +474,7 @@ export function GithubPanel({
             onConnected={(name) => {
               setChoosing(false);
               setLinked({ repo: name, connected: true });
+              if (name !== repo) setSyncedAt(null);
               toast.success("Repository connected", { description: name });
             }}
           />
@@ -344,7 +482,7 @@ export function GithubPanel({
             open={confirming}
             kind="confirm"
             title={`Disconnect ${repo}?`}
-            message="Its pull requests and issues stop showing in this project. Nothing changes on GitHub, where AI Multi stays installed."
+            message="Its pull requests and issues stop showing in this project and on its tasks. Nothing changes on GitHub, where AI Multi stays installed."
             confirmLabel="Disconnect"
             loading={saving}
             onConfirm={() => void remove()}

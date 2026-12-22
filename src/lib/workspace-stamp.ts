@@ -43,7 +43,7 @@ function stampRows(userId: string, email: string) {
       SELECT count(*), max("updatedAt") FROM my_tasks
       UNION ALL SELECT count(*), max("createdAt") FROM "TaskLabel" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("updatedAt") FROM "TaskComment" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
-      UNION ALL SELECT count(*), max("createdAt") FROM "TaskLink" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
+      UNION ALL SELECT count(*), max("updatedAt") FROM "TaskLink" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("createdAt") FROM "TaskDependency" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("updatedAt") FROM "Note" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "Event" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)

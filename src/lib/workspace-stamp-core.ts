@@ -5,6 +5,12 @@
 export const WORKSPACE_STAMP_HEADER = "x-workspace-stamp";
 
 /**
+ * Carries the address of the page someone came back to, with that same question: when it shows tasks of a project
+ * connected to GitHub, what their pull requests did meanwhile is asked for first (#283).
+ */
+export const WORKSPACE_RETURN_HEADER = "x-workspace-return";
+
+/**
  * The tables whose rows workspace pages show. The stamp (`getWorkspaceStamp()`) counts the reader's rows in each,
  * and their projects', and takes the latest time any of them changed, so a row added, edited or removed changes it.
  */

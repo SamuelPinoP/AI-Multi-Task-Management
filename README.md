@@ -22,7 +22,7 @@ More in [Screenshots](#screenshots).
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
-- A GitHub repository per project, private ones too, showing its open pull requests and issues
+- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges
 - An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
@@ -228,7 +228,8 @@ the same way, with a switch of its own ([The Android app](#the-android-app)).
 
 - **Tools:** the assistant's six read tools, the same registry objects with the
   same Zod schemas (`src/lib/ai/tools`), plus `get_task`, one task with its
-  description and links. Each is annotated `readOnlyHint: true`.
+  description and links, and the branch name and the line ("Fixes AM-142") that
+  tie a pull request to it. Each is annotated `readOnlyHint: true`.
   `src/lib/mcp/tools.ts` only adapts them to the SDK.
 - **Write tools (#479):** `create_tasks` (1 to 25, each with an optional
   `sourceUrl`), `update_task`, `complete_task`, `comment_on_task`,
@@ -772,10 +773,49 @@ installation and repository, on the project, whose answers leave the two IDs
 out. From then on `src/lib/github-app.ts` reads the repository as the app: it
 signs a short JWT with the app's key and gets an installation token, good for
 an hour, for that one repository and for reading only. The server keeps the
-token in memory, never in the database, a cache or an answer to the browser,
-and what it reads isn't stored either. GitHub is asked only when someone opens
-the project's page. When the app was uninstalled or suspended there, or lost
-the repository, the page says so and offers Reconnect.
+token in memory, never in the database, a cache or an answer to the browser.
+What the panel reads isn't stored either: GitHub is asked when someone opens the
+project's page. When the app was uninstalled or suspended there, or lost the
+repository, the page says so and offers Reconnect.
+
+### Pull requests on tasks
+
+In a connected project, pull requests show on the tasks they name and can move
+them (#283):
+
+- **Naming a task:** AM-142 in a pull request's branch name, title or
+  description links it to that task. "Fixes", "Closes" or "Resolves AM-142" also
+  marks the task done when the pull request merges, "Part of" and "Refs AM-142"
+  only link, and "Skip AM-142" prevents a link. Code in the description doesn't
+  count (`src/lib/github-mentions.ts`). The address of a pull request or an
+  issue of the repository, pasted on the task's page, links too, until someone
+  removes it.
+- **Moving a task:** two switches in the project's GitHub section, both on from
+  the start and changed by its owner and admins. An open pull request moves a To
+  do task to In progress, and merging one that fixes the task moves it to Done.
+  "Part of" moves nothing. A task moves only as its pull request opens or
+  merges, so whoever moves it afterwards has the last word, and one merged
+  before the repository was connected finishes nothing. The history says "via
+  GitHub (PR #12)".
+- A pull request reaches only the tasks of the connected project, whatever it
+  names. A task that leaves the project leaves its pull requests behind.
+
+Nothing runs on a timer, and the app has no webhook (`src/lib/github-sync.ts`).
+A sync starts once a page that shows the project's tasks is sent, so no page
+waits for GitHub, when someone comes back to such a page, or with **Sync now**. A
+project syncs at most every 2 minutes, however many people have it open: one SQL
+statement checks the last sync's time and takes the next one. A sync asks for
+the pull requests that changed since the last one, newest first, usually in one
+request. It sends the last answer's `ETag`, so GitHub can answer only that
+nothing changed, which doesn't count toward its limits. GitHub ties an `ETag` to
+the token it came with, so a server with a new token (they last an hour) gets
+the last 30 pull requests again. Issues are asked for only in a project where
+someone linked one. The rules are in `src/lib/github-sync-core.ts`, and what a
+task shows is in `TaskLink`.
+
+What a sync changed shows in the other open tabs at once when live updates are
+on (below), and in the tab that set it off a few seconds later. Coming back to a
+tab makes the sync first, for up to 3 seconds, so what was just merged is there.
 
 ### Setting up the AI Multi app
 
@@ -809,8 +849,9 @@ connected repositories then show only if they're public.
 
 In tests, `tests/e2e/github-stub.ts` stands in for GitHub (Playwright's global
 setup, on the E2E port + 1000), and `tests/e2e/github-app-stub.ts` for the
-app's part of it, with the pages a person clicks through. `GITHUB_API_URL`
-points the app at them; it's refused in production.
+app's part of it, with the pages a person clicks through and pull requests a
+test opens and merges. `GITHUB_API_URL` points the app at them; it's refused in
+production.
 
 ## Database backups
 

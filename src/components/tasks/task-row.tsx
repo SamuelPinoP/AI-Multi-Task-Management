@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/cn";
+import { pullRequestSummary } from "@/lib/github-links";
 import { daysFrom, dueLabel } from "@/lib/home-summary";
 import { paletteColor, projectColor } from "@/lib/project-color";
 import { labelsOfTask } from "@/lib/labels";
@@ -23,6 +24,7 @@ import { descriptionPreview } from "@/lib/description-sections";
 import { sectionColorStyle, type Section } from "@/lib/sections";
 import { formatTaskNumber } from "@/lib/task-number";
 import { openBlockers, subtaskProgress } from "@/lib/task-relations";
+import { PullRequestBadge } from "./github-state";
 import { LabelChips } from "./label-chip";
 import { PriorityBadge } from "./priority-badge";
 import { BlockedBadge, ProgressRing } from "./task-badges";
@@ -157,6 +159,7 @@ export function TaskRow({
       {/* The details, then the columns: from 640px each column keeps its width, so they line up down the list. */}
       <div className="ml-2 flex shrink-0 items-center gap-2 sm:ml-3 sm:gap-3">
         <LabelChips labels={labelsOfTask(task)} className="hidden md:flex" />
+        <PullRequestBadge links={task.links} />
         {blockers.length ? <BlockedBadge titles={blockers.map((blocker) => blocker.title)} /> : null}
         {progress.total ? <ProgressRing done={progress.done} total={progress.total} /> : null}
         {task.recurrence !== "NONE" ? (
@@ -372,7 +375,7 @@ export function TaskRowPhone({
   const description = showDescription ? descriptionPreview(task.description) || null : null;
   const press = useLongPress(() => onSelect(task, false));
   const hasDetails = Boolean(
-    task.status === "IN_PROGRESS" || task.dueDate || labels.length || blockers.length || progress.total || task.assignee || description,
+    task.status === "IN_PROGRESS" || task.dueDate || labels.length || pullRequestSummary(task.links) || blockers.length || progress.total || task.assignee || description,
   );
 
   return (
@@ -457,6 +460,7 @@ export function TaskRowPhone({
                 {labels.length > 1 ? <span className="shrink-0">+{labels.length - 1}</span> : null}
               </span>
             ) : null}
+            <PullRequestBadge links={task.links} />
             {blockers.length ? <BlockedBadge titles={blockers.map((blocker) => blocker.title)} /> : null}
             {progress.total ? <ProgressRing done={progress.done} total={progress.total} /> : null}
             {task.assignee ? (

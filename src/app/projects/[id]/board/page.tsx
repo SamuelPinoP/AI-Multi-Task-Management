@@ -1,6 +1,7 @@
 import { BackLink } from "@/components/ui";
 import { ProjectKanbanBoard } from "@/components/project-kanban-board";
 import { requirePageUser } from "@/lib/auth";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { canEditProjectContent, getProjectAccessForUser, projectAccessWhereForProject } from "@/lib/project-access";
 import { prisma } from "@/lib/prisma";
 import { taskInclude } from "@/lib/task-include";
@@ -14,6 +15,7 @@ export default async function ProjectBoardPage({ params }: ProjectBoardPageProps
   const user = await requirePageUser();
   const { id } = await params;
 
+  const loadedAt = new Date().toISOString();
   const project = await prisma.project.findFirst({
     where: projectAccessWhereForProject(id, user.id),
     select: {
@@ -34,6 +36,7 @@ export default async function ProjectBoardPage({ params }: ProjectBoardPageProps
   });
 
   if (!project) notFound();
+  await syncGithubAfter({ userId: user.id, projectId: project.id });
 
   const access = getProjectAccessForUser(project, user.id);
   const canEdit = canEditProjectContent(access);
@@ -54,6 +57,7 @@ export default async function ProjectBoardPage({ params }: ProjectBoardPageProps
             email: member.email,
             role: member.role,
           }))}
+          loadedAt={loadedAt}
           initialTasks={project.tasks.map((task) => ({
             ...task,
             dueDate: task.dueDate ? task.dueDate.toISOString() : null,

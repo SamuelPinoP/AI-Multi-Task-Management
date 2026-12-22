@@ -56,6 +56,9 @@
   --success-soft: #d9eddf;
   /* Text on solid success, such as a task row's Done button (#281). */
   --success-ink: #ffffff;
+  /* A merged pull request (#283), purple as on GitHub. */
+  --merged: #6d28d9;
+  --merged-soft: #efe9fd;
 
   /* Words found by a chat search (#409): every match, and the selected message's matches. */
   --search-hit: #fde4a7;
@@ -138,6 +141,8 @@
   --success: #74cf90;
   --success-soft: #163020;
   --success-ink: #0b2414;
+  --merged: #b39dfb;
+  --merged-soft: #2a2342;
 
   --search-hit: #5a4320;
   --search-hit-strong: #f0ab5b;
@@ -185,6 +190,8 @@
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-success-ink: var(--success-ink);
+  --color-merged: var(--merged);
+  --color-merged-soft: var(--merged-soft);
   --color-search-hit: var(--search-hit);
   --color-search-hit-strong: var(--search-hit-strong);
   --color-search-hit-ink: var(--search-hit-ink);

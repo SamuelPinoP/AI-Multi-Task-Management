@@ -72,6 +72,7 @@ import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
+import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
 import { pageShowsChats } from "@/lib/live-updates-core";
@@ -92,7 +93,7 @@ import {
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { useCalendarView } from "@/lib/use-calendar-view";
 import { gateReturnRefreshes, runPageRefreshes } from "@/lib/use-page-activity";
-import { refreshesOnEveryReturn, WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
+import { refreshesOnEveryReturn, WORKSPACE_RETURN_HEADER, WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
 import { guestHasRoom, type GuestLimitKind, type GuestSignupReason } from "@/lib/guest-limits-core";
 import {
   notifyWorkspaceChanged,
@@ -1246,13 +1247,19 @@ export function AppShell({
   useEffect(() => {
     navStamp.current = nav?.stamp ?? null;
   }, [nav]);
-  /** Fetches the counts. True when something changed, or the session ended, so the page needs refreshing too. */
-  const loadNav = useCallback(async (signal?: AbortSignal) => {
+  /**
+   * Fetches the counts. True when something changed, or the session ended, so the page needs refreshing too. `returned`
+   * says that someone just came back to this page, so what happened on GitHub meanwhile counts as well (#283).
+   */
+  const loadNav = useCallback(async ({ signal, returned = false }: { signal?: AbortSignal; returned?: boolean } = {}) => {
     const stamp = navStamp.current;
     const response = await fetch("/api/workspace-nav", {
       signal,
       cache: "no-store",
-      headers: stamp ? { [WORKSPACE_STAMP_HEADER]: stamp } : undefined,
+      headers: {
+        ...(stamp ? { [WORKSPACE_STAMP_HEADER]: stamp } : {}),
+        ...(returned ? { [WORKSPACE_RETURN_HEADER]: window.location.pathname } : {}),
+      },
     });
     // Logged out meanwhile, say on another device: refreshing the page sends them to log in.
     if (response.status === 401) return true;
@@ -1272,7 +1279,7 @@ export function AppShell({
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        await loadNav(controller.signal);
+        await loadNav({ signal: controller.signal });
       } catch {
         // Aborted or offline: keep the last counts.
       }
@@ -1294,11 +1301,11 @@ export function AppShell({
   const pageStale = useRef(false);
   const askedAt = useRef(0);
   const refreshIfChanged = useCallback(
-    async (refreshPages: () => void) => {
+    async (refreshPages: () => void, returned = false) => {
       askedAt.current = Date.now();
       let changed = refreshesOnEveryReturn(window.location.pathname) || pageStale.current;
       try {
-        if (await loadNav()) changed = true;
+        if (await loadNav({ returned })) changed = true;
       } catch {
         // Offline again, or the server failed: the next return asks again.
       }
@@ -1311,8 +1318,17 @@ export function AppShell({
   );
   useEffect(() => {
     if (!showWorkspaceShell) return;
-    return gateReturnRefreshes((refreshPages) => void refreshIfChanged(refreshPages));
+    return gateReturnRefreshes((refreshPages) => void refreshIfChanged(refreshPages, true));
   }, [refreshIfChanged, showWorkspaceShell]);
+
+  // Once a page that shows tasks is sent, the server asks GitHub what their pull requests did (#283), so what that
+  // changes can't be on the page yet. One loaded with a sync due or under way asks the question when that's done.
+  const [loadedMidSync] = useState(() => Boolean(initialNav?.githubSyncing && githubSyncScopeOf(pathname)));
+  useEffect(() => {
+    if (!loadedMidSync || !showWorkspaceShell) return;
+    const timer = window.setTimeout(() => void refreshIfChanged(runPageRefreshes), GITHUB_LOOK_AGAIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [loadedMidSync, refreshIfChanged, showWorkspaceShell]);
 
   // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker

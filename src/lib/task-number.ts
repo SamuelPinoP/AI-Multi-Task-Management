@@ -89,6 +89,11 @@ export function taskBranchName(number: number, title: string) {
   return cut.slice(0, cut.lastIndexOf("-"));
 }
 
+/** The line in a pull request that has its merge finish the task (#283): "Fixes AM-142". */
+export function taskClosingLine(number: number) {
+  return `Fixes ${formatTaskNumber(number)}`;
+}
+
 /** A task's short, permanent address, which /t/142 sends on to the task's page. */
 export function taskNumberPath(number: number) {
   return `/t/${number}`;

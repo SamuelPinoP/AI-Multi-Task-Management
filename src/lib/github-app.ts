@@ -13,6 +13,7 @@ import {
   type GithubProblem,
   type GithubSummary,
 } from "@/lib/github-core";
+import { readGithubRecord, type GithubItemKind, type GithubRecord } from "@/lib/github-sync-core";
 import { pkceChallenge } from "@/lib/google-auth-core";
 
 /** Vercel functions have short time limits, and someone is waiting: give up on a slow answer. */
@@ -81,8 +82,11 @@ export type ConnectedRepository = Record<string, unknown> & { full_name: string 
 const TOKEN_MARGIN_MS = 60_000;
 /** For a few seconds, some of GitHub's servers can still refuse a token it just gave. */
 const NEW_TOKEN_MS = 5_000;
-/** All a project's panel reads. The App may also write issues, but no token asks for that until something needs it. */
+/** All a project's panel and its sync read. The App may also write issues, but no token asks for that until something needs it. */
 const TOKEN_PERMISSIONS = { metadata: "read", issues: "read", pull_requests: "read" };
+
+/** How many pull requests or issues a page of `changes` holds: enough that one request is usually all a sync makes. */
+const CHANGES_PER_PAGE = 30;
 
 type Token = { value: string; mintedAt: number; expiresAt: number };
 type Answer<T> = T | { problem: GithubProblem };
@@ -148,20 +152,25 @@ export function githubInstallations(
   /**
    * GETs `path` with the repository's token. GitHub stops taking a token when the App is uninstalled or suspended: asking
    * for a new one says which, so a refused token is replaced, after a second try when it's new.
+   *
+   * `etag` is what GitHub gave with this answer last time. While nothing in it changed, GitHub says only that, which
+   * doesn't count toward its limits, and `data` is null. GitHub ties it to the token too: with a new one, all of it comes
+   * again.
    */
-  async function get(connection: GithubConnection, path: string): Promise<Answer<{ data: unknown }>> {
+  async function get(connection: GithubConnection, path: string, etag: string | null = null): Promise<Answer<{ data: unknown; etag: string | null }>> {
     let waited = false;
     try {
       for (let tries = 1; ; tries += 1) {
         const token = await tokenFor(connection);
         if ("problem" in token) return token;
         const response = await fetch(`${settings.apiUrl}${path}`, {
-          headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${token.value}` },
+          headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${token.value}`, ...(etag ? { "If-None-Match": etag } : {}) },
           // Private data: it must not reach the data cache that public repositories use.
           cache: "no-store",
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        if (response.ok) return { data: await response.json() };
+        if (etag && response.status === 304) return { data: null, etag };
+        if (response.ok) return { data: await response.json(), etag: response.headers.get("etag") };
         if (isRateLimited(response)) return { problem: "rate-limited" };
         if ((response.status === 401 || response.status === 403) && tries < 3) {
           if (!waited && now() - token.mintedAt < NEW_TOKEN_MS) {
@@ -183,11 +192,14 @@ export function githubInstallations(
   }
 
   /**
-   * The connected repository itself, by its ID, which stays the same when it's renamed. GitHub's reference leaves this
-   * address out, but it's where GitHub redirects every request for a repository's old name.
+   * The address of a repository by its ID, which stays the same when it's renamed. GitHub's reference leaves this one
+   * out, but it's where GitHub redirects every request for a repository's old name.
    */
+  const repositoryPath = ({ repositoryId }: GithubConnection) => `/repositories/${encodeURIComponent(repositoryId)}`;
+
+  /** The connected repository itself. */
   async function repository(connection: GithubConnection): Promise<Answer<{ repository: ConnectedRepository }>> {
-    const answer = await get(connection, `/repositories/${encodeURIComponent(connection.repositoryId)}`);
+    const answer = await get(connection, repositoryPath(connection));
     if ("problem" in answer) return answer;
     const found = answer.data as Record<string, unknown> | null;
     if (String(found?.id) !== connection.repositoryId || typeof found?.full_name !== "string") return { problem: "not-included" };
@@ -207,7 +219,46 @@ export function githubInstallations(
     return { summary: summarizeGithubRepo(name, found.repository, list(pulls), list(issues)) };
   }
 
-  return { repository, summary };
+  const itemsPath = (connection: GithubConnection, kind: GithubItemKind) => `${repositoryPath(connection)}/${kind === "ISSUE" ? "issues" : "pulls"}`;
+
+  /**
+   * The repository's pull requests or issues (#283), the last changed first, a page at a time until one changed before
+   * `since`, or for `pages` pages; `complete` says whether nothing newer than `since` was left out. `etag` is what GitHub
+   * gave with them last time: while nothing changed since, one empty answer is all there is, and `records` is null.
+   */
+  async function changes(
+    connection: GithubConnection,
+    kind: GithubItemKind,
+    { repo, etag, since, pages }: { repo: string; etag: string | null; since: Date | null; pages: number },
+  ): Promise<Answer<{ records: GithubRecord[] | null; etag: string | null; complete: boolean }>> {
+    const records: GithubRecord[] = [];
+    let latest: string | null = null;
+    for (let page = 1; ; page += 1) {
+      const query = `state=all&sort=updated&direction=desc&per_page=${CHANGES_PER_PAGE}&page=${page}`;
+      const answer = await get(connection, `${itemsPath(connection, kind)}?${query}`, page === 1 ? etag : null);
+      if ("problem" in answer) return answer;
+      if (answer.data === null) return { records: null, etag, complete: true };
+      if (page === 1) latest = answer.etag;
+      const items = Array.isArray(answer.data) ? answer.data : [];
+      const read = items.flatMap((item) => readGithubRecord(item, kind, repo) ?? []);
+      records.push(...read);
+      const oldest = read.at(-1)?.updatedAt;
+      if (items.length < CHANGES_PER_PAGE || (since && oldest && oldest < since)) return { records, etag: latest, complete: true };
+      if (page >= pages) return { records, etag: latest, complete: false };
+    }
+  }
+
+  /** One pull request or issue, by its number. */
+  async function item(connection: GithubConnection, kind: GithubItemKind, number: number, repo: string): Promise<Answer<{ record: GithubRecord }>> {
+    const answer = await get(connection, `${itemsPath(connection, kind)}/${number}`);
+    if ("problem" in answer) return answer;
+    // GitHub counts pull requests as issues, so an issue's address can be one's.
+    if (kind === "ISSUE" && (answer.data as { pull_request?: unknown } | null)?.pull_request) return item(connection, "PULL_REQUEST", number, repo);
+    const record = readGithubRecord(answer.data, kind, repo);
+    return record ? { record } : { problem: "unavailable" };
+  }
+
+  return { repository, summary, changes, item };
 }
 
 export type GithubInstallations = ReturnType<typeof githubInstallations>;

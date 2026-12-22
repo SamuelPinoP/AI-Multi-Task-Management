@@ -29,6 +29,7 @@ Never run `prisma migrate deploy` against a database you don't own: the shared l
 - Dropping a column, table or enum value takes two deploys. First stop using it (`@ignore` a column's field, or Prisma keeps selecting it), then drop it in a later PR.
 - CI fails if `schema.prisma` and the migrations disagree. It doesn't compare triggers.
 - Triggers on `Task`, `Note`, `Event`, `Label`, `TaskLabel`, `ProjectMember` and `Project` write `SyncRecord` rows for the Android app's sync (#688, `20261220120000_add_sync_records`): deletes, moves out of a project, label changes and changes of access, whichever code or cascade makes them. They only add rows there. Renaming or dropping a column they read means rewriting them in the same migration. `tests/e2e/mobile-sync.spec.ts` drives each one.
+- The trigger `task_link_task_moved` on `Task` (#283, `20261222120000_add_github_pull_requests`) deletes a task's pull requests and issues when the task leaves its project, whichever code moves it, so another project's people never see them. `tests/e2e/project-github-sync.spec.ts` drives it.
 
 ## Times in the database
 

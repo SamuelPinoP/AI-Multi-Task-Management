@@ -200,7 +200,7 @@ type TaskStep = Extract<ProposalStep, { kind: "update_task" | "complete_task" }>
  * assignee, a member of the old one. Labels are left out, so they stay.
  */
 export function taskUpdateInput(current: CurrentTask, step: TaskStep, idOf: (item: ItemRef | null) => string | null): TaskUpdateData {
-  const input: TaskUpdateData = { ...current, description: current.description ?? "" };
+  const input: TaskUpdateData = { ...current, description: current.description ?? "", statusSeen: current.status };
   if (step.kind === "complete_task") return { ...input, status: "DONE" };
   for (const change of step.changes) {
     switch (change.field) {

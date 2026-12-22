@@ -629,8 +629,11 @@ model ProjectSection {
   @@index([projectId, position])
 }
 
-/// A web address a task is linked to (#479), such as the pull request it was made from. An AI app that creates a task
-/// for each open pull request finds the ones it made before by their address, so running it twice adds nothing.
+/// A web address a task is linked to. A SOURCE link is where the task came from (#479), such as the pull request it was
+/// made from: an AI app that creates a task for each open pull request finds the ones it made before by their address, so
+/// running it twice adds nothing. The other kinds are pull requests and issues of the repository the task's project is
+/// connected to (#283), kept as GitHub has them by src/lib/github-sync.ts; they have the fields after `createdAt`. A
+/// database trigger deletes those when the task leaves the project, since where it goes may not be allowed to see them.
 model TaskLink {
   id        String       @id @default(cuid())
   taskId    String
@@ -639,16 +642,45 @@ model TaskLink {
   kind      TaskLinkKind
   createdAt DateTime     @default(now())
 
+  /// The repository's own ID, as in Project.githubRepositoryId, and the number in it, which pull requests and issues share.
+  repositoryId String?
+  number       Int?
+  title        String?
+  /// The GitHub username of who opened it; null once that account is deleted.
+  author       String?
+  state        TaskLinkState?
+  /// The pull request says "Fixes AM-142", so merging it finishes the task. Otherwise it's part of the task.
+  closes       Boolean        @default(false)
+  /// Someone pasted its address, and nothing in it names the task: it stays until someone removes it.
+  pasted       Boolean        @default(false)
+  /// When it was merged, closed or, while open, last updated on GitHub.
+  changedAt    DateTime?
+  updatedAt    DateTime       @default(now()) @updatedAt
+
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
+  @@unique([taskId, repositoryId, number])
   @@index([taskId])
   @@index([url])
+  @@index([repositoryId, number])
 }
 
-/// What a task's link is to it. Pull requests that work on a task (#283) will add their own kind.
+/// What a task's link is to it.
 enum TaskLinkKind {
   /// Where the task came from, such as a pull request or an issue an AI app made it for.
   SOURCE
+  /// A pull request that works on the task (#283).
+  PULL_REQUEST
+  /// An issue on GitHub about the same thing (#283).
+  ISSUE
+}
+
+/// A pull request's or an issue's state on GitHub (#283). An issue is only ever OPEN or CLOSED.
+enum TaskLinkState {
+  OPEN
+  DRAFT
+  MERGED
+  CLOSED
 }
 
 /// A colored tag on tasks (#276). A personal label belongs to a user and goes
@@ -697,10 +729,10 @@ model TaskComment {
 model TaskEvent {
   id        String        @id @default(cuid())
   taskId    String
-  /// Who made the change; null once their account is deleted.
+  /// Who made the change; null once their account is deleted, and when the app made it by itself (#283).
   actorId   String?
-  /// What they made it through, when it wasn't the app itself: an AI app's name as they approved it, such as "Claude"
-  /// (#479), or "AI Multi" for the in-app assistant. The history says "via Claude".
+  /// What it was made through, when it wasn't the app itself: an AI app's name as they approved it, such as "Claude"
+  /// (#479), "AI Multi" for the in-app assistant, or "GitHub (PR #12)". The history says "via Claude".
   via       String?
   kind      TaskEventKind
   fromValue String?
@@ -825,6 +857,20 @@ model Project {
   /// it's renamed. Both null for a public link. Strings, because GitHub's IDs are 64-bit numbers.
   githubInstallationId String?
   githubRepositoryId   String?
+
+  /// Keeping the tasks' pull requests current (#283, src/lib/github-sync.ts). When the repository was connected; when the
+  /// app last set out to ask GitHub, which is what keeps two runs 2 minutes apart; when the last run that worked set out;
+  /// and what GitHub gave with its last answers, so that it can say nothing changed since. The app writes these without
+  /// moving `updatedAt`, which would make every member's page refresh.
+  githubConnectedAt   DateTime?
+  githubSyncStartedAt DateTime?
+  githubSyncedAt      DateTime?
+  githubPullsEtag     String?
+  githubIssuesEtag    String?
+  /// The project's two switches (#283): an open pull request moves its To do tasks to In progress, and merging one that
+  /// says "Fixes AM-142" moves that task to Done.
+  githubStartOnOpen   Boolean   @default(true)
+  githubFinishOnMerge Boolean   @default(true)
 
   userId            String
   user              User                          @relation(fields: [userId], references: [id], onDelete: Cascade)

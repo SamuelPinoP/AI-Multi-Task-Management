@@ -4,6 +4,8 @@ import { normalizeAuthEmail } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
 import { getDirectUnreadCounts } from "@/lib/direct-chats";
+import { getGithubApp, githubConnection } from "@/lib/github-connect";
+import { githubSyncUnderWay } from "@/lib/github-sync-core";
 import { chatProjectsWhere, getChatUnreadCounts } from "@/lib/project-chat-unread";
 import { hasTeammates } from "@/lib/realtime-core";
 import { countTrash } from "@/lib/trash";
@@ -40,6 +42,8 @@ export type WorkspaceNav = {
   guest: GuestUsage | null;
   /** Whether the reader shares a project with anyone, so a teammate's change can reach them live (#496). */
   hasTeammates: boolean;
+  /** Whether a sync with GitHub was due or under way when these were counted (#283): a page that shows tasks then looks again. */
+  githubSyncing: boolean;
   /** The workspace stamp these counts go with (`getWorkspaceStamp()`): sent back, it lets the route say only that nothing changed. */
   stamp: string;
 };
@@ -95,8 +99,15 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
       : 0,
     prisma.project.findMany({
       where: chatProjectsWhere(user.id),
-      // Two members tell whether anyone but the reader is in it.
-      select: { id: true, userId: true, members: { where: { userId: { not: null } }, select: { userId: true }, take: 2 } },
+      select: {
+        id: true,
+        userId: true,
+        githubInstallationId: true,
+        githubRepositoryId: true,
+        githubSyncStartedAt: true,
+        // Two members tell whether anyone but the reader is in it.
+        members: { where: { userId: { not: null } }, select: { userId: true }, take: 2 },
+      },
     }),
     prisma.notification.count({ where: { userId: user.id, readAt: null } }),
     countTrash(user.id),
@@ -107,6 +118,7 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     getDirectUnreadCounts(user.id),
   ]);
 
+  const now = new Date();
   return {
     projects: projects.map(({ _count, ...project }) => ({
       ...project,
@@ -122,5 +134,6 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     trashItems,
     guest,
     hasTeammates: hasTeammates(user.id, chatProjects),
+    githubSyncing: getGithubApp() !== null && chatProjects.some((project) => githubConnection(project) !== null && githubSyncUnderWay(project.githubSyncStartedAt, now)),
   };
 }

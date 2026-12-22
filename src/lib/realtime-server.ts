@@ -61,16 +61,19 @@ async function send(people: string[], hint: LiveHint) {
  * made it (`phone`, its connection), so name the person whose item changed even when nobody else sees it. Tabs
  * hear nothing while live updates are off, or when the change concerns one person only; phones nothing while push
  * messages are off. For route handlers and server actions.
+ *
+ * A change the request only set off, as a sync with GitHub does (#283), isn't on the tab that sent it either:
+ * `everyTab` tells that one too. `phones: false` is for a change phones don't show.
  */
 export function notifyLive(
   scope: LiveScope,
   kind: LiveHint["kind"] = "change",
   details: Pick<LiveHint, "projectId" | "users"> = {},
-  { phone }: { phone?: string } = {},
+  { phone, everyTab = false, phones: tellPhones = true }: { phone?: string; everyTab?: boolean; phones?: boolean } = {},
 ) {
   const tabs = realtimeSettings(process.env) !== null;
   // Phones sync what pages show, not chats.
-  const phones = kind === "change" && phonePushEnabled();
+  const phones = tellPhones && kind === "change" && phonePushEnabled();
   if (!tabs && !phones) return;
   after(async () => {
     try {
@@ -78,7 +81,7 @@ export function notifyLive(
       if (!where) return;
       const people = (await prisma.user.findMany({ where, select: { id: true } })).map(({ id }) => id);
       if (tabs) {
-        const hint = readHint({ kind, ...details, from: await requestTab() }) ?? readHint({ kind, ...details });
+        const hint = readHint({ kind, ...details, from: everyTab ? undefined : await requestTab() }) ?? readHint({ kind, ...details });
         if (hint) await send(people, hint);
       }
       if (phones) await notifyPhones(people, { except: phone });

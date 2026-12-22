@@ -27,8 +27,16 @@ export function readGithubChoices(value: unknown): GithubRepositoryChoice[] {
   });
 }
 
-/** Left out of a project's answers to the browser: how the server opens its repository, which no page needs. */
-export const OMIT_GITHUB_CONNECTION = { githubInstallationId: true, githubRepositoryId: true } as const;
+/** Left out of a project's answers to the browser: how the server opens its repository and how far its sync got (#283), which no page needs. */
+export const OMIT_GITHUB_CONNECTION = {
+  githubInstallationId: true,
+  githubRepositoryId: true,
+  githubConnectedAt: true,
+  githubSyncStartedAt: true,
+  githubSyncedAt: true,
+  githubPullsEtag: true,
+  githubIssuesEtag: true,
+} as const;
 
 /** One trip to GitHub, remembered in a cookie that only /api/github reads. */
 export type GithubTrip = {

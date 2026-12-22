@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { BoardViews } from "@/components/board-views";
 import { ProjectKanbanBoard } from "@/components/project-kanban-board";
 import { requirePageUser } from "@/lib/auth";
+import { syncGithubAfter } from "@/lib/github-sync";
 import { projectAccessWhere } from "@/lib/project-access";
 import { prisma } from "@/lib/prisma";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
@@ -13,6 +14,7 @@ export default async function BoardPage({ searchParams }: BoardPageProps) {
   // The tree view has its own pages now (/tree); keep old links working.
   if ((await searchParams).view === "tree") redirect("/tree");
 
+  const loadedAt = new Date().toISOString();
   const [tasks, projects] = await Promise.all([
     prisma.task.findMany({
       // Subtasks show as a progress ring on their parent's card (SMART-02).
@@ -26,6 +28,7 @@ export default async function BoardPage({ searchParams }: BoardPageProps) {
       select: { id: true, name: true, color: true },
     }),
   ]);
+  await syncGithubAfter({ userId: user.id });
 
   return (
     <BoardViews active="kanban">
@@ -34,6 +37,7 @@ export default async function BoardPage({ searchParams }: BoardPageProps) {
         canEdit
         members={[]}
         projects={projects}
+        loadedAt={loadedAt}
         initialTasks={tasks.map((task) => ({
           ...task,
           dueDate: task.dueDate ? task.dueDate.toISOString() : null,
