@@ -304,6 +304,15 @@ export async function requirePageUser() {
   redirect(user ? confirmEmailHref({ next }) : loginReasonHref("session-ended", next));
 }
 
+/**
+ * What this browser's session is stored under, for what belongs to the browser rather than to its person, such as the
+ * files it keeps (#743). Null when it has no session cookie.
+ */
+export async function currentSessionToken() {
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  return token ? hashSecureToken(token) : null;
+}
+
 /** How many devices the user is signed in on, this one included (#354). */
 export async function countActiveSessions(userId: string) {
   return prisma.session.count({ where: { userId, expiresAt: { gt: new Date() } } });
@@ -311,10 +320,10 @@ export async function countActiveSessions(userId: string) {
 
 /** Logs the user out of every other device at once; returns how many were signed in. */
 export async function endOtherSessions(userId: string) {
-  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  const token = await currentSessionToken();
   if (!token) return 0;
   const { count } = await prisma.session.deleteMany({
-    where: { userId, token: { not: hashSecureToken(token) }, expiresAt: { gt: new Date() } },
+    where: { userId, token: { not: token }, expiresAt: { gt: new Date() } },
   });
   return count;
 }

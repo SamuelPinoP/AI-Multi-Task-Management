@@ -1,5 +1,6 @@
-import path from "path";
-import { shownType } from "@/lib/attachments/display";
+// Which files can be attached, how big they can be and what they're called. The project chat, notes and tasks (#743) share
+// these rules, and so do the browser and the server, so this file has no Node or browser-only APIs.
+import { fileExtension, shownType } from "@/lib/attachments/display";
 
 export const STANDARD_FILE_SIZE_LIMIT = 10 * 1024 * 1024;
 export const VIDEO_FILE_SIZE_LIMIT = 100 * 1024 * 1024;
@@ -13,10 +14,12 @@ const ALLOWED_EXTENSIONS = new Set([
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
 
+/** For a file picker's `accept`. With it, an iPhone turns its photos into JPEGs as they're picked. */
+export const ACCEPTED_FILE_TYPES = [...ALLOWED_EXTENSIONS].join(",");
+
 export function sanitizeAttachmentName(name: string) {
   return (
-    path
-      .basename(name)
+    (name.split("/").pop() ?? "")
       .replace(/[\u0000-\u001f\u007f]/g, "")
       .replace(/[^\p{L}\p{N}._()\- ]/gu, "-")
       .trim()
@@ -25,7 +28,7 @@ export function sanitizeAttachmentName(name: string) {
 }
 
 export function isVideoAttachment(file: Pick<File, "name" | "type">) {
-  return VIDEO_EXTENSIONS.has(path.extname(file.name).toLowerCase());
+  return VIDEO_EXTENSIONS.has(fileExtension(file.name));
 }
 
 /** Derive a safe server-trusted content type from the validated extension. */
@@ -42,11 +45,11 @@ export type AttachmentValidationError = "invalid-type" | "unsafe-name" | "too-la
 export function validateProjectChatAttachment(
   file: Pick<File, "name" | "type" | "size">,
 ): AttachmentValidationError | null {
-  if (!file.name || file.name !== path.basename(file.name) || /[\u0000-\u001f\u007f]/.test(file.name)) {
+  if (!file.name || file.name.includes("/") || /[\u0000-\u001f\u007f]/.test(file.name)) {
     return "unsafe-name";
   }
 
-  const extension = path.extname(file.name).toLowerCase();
+  const extension = fileExtension(file.name);
   if (!extension || !ALLOWED_EXTENSIONS.has(extension)) return "invalid-type";
   if (file.size > attachmentSizeLimit(file)) return "too-large";
   return null;

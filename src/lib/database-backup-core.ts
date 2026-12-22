@@ -15,8 +15,10 @@ export const BACKUP_MIN_INTERVAL_MS = 20 * 60 * 60 * 1000;
  * some as the restore adds rows, and the restore makes every phone read
  * everything again; where phones' push messages go (#689), which each phone
  * sends again with its next sync; the GitHub repositories someone was about
- * to choose from (#487), which last an hour; and the nonces of Google sign-ins
- * from the app (#725), which last minutes.
+ * to choose from (#487), which last an hour; the nonces of Google sign-ins
+ * from the app (#725), which last minutes; and which devices keep attached
+ * files (#743), which each says again once its person logs in there, with the
+ * files on their way to them.
  */
 export const BACKUP_EXCLUDED_TABLES = new Set([
   "_prisma_migrations",
@@ -27,6 +29,9 @@ export const BACKUP_EXCLUDED_TABLES = new Set([
   "PhonePush",
   "GithubRepositoryList",
   "GoogleSignInNonce",
+  "Device",
+  "AttachmentCopy",
+  "WaitingFile",
 ]);
 
 export type DatabaseBackup = {

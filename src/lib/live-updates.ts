@@ -1,9 +1,7 @@
 // The browser's side of live updates (#496): one socket per browser and person, held by a visible tab and
 // shared with the others through a BroadcastChannel, so ten open tabs cost one connection. Hints reach a tab
 // while it's visible and in use; a hidden tab notes that it missed some, and an idle one leaves them to the
-// refresh that coming back runs anyway. The same socket carries signals between a person's devices (#743), which
-// connect to each other directly with them; a browser that holds files the others may ask for keeps it while its
-// last tab is hidden, and has one even when its person works alone. The rules that protect the Worker's free daily requests (back-off,
+// refresh that coming back runs anyway. The rules that protect the Worker's free daily requests (back-off,
 // giving up, gathering hints) are in live-updates-core.ts, the Worker in realtime/, and the design in the
 // README's "Live updates".
 import { useSyncExternalStore } from "react";
@@ -16,24 +14,14 @@ import {
   type LiveStatus,
   type LiveTicket,
 } from "@/lib/live-updates-core";
-import { readHint, readSignal, type IceServer, type LiveHint, type LiveSignal } from "@/lib/realtime-protocol";
+import { readHint, type LiveHint } from "@/lib/realtime-protocol";
 import { isPageIdle } from "@/lib/use-page-activity";
 
 /** Hints for this tab, gathered for a second, and when the newest arrived (`Date.now()`). */
 export type LiveBatch = { hints: LiveHint[]; newestAt: number };
 
-/**
- * What the tabs of a browser tell each other. The one with the socket shares its status, its hints and the signals for
- * the others ("signal"); the others ask it for its status, and to send theirs ("send").
- */
-type TabMessage =
-  | { type: "hint"; hint: unknown }
-  | { type: "status"; status: LiveStatus; ice: IceServer[] | null }
-  | { type: "ask"; visible: boolean }
-  | { type: "resync" }
-  | { type: "signal"; signal: unknown }
-  | { type: "send"; signal: unknown }
-  | { type: "wake" };
+/** What the tabs of a browser tell each other. */
+type TabMessage = { type: "hint"; hint: unknown } | { type: "status"; status: LiveStatus } | { type: "ask" } | { type: "resync" };
 
 const STATUSES: readonly LiveStatus[] = ["stopped", "connecting", "live", "waiting", "gave-up", "off"];
 
@@ -49,13 +37,8 @@ export function liveTabId() {
 }
 
 let status: LiveStatus = "stopped";
-/** How this person's devices connect to each other, while connected; null when the Worker can't pass their signals on. */
-let ice: IceServer[] | null = null;
-/** This browser's socket, in this tab or the one that has it; null while live updates are stopped. */
-let socketOfBrowser: { send(signal: LiveSignal): void; wake(): void } | null = null;
 const statusListeners = new Set<() => void>();
 const batchListeners = new Set<(batch: LiveBatch) => void>();
-const signalListeners = new Set<(signal: LiveSignal) => void>();
 
 function setStatus(next: LiveStatus) {
   if (status === next) return;
@@ -84,79 +67,6 @@ export function onLiveHints(listener: (batch: LiveBatch) => void) {
   batchListeners.add(listener);
   return () => {
     batchListeners.delete(listener);
-  };
-}
-
-/** The server says live updates aren't set up here, so nothing waits for a connection that won't come. */
-export function markLiveUpdatesOff() {
-  setStatus("off");
-}
-
-/** What needs this browser's socket besides teammates' changes, and whether it's needed while no tab is visible too. */
-const needs = new Map<string, { whileHidden: boolean }>();
-const needListeners = new Set<() => void>();
-
-/** Says this tab's browser needs its socket for `reason`, or with null that it no longer does. */
-export function needLiveUpdates(reason: string, need: { whileHidden: boolean } | null) {
-  if (need) needs.set(reason, need);
-  else needs.delete(reason);
-  for (const listener of [...needListeners]) listener();
-}
-
-const neededWhileHidden = () => [...needs.values()].some((need) => need.whileHidden);
-
-function subscribeNeeds(listener: () => void) {
-  needListeners.add(listener);
-  return () => {
-    needListeners.delete(listener);
-  };
-}
-
-/** True while something besides teammates' changes needs the socket: the app shell then starts it for anyone. */
-export function useLiveUpdatesNeeded() {
-  return useSyncExternalStore(
-    subscribeNeeds,
-    () => needs.size > 0,
-    () => false,
-  );
-}
-
-/**
- * Waits up to `ms` for this browser's socket, and answers with how the person's devices connect to each other, or null
- * when they can't: live updates are off or can't connect, or the Worker is too old to pass signals on.
- */
-export function whenDevicesCanConnect(ms: number): Promise<IceServer[] | null> {
-  return new Promise((resolve) => {
-    const finish = (answer: IceServer[] | null) => {
-      window.clearTimeout(timer);
-      stopListening();
-      resolve(answer);
-    };
-    const check = () => {
-      if (status === "live") finish(ice);
-      else if (status === "off" || status === "gave-up") finish(null);
-    };
-    const timer = window.setTimeout(() => finish(null), ms);
-    // Someone waits for it now: after giving up, that's worth one more attempt, as when the tab is shown again.
-    if (status === "gave-up") socketOfBrowser?.wake();
-    const stopListening = subscribeStatus(check);
-    check();
-  });
-}
-
-/** Sends a message to the person's other devices, or to one tab of theirs. */
-export function sendLiveSignal(data: Record<string, unknown>, to?: string) {
-  socketOfBrowser?.send({ from: liveTabId(), ...(to ? { to } : {}), data });
-}
-
-/**
- * Calls `listener` with each message from another of the person's devices that's for this tab: one sent to it, or, in
- * the tab that has the socket, one for the whole browser. Returns the unsubscribe.
- */
-export function onLiveSignal(listener: (signal: LiveSignal) => void) {
-  signalListeners.add(listener);
-  return () => {
-    signalListeners.delete(listener);
   };
 }
 
@@ -212,8 +122,6 @@ export function startLiveUpdates(userId: string) {
   let leader: { connection: ReturnType<typeof createLiveConnection>; release: () => void } | null = null;
   let inLine: AbortController | null = null;
   let hiddenTimer: number | undefined;
-  /** This tab keeps the browser's socket though it's been hidden for a while, until another tab is looked at. */
-  let inBackground = false;
   /** When the newest hint missed while hidden arrived, or 0. */
   let missedAt = 0;
 
@@ -240,14 +148,9 @@ export function startLiveUpdates(userId: string) {
     else missedAt = Date.now();
   }
 
-  function showStatus(next: LiveStatus, servers: IceServer[] | null) {
+  function showStatus(next: LiveStatus) {
     if (next === "off") off = true;
-    ice = servers;
     setStatus(next);
-  }
-
-  function receiveSignal(signal: LiveSignal) {
-    for (const listener of [...signalListeners]) listener(signal);
   }
 
   function lead(release: () => void) {
@@ -258,16 +161,12 @@ export function startLiveUpdates(userId: string) {
       getTicket,
       open: openSocket,
       onStatus(next) {
-        showStatus(next, connection.ice());
-        post({ type: "status", status: next, ice: connection.ice() });
+        showStatus(next);
+        post({ type: "status", status: next });
       },
       onHint(hint) {
         post({ type: "hint", hint });
         receive(hint);
-      },
-      onSignal(signal) {
-        if (signal.to && signal.to !== liveTabId()) post({ type: "signal", signal });
-        else receiveSignal(signal);
       },
       onResync() {
         post({ type: "resync" });
@@ -299,7 +198,6 @@ export function startLiveUpdates(userId: string) {
   function stepDown() {
     inLine?.abort();
     inLine = null;
-    inBackground = false;
     if (!leader) return;
     const { connection, release } = leader;
     leader = null;
@@ -311,32 +209,22 @@ export function startLiveUpdates(userId: string) {
     if (document.visibilityState === "visible") {
       window.clearTimeout(hiddenTimer);
       hiddenTimer = undefined;
-      inBackground = false;
       if (leader) leader.connection.wake();
-      else {
-        post({ type: "ask", visible: true });
-        seekLead();
-      }
+      else seekLead();
       if (missedAt) gatherer.add({ kind: "change" }, missedAt);
       missedAt = 0;
       return;
     }
-    // A hidden tab leaves the line to visible ones, and lets its socket go after a minute, unless this browser is needed
-    // in the background too: then it keeps the socket until another tab is looked at.
+    // A hidden tab leaves the line to visible ones, and lets its socket go after a minute.
     inLine?.abort();
     inLine = null;
     if (leader && hiddenTimer === undefined) {
       hiddenTimer = window.setTimeout(() => {
         hiddenTimer = undefined;
-        if (neededWhileHidden()) inBackground = true;
-        else stepDown();
+        stepDown();
       }, HIDDEN_GRACE_MS);
     }
   }
-
-  const stopWatchingNeeds = subscribeNeeds(() => {
-    if (inBackground && !neededWhileHidden()) stepDown();
-  });
 
   const onOnline = () => leader?.connection.wake();
   const onPageHide = () => stepDown();
@@ -348,19 +236,11 @@ export function startLiveUpdates(userId: string) {
       const hint = readHint(message.hint);
       if (hint) receive(hint);
     } else if (message?.type === "status" && STATUSES.includes(message.status)) {
-      if (!leader) showStatus(message.status, message.ice ?? null);
+      if (!leader) showStatus(message.status);
     } else if (message?.type === "ask") {
-      if (leader && inBackground && message.visible) stepDown();
-      else if (leader) post({ type: "status", status: leader.connection.status(), ice: leader.connection.ice() });
+      if (leader) post({ type: "status", status: leader.connection.status() });
     } else if (message?.type === "resync") {
       resync();
-    } else if (message?.type === "wake") {
-      leader?.connection.wake();
-    } else if (message?.type === "signal" || message?.type === "send") {
-      const signal = readSignal(message.signal);
-      if (!signal) return;
-      if (message.type === "send") leader?.connection.signal(signal);
-      else if (signal.to === liveTabId()) receiveSignal(signal);
     }
   };
 
@@ -368,23 +248,11 @@ export function startLiveUpdates(userId: string) {
   window.addEventListener("online", onOnline);
   window.addEventListener("pagehide", onPageHide);
   window.addEventListener("pageshow", onPageShow);
-  socketOfBrowser = {
-    send(signal) {
-      if (leader) leader.connection.signal(signal);
-      else post({ type: "send", signal });
-    },
-    wake() {
-      if (leader) leader.connection.wake();
-      else post({ type: "wake" });
-    },
-  };
-  post({ type: "ask", visible: document.visibilityState === "visible" });
+  post({ type: "ask" });
   seekLead();
 
   return () => {
     stopped = true;
-    socketOfBrowser = null;
-    stopWatchingNeeds();
     stepDown();
     window.clearTimeout(hiddenTimer);
     document.removeEventListener("visibilitychange", onVisibility);

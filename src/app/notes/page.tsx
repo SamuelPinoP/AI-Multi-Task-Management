@@ -31,7 +31,6 @@ import { relativeTime } from "@/lib/home-summary";
 import { dropDraft, keepDraft, readDraft } from "@/lib/local-drafts";
 import { keptNote, noteBox } from "@/lib/local-drafts-core";
 import { taskFromSelection } from "@/lib/note-links";
-import { usePageUserId } from "@/lib/page-user";
 import { projectColor } from "@/lib/project-color";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
 import { notifyWorkspaceChanged, openGuestSignupFor, openGuestSignupForResponse } from "@/lib/workspace-events";
@@ -89,7 +88,6 @@ const controlClass =
 export default function NotesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const userId = usePageUserId();
   const [notes, setNotes] = useState<Note[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [fetching, setFetching] = useState(true);
@@ -716,7 +714,6 @@ export default function NotesPage() {
                 heading="h3"
                 parent={{ kind: "note", id: activeNote.id }}
                 attachments={activeNote.attachments ?? []}
-                userId={userId}
                 canAdd
                 onChange={(change) =>
                   setNotes((current) => current.map((note) => (note.id === activeNote.id ? { ...note, attachments: change(note.attachments ?? []) } : note)))

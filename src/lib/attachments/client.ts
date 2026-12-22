@@ -1,31 +1,46 @@
-// Everything a page does with attached files (#743), whatever they're attached to: attach one, get one from another
-// device, show it, remove it here or delete it everywhere. Picking, dropping and pasting all end in `attachFile()`,
-// and every place that shows attachments gets them from here, through <Attachments>
-// (src/components/attachments/attachments.tsx). The README's "Attachments" has the whole picture.
+// Keeps this browser's copies of the files attached to everything its person can see (#743), whatever they're attached
+// to. It checks in with AI Multi when there may be something to do, and does what it's told: downloads files that wait
+// in the cloud, sends the ones other devices need, and deletes those that are gone. Every place that shows attachments
+// uses it through <Attachments> (src/components/attachments/attachments.tsx), and the app shell starts it on any page
+// (on-every-page.ts). The README's "Attachments" has the whole picture.
 import { useEffect, useSyncExternalStore } from "react";
 import { fileChecksum } from "@/lib/attachments/checksum";
-import { cleanAttachmentName, HELD_MAX, type AttachmentParent, type AttachmentView, type HeldAnswer } from "@/lib/attachments/core";
-import { filesInFolder, finishFile, openFile, removeAllFiles, removeFile, writeFileFrom } from "@/lib/attachments/device-files";
-import { deviceIndex, forgetDeviceIndex, saveDeviceIndex, useDeviceIndex } from "@/lib/attachments/device-index";
-import { shownType } from "@/lib/attachments/display";
-import { answerDevices, connectToHolder } from "@/lib/attachments/peers";
-import { FileProblem, fileProblem, type FileProblemReason } from "@/lib/attachments/problems";
-import { receiveFile } from "@/lib/attachments/transfer";
-import { needLiveUpdates } from "@/lib/live-updates";
+import { videosMayComeNow } from "@/lib/attachments/connection";
+import { type AttachAnswer, type AttachmentParent, type AttachmentView, type CheckInAnswer, cleanAttachmentName, type SendLink } from "@/lib/attachments/core";
+import { canKeepFiles, deleteEverything, dropFiles, filesHere, keepFile, readFile, wantBack } from "@/lib/attachments/device-files";
+import { attachmentKind, shownType } from "@/lib/attachments/display";
+import { checkInDueIn, forgetLastCheckIn, lastCheckIn, saveLastCheckIn } from "@/lib/attachments/last-check-in";
+import { makePreview } from "@/lib/attachments/preview";
+import { FileProblem, fileProblem } from "@/lib/attachments/problems";
 import { getPageUserId } from "@/lib/page-user";
+import { sendWithProgress } from "@/lib/send-with-progress";
+import { isPageIdle } from "@/lib/use-page-activity";
 
-const DAY_MS = 24 * 60 * 60_000;
-/** Half a file left this long isn't coming any more. */
-const ABANDONED_MS = 7 * DAY_MS;
-const REQUEST_WITHIN_MS = 20_000;
+const SECOND = 1_000;
+const REQUEST_WITHIN_MS = 30 * SECOND;
+/** A download nothing arrives of for this long is started again. */
+const STALLED_MS = 30 * SECOND;
+/** Files that arrive or are sent one after another are told together, this far apart. */
+const GATHER_MS = 5 * SECOND;
+/** When a page that closed in the middle is made good by another. */
+const RESUME_MS = 60 * SECOND;
+/** After failures one after another. */
+const RETRY_MS = [5 * SECOND, 20 * SECOND, 60 * SECOND, 5 * 60 * SECOND];
+/** How long to wait before asking again for a file on the screen that no device has sent yet, each time. */
+const LOOK_AGAIN_MS = [10 * SECOND, 20 * SECOND, 40 * SECOND, 80 * SECOND, 3 * 60 * SECOND];
+const NO_ROOM_MS = 5 * 60 * SECOND;
 /** How often a file on its way redraws its progress. */
 const PROGRESS_EVERY_MS = 200;
+/** How many downloads and uploads go at once. */
+const GETS_AT_ONCE = 3;
+const SENDS_AT_ONCE = 2;
 
-/** A request AI Multi refused, or that never got there, in words for the person. */
+/** A request AI Multi refused, with its answer, or one that never got there (status 0), in words for the person. */
 export class RequestProblem extends Error {
   constructor(
     message: string,
     readonly status = 0,
+    readonly answer: unknown = null,
   ) {
     super(message);
     this.name = "RequestProblem";
@@ -33,7 +48,7 @@ export class RequestProblem extends Error {
 }
 
 /** Asks AI Multi something about attachments. Asking twice does no harm, so one that gets lost on the way is asked again. */
-async function ask<T>(method: "POST" | "DELETE", address: string, body?: unknown): Promise<T> {
+async function ask<T>(method: "GET" | "POST" | "DELETE", address: string, body?: unknown): Promise<T> {
   const send = () =>
     fetch(address, {
       method,
@@ -47,63 +62,61 @@ async function ask<T>(method: "POST" | "DELETE", address: string, body?: unknown
     throw new RequestProblem("Couldn't reach AI Multi. Check your connection, then try again.");
   }
   const answer = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!response.ok || !answer) throw new RequestProblem(answer?.error ?? "Something went wrong. Try again.", response.status);
+  if (!response.ok || !answer) throw new RequestProblem(answer?.error ?? "Something went wrong. Try again.", response.status, answer);
   return answer;
 }
 
-/** One tab at a time changes what this browser holds and tells AI Multi, so what it's told is never out of date. */
+/** One tab at a time changes what's here and tells AI Multi, so what it's told is never out of date. */
 async function oneTabAtATime<T>(change: () => Promise<T>): Promise<T> {
   return await navigator.locks.request(`ai-multi-files:${getPageUserId()}`, change);
 }
 
-export function isHere(id: string) {
-  return deviceIndex().ids.includes(id);
-}
-
-// These three change what this browser holds, so they run in `oneTabAtATime()`.
-
-/** Keeps a whole file. From then on this browser gives it to the person's other devices. */
-async function hold(id: string) {
-  await finishFile(id);
-  if (!isHere(id)) saveDeviceIndex({ ids: [...deviceIndex().ids, id] });
-  needLiveUpdates("files", { whileHidden: true });
-}
-
-/** Lets a file go, whole or not. One that another tab is still writing is left for `sayWhatIsHeld()` to tidy. */
-async function letGo(id: string) {
-  if (isHere(id)) saveDeviceIndex({ ids: deviceIndex().ids.filter((held) => held !== id) });
-  closeUrl(id);
-  await removeFile(id).catch(() => undefined);
-}
-
-/**
- * Tells AI Multi which files this browser holds, and drops the ones deleted from another device. Answers which of them
- * no other device has. `tidy` first makes the list again from the storage, and clears out halves of files.
- */
-async function sayWhatIsHeld({ tidy = false } = {}) {
-  if (tidy) {
-    const { whole, unfinished } = await filesInFolder();
-    for (const [id, writtenAt] of unfinished) if (Date.now() - writtenAt > ABANDONED_MS) await letGo(id);
-    saveDeviceIndex({ ids: [...whole] });
-  }
-  const { deviceId, ids } = deviceIndex();
-  const { gone, onlyHere } = await ask<HeldAnswer>("POST", "/api/attachments/copies", { deviceId, held: ids.slice(0, HELD_MAX) });
-  for (const id of gone) await letGo(id);
-  saveDeviceIndex({ checkedAt: Date.now() });
-  return onlyHere;
+/** Runs what it's given in order, `most` at a time. */
+function inTurns(most: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (job: () => Promise<void>) => {
+    if (running >= most) await new Promise<void>((go) => waiting.push(go));
+    running += 1;
+    try {
+      await job();
+    } finally {
+      running -= 1;
+      waiting.shift()?.();
+    }
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Files on their way
+// What the page shows
 
-/** A file being got from another device, with how much of it is here from 0 to 1, or why it didn't come. */
-export type FileActivity = { progress: number | null; problem: null } | { progress: null; problem: FileProblemReason };
+/** Why a file on the screen isn't here, or isn't coming by itself. */
+export type AwayReason = "waiting" | "gone" | "wifi" | "full" | "unsupported";
 
-const NO_ACTIVITY: ReadonlyMap<string, FileActivity> = new Map();
-const NO_URLS: ReadonlyMap<string, string> = new Map();
-let activity = NO_ACTIVITY;
-let urls = NO_URLS;
+export type Files = {
+  /** The files kept here. Null until this browser's storage has said. */
+  held: ReadonlySet<string> | null;
+  /** The files someone removed from here. */
+  removed: ReadonlySet<string>;
+  /** Files on their way here, with how much of each has arrived from 0 to 1, or null before anything has. */
+  coming: ReadonlyMap<string, number | null>;
+  /** Files on their way from here to the others. */
+  going: ReadonlyMap<string, number>;
+  away: ReadonlyMap<string, AwayReason>;
+  /** Files here that others need and the cloud has no room for yet. */
+  noRoom: ReadonlySet<string>;
+  /** Addresses to show the files on the screen from. They're this page's alone. */
+  urls: ReadonlyMap<string, string>;
+};
+
+const NOTHING: Files = { held: null, removed: new Set(), coming: new Map(), going: new Map(), away: new Map(), noRoom: new Set(), urls: new Map() };
+let files = NOTHING;
 const listeners = new Set<() => void>();
+
+function show(change: Partial<Files>) {
+  files = { ...files, ...change };
+  for (const listener of [...listeners]) listener();
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -112,261 +125,491 @@ function subscribe(listener: () => void) {
   };
 }
 
-function withEntry<T>(map: ReadonlyMap<string, T>, id: string, value: T | null): ReadonlyMap<string, T> {
+function withEntry<T>(map: ReadonlyMap<string, T>, id: string, value: T | undefined): ReadonlyMap<string, T> {
   const next = new Map(map);
-  if (value === null) next.delete(id);
+  if (value === undefined) next.delete(id);
   else next.set(id, value);
   return next;
 }
 
-function show(id: string, now: FileActivity | null) {
-  activity = withEntry(activity, id, now);
-  for (const listener of [...listeners]) listener();
+/** What each place that shows attachments has on the screen. */
+const onScreen = new Map<object, readonly AttachmentView[]>();
+
+function shownNow() {
+  return [...new Map([...onScreen.values()].flat().map((attachment) => [attachment.id, attachment])).values()];
 }
-
-const coming = new Map<string, { stop: AbortController; done: Promise<boolean> }>();
-
-async function receive({ id, size, checksum }: AttachmentView, signal: AbortSignal) {
-  // One tab gets a given file; another that wants it meanwhile waits, and finds it here.
-  await navigator.locks.request(`ai-multi-file:${id}`, { signal }, async () => {
-    if (isHere(id)) return;
-    // From here on this browser has something to tidy, should the file never be finished.
-    await oneTabAtATime(async () => saveDeviceIndex({}));
-    let from = (await openFile(id))?.size ?? 0;
-    if (from > size) from = 0;
-    if (from < size) {
-      needLiveUpdates(`getting ${id}`, { whileHidden: true });
-      const channel = await connectToHolder(id, signal);
-      const file = await writeFileFrom(id, from);
-      let shownAt = 0;
-      const onProgress = (stored: number) => {
-        if (Date.now() - shownAt < PROGRESS_EVERY_MS) return;
-        shownAt = Date.now();
-        show(id, { progress: stored / size, problem: null });
-      };
-      show(id, { progress: from / size, problem: null });
-      try {
-        await receiveFile(channel, { id, size, from }, file.write, { onProgress, signal });
-      } finally {
-        channel.close();
-        // What arrived before a broken connection stays, and the next try continues after it.
-        await file.close();
-      }
-    }
-    show(id, { progress: 1, problem: null });
-    const file = await openFile(id);
-    if (!file || file.size !== size || (await fileChecksum(file)) !== checksum) {
-      await removeFile(id);
-      throw new FileProblem("damaged");
-    }
-    await oneTabAtATime(async () => {
-      await hold(id);
-      // The file is here either way; the record is put right the next time it's told.
-      await sayWhatIsHeld().catch(() => undefined);
-    });
-  });
-}
-
-/**
- * Gets a file from another of the person's devices, unless it's here already. It carries on when the note or task is
- * closed. Resolves with whether it's here; `useFileActivity()` says how it's going, and why it isn't.
- */
-export function getFile(attachment: AttachmentView): Promise<boolean> {
-  const { id } = attachment;
-  const already = coming.get(id);
-  if (already) return already.done;
-  const stop = new AbortController();
-  show(id, { progress: null, problem: null });
-  const done = receive(attachment, stop.signal).then(
-    () => {
-      show(id, null);
-      return true;
-    },
-    async (error: unknown) => {
-      const { reason } = stop.signal.aborted ? new FileProblem("cancelled") : fileProblem(error);
-      if (reason === "unknown") console.error("Getting an attached file failed:", error);
-      // Half a file only takes up the room there isn't.
-      if (reason === "full") await oneTabAtATime(() => letGo(id));
-      show(id, reason === "cancelled" ? null : { progress: null, problem: reason });
-      return false;
-    },
-  );
-  coming.set(id, { stop, done });
-  void done.finally(() => {
-    coming.delete(id);
-    needLiveUpdates(`getting ${id}`, null);
-  });
-  void navigator.storage?.persist?.();
-  return done;
-}
-
-/** Stops getting a file. What has arrived stays for the next try. */
-export function stopGettingFile(id: string) {
-  coming.get(id)?.stop.abort();
-}
-
-/** Files on their way to this device and the ones that didn't make it, by attachment. */
-export function useFileActivity() {
-  return useSyncExternalStore(
-    subscribe,
-    () => activity,
-    () => NO_ACTIVITY,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Showing files
 
 const opening = new Set<string>();
 
-function closeUrl(id: string) {
-  const url = urls.get(id);
-  if (!url) return;
-  urls = withEntry(urls, id, null);
-  for (const listener of [...listeners]) listener();
-  URL.revokeObjectURL(url);
-}
-
-async function openUrl({ id, type, name }: AttachmentView) {
-  if (urls.has(id) || opening.has(id)) return;
-  opening.add(id);
-  try {
-    const file = await openFile(id);
-    if (!file) {
-      // The browser cleared it: the list and AI Multi hear so.
-      await oneTabAtATime(() => sayWhatIsHeld({ tidy: true }));
-      return;
-    }
-    // The type decides what the browser does with it, so it's one that can't run a script.
-    urls = withEntry(urls, id, URL.createObjectURL(file.slice(0, file.size, shownType(type, name))));
-    for (const listener of [...listeners]) listener();
-  } catch {
-    // It shows as a file that isn't here, and opening it tries again.
-  } finally {
-    opening.delete(id);
+/** Opens the files on the screen that are here, and closes the ones that no longer are. */
+async function openUrls() {
+  const { held, urls } = files;
+  for (const [id, url] of urls) {
+    if (held?.has(id)) continue;
+    show({ urls: withEntry(files.urls, id, undefined) });
+    URL.revokeObjectURL(url);
   }
-}
-
-/** Addresses to show the attachments that are on this device from, once each is opened. They're this page's alone. */
-export function useFileUrls(attachments: readonly AttachmentView[]) {
-  const { ids } = useDeviceIndex();
-  useEffect(() => {
-    // Another tab removed these.
-    for (const id of [...urls.keys()]) if (!ids.includes(id)) closeUrl(id);
-    for (const attachment of attachments) if (ids.includes(attachment.id)) void openUrl(attachment);
-  }, [attachments, ids]);
-  return useSyncExternalStore(
-    subscribe,
-    () => urls,
-    () => NO_URLS,
+  await Promise.all(
+    shownNow().map(async ({ id, type, name }) => {
+      if (!held?.has(id) || files.urls.has(id) || opening.has(id)) return;
+      opening.add(id);
+      try {
+        const file = await readFile(id);
+        // The type decides what the browser does with it, so it's one that can't run a script.
+        if (file) show({ urls: withEntry(files.urls, id, URL.createObjectURL(file.slice(0, file.size, shownType(type, name)))) });
+      } finally {
+        opening.delete(id);
+      }
+    }),
   );
 }
 
-// ---------------------------------------------------------------------------
-// Attaching, removing and deleting
+/** Reads again what's here, after a change in this tab or another. */
+async function readList() {
+  if (over) return;
+  const { held, removed } = await filesHere();
+  show({ held: new Set(held), removed: new Set(removed) });
+  saveLastCheckIn({ files: held.length });
+  await openUrls();
+}
 
-/** Keeps a file in this browser and attaches it to a note or a task, as the attachment `id`. Every way of adding a file ends here. */
-export async function attachFile(id: string, parent: AttachmentParent, file: File): Promise<AttachmentView> {
-  try {
-    await file
-      .slice(0, 1)
-      .arrayBuffer()
-      .catch(() => {
-        throw new FileProblem("unreadable");
-      });
-    const kept = await writeFileFrom(id, 0);
+let channel: BroadcastChannel | null = null;
+
+/** Hears of other tabs' changes. */
+function tabs() {
+  if (channel) return channel;
+  channel = new BroadcastChannel("ai-multi-files");
+  channel.onmessage = ({ data }: MessageEvent<{ userId: string | null; over: boolean }>) => {
+    if (data.userId !== getPageUserId() || files.held === null) return;
+    if (data.over) stopEverything();
+    else void readList().catch(() => undefined);
+  };
+  return channel;
+}
+
+/** What's here changed: this page shows it, and so do the browser's other tabs. */
+async function changed() {
+  tabs().postMessage({ userId: getPageUserId(), over: false });
+  await readList();
+}
+
+// ---------------------------------------------------------------------------
+// Checking in
+
+/** What to tell AI Multi at the next check-in, besides what's here. */
+const news = { sent: new Set<string>(), removed: new Set<string>(), damaged: new Set<string>() };
+/** Whether files arrived since the last one. */
+let unconfirmed = false;
+/** Files someone asked for by hand: they come whatever the connection. */
+const insisted = new Set<string>();
+/** Files that didn't come out right, and how often: this page gives up on one after the second time. */
+const wentWrong = new Map<string, number>();
+/** Files this page has attached, which it knows are whole. */
+const attachedHere = new Set<string>();
+/** The downloads and uploads under way. */
+const gets = new Map<string, { stop: AbortController; done: Promise<void> }>();
+const sends = new Map<string, AbortController>();
+/** Why one of them is stopped for good: its attachment was deleted, or its person logged out. */
+const NOT_NEEDED = "not needed";
+/** Whether this person has logged out of this browser: nothing more to do on this page. */
+let over = false;
+let failures = 0;
+let looks = 0;
+let toldAt = 0;
+
+function givenUp(id: string) {
+  return (wentWrong.get(id) ?? 0) > 1 || files.away.get(id) === "full";
+}
+
+/** The files to ask for: the ones on the screen, and those asked for by hand, that aren't here or coming. */
+function wantedNow() {
+  const ids = new Set([...shownNow().map(({ id }) => id), ...insisted]);
+  return [...ids].filter((id) => !files.held?.has(id) && !files.removed.has(id) && !gets.has(id) && (insisted.has(id) || !givenUp(id)));
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+let dueAt = Infinity;
+let missed = false;
+
+/** Checks in within `ms`, unless it's due sooner already. */
+function soon(ms: number) {
+  if (over || Date.now() + ms >= dueAt) return;
+  dueAt = Date.now() + ms;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    dueAt = Infinity;
+    // Nobody is looking, and there's nothing to tell: it waits for them.
+    if ((document.hidden || isPageIdle()) && !unconfirmed && !news.sent.size && !news.damaged.size) missed = true;
+    else void checkInNow();
+  }, ms);
+}
+
+function catchUpOnMissed() {
+  if (!missed || document.hidden) return;
+  missed = false;
+  void checkInNow();
+}
+
+let started = false;
+
+/** Listens for people coming back, and for the connection. */
+function start() {
+  if (started) return;
+  started = true;
+  tabs();
+  for (const type of ["visibilitychange", "pointerdown", "keydown"]) document.addEventListener(type, catchUpOnMissed);
+  window.addEventListener("online", () => {
+    if (failures > 0) void checkInNow();
+  });
+}
+
+let current: Promise<unknown> | null = null;
+let next: Promise<RequestProblem | null> | null = null;
+
+/**
+ * Checks in, once a check-in that's under way is over: that one may have started before what this one is for. Resolves
+ * with what went wrong, if anything did. With the pages' `version`, it's left out when another tab has just done it.
+ */
+function checkInNow(version?: string): Promise<RequestProblem | null> {
+  next ??= (async () => {
+    await current;
+    current = next;
+    next = null;
     try {
-      await kept.write(file);
-    } finally {
-      await kept.close();
+      await checkIn(version);
+      failures = 0;
+      return null;
+    } catch (error) {
+      const problem = error instanceof RequestProblem ? error : new RequestProblem("Something went wrong. Try again.");
+      if (problem !== error) console.error("Checking in attached files failed:", error);
+      // The session ended: the next page someone opens after logging in goes on.
+      if (problem.status !== 401) soon(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+      failures += 1;
+      return problem;
     }
-    const checksum = await fileChecksum(file);
-    // Asks the browser not to clear this site's files by itself when the disk fills up.
-    void navigator.storage.persist?.();
-    const attachment = await oneTabAtATime(async () => {
-      // Kept first: a page that closes now leaves a file AI Multi will say it doesn't know, never one it lost.
-      await hold(id);
-      const name = cleanAttachmentName(file.name);
-      return ask<AttachmentView>("POST", "/api/attachments", { id, parent, name, type: file.type, size: file.size, checksum, deviceId: deviceIndex().deviceId });
+  })();
+  return next;
+}
+
+async function checkIn(version?: string) {
+  if (over || !canKeepFiles()) return;
+  start();
+  if (files.held === null) await readList();
+  const said = { sent: [...news.sent], removed: [...news.removed], damaged: [...news.damaged], wanted: wantedNow() };
+  const nothingNew = !unconfirmed && Object.values(said).every((ids) => ids.length === 0);
+
+  const answer = await oneTabAtATime(async () => {
+    // Another tab has done it meanwhile.
+    if (version !== undefined && nothingNew && checkInDueIn(version, lastCheckIn(), Date.now(), videosMayComeNow()) !== 0) return null;
+    unconfirmed = false;
+    const { held } = await filesHere();
+    const told = await ask<CheckInAnswer>("POST", "/api/attachments/device", { ...said, held }).catch((error: unknown) => {
+      unconfirmed = true;
+      throw error;
     });
-    // Ready to be shown at once.
-    await openUrl(attachment);
-    return attachment;
+    if (over) return null;
+    if (told.drop.length) await dropFiles(told.drop);
+    const removed = said.removed.filter((id) => !told.last.includes(id));
+    if (removed.length) await dropFiles(removed, { onPurpose: true });
+    if (told.drop.length || removed.length) await changed();
+    return told;
+  });
+  if (!answer) return;
+
+  if (said.sent.length) toldAt = Date.now();
+  for (const id of said.sent) news.sent.delete(id);
+  for (const id of said.damaged) news.damaged.delete(id);
+  const toGet = answer.get.filter(({ id }) => !gets.has(id) && (insisted.has(id) || !givenUp(id)));
+  const later = videosMayComeNow() ? [] : toGet.filter(({ id, type }) => type.startsWith("video/") && !insisted.has(id));
+  const now = toGet.filter((file) => !later.includes(file));
+
+  const away = new Map(files.away);
+  for (const id of said.wanted) away.set(id, answer.gone.includes(id) ? "gone" : "waiting");
+  for (const { id } of later) away.set(id, "wifi");
+  for (const { id } of now) away.delete(id);
+  show({ away, noRoom: new Set(answer.noRoom) });
+  for (const file of now) void get(file);
+  for (const link of answer.send) void send(link);
+
+  const busy = gets.size > 0 || sends.size > 0;
+  saveLastCheckIn({ version: answer.version, forWifi: later.length > 0, againAt: busy ? Date.now() + RESUME_MS : answer.again ? Date.now() + answer.again * SECOND : 0 });
+  if (answer.again) soon(answer.again * SECOND);
+  const waiting = said.wanted.some((id) => away.get(id) === "waiting");
+  if (waiting) soon(LOOK_AGAIN_MS[Math.min(looks, LOOK_AGAIN_MS.length - 1)]);
+  looks = waiting ? looks + 1 : 0;
+}
+
+/** Checks in if the pages' `version` of the files (`WorkspaceNav.files`) says there may be something to do. */
+export function catchUp(version: string) {
+  void checkInNow(version);
+}
+
+// ---------------------------------------------------------------------------
+// Files coming and going
+
+/** Runs something with a file that one tab at a time does. False when another tab is at it. */
+async function aloneWith(id: string, work: () => Promise<void>) {
+  return await navigator.locks.request(`ai-multi-file:${id}`, { ifAvailable: true }, async (lock) => {
+    if (lock) await work();
+    return lock !== null;
+  });
+}
+
+/** Something that reports how far along it is, at most a few times a second. */
+function everySoOften(report: (fraction: number) => void) {
+  let at = 0;
+  return (fraction: number) => {
+    if (Date.now() - at < PROGRESS_EVERY_MS) return;
+    at = Date.now();
+    report(fraction);
+  };
+}
+
+/** A file's bytes from the cloud, as they were attached. The browser's own cache doesn't keep a second copy of them. */
+async function download(
+  { url, size, checksum }: CheckInAnswer["get"][number],
+  stop: AbortController,
+  onProgress: (fraction: number) => void,
+): Promise<Uint8Array<ArrayBuffer>> {
+  let stalled: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => {
+    clearTimeout(stalled);
+    stalled = setTimeout(() => stop.abort(), STALLED_MS);
+  };
+  const bytes = new Uint8Array(size);
+  let arrived = 0;
+  try {
+    alive();
+    const response = await fetch(url, { signal: stop.signal, cache: "no-store" });
+    if (!response.ok || !response.body) throw new FileProblem("lost");
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      if (arrived + value.length > size) throw new FileProblem("damaged");
+      bytes.set(value, arrived);
+      arrived += value.length;
+      onProgress(arrived / size);
+    }
   } catch (error) {
-    await oneTabAtATime(() => letGo(id));
+    // The connection dropped, or nothing came for too long.
+    throw error instanceof FileProblem ? error : new FileProblem("lost");
+  } finally {
+    clearTimeout(stalled);
+  }
+  if (arrived < size || (await fileChecksum(bytes)) !== checksum) throw new FileProblem("damaged");
+  return bytes;
+}
+
+const getInTurn = inTurns(GETS_AT_ONCE);
+const sendInTurn = inTurns(SENDS_AT_ONCE);
+
+function get(file: CheckInAnswer["get"][number]) {
+  const { id, size, type } = file;
+  const stop = new AbortController();
+  show({ coming: withEntry(files.coming, id, null) });
+
+  const arrive = () =>
+    aloneWith(id, async () => {
+      if (await readFile(id)) return;
+      const room = await navigator.storage?.estimate?.().catch(() => null);
+      if (room?.quota !== undefined && room.usage !== undefined && room.quota - room.usage < size) throw new FileProblem("full");
+      const bytes = await download(file, stop, everySoOften((fraction) => show({ coming: withEntry(files.coming, id, fraction) })));
+      if (over || stop.signal.aborted) return;
+      await keepFile(id, new Blob([bytes], { type }));
+      unconfirmed = true;
+      wentWrong.delete(id);
+    });
+
+  const done = getInTurn(async () => {
+    try {
+      // Another tab that's getting it says when it's here.
+      if (!stop.signal.aborted && !(await arrive())) soon(RESUME_MS);
+    } catch (error) {
+      if (over || stop.signal.reason === NOT_NEEDED) return;
+      const { reason } = fileProblem(error);
+      if (reason === "unknown") console.error("Getting an attached file failed:", error);
+      if (reason === "damaged") {
+        wentWrong.set(id, (wentWrong.get(id) ?? 0) + 1);
+        news.damaged.add(id);
+      }
+      show({ away: withEntry(files.away, id, reason === "full" ? "full" : "waiting") });
+      if (reason !== "full") soon(RETRY_MS[0]);
+    } finally {
+      gets.delete(id);
+      insisted.delete(id);
+      show({ coming: withEntry(files.coming, id, undefined) });
+      if (unconfirmed) await changed().catch(() => undefined);
+      // The last of several tells of them all.
+      if (unconfirmed) soon(gets.size > 0 ? GATHER_MS : 0);
+    }
+  });
+  gets.set(id, { stop, done });
+}
+
+async function send({ id, checksum, url, headers }: SendLink) {
+  if (sends.has(id)) return;
+  const stop = new AbortController();
+  sends.set(id, stop);
+  await sendInTurn(async () => {
+    try {
+      await aloneWith(id, async () => {
+        const file = await readFile(id);
+        if (!file) return;
+        if (!attachedHere.has(id) && (await fileChecksum(await file.arrayBuffer())) !== checksum) {
+          // This copy went bad on the disk. Without it here, another device's is asked for.
+          await dropFiles([id]);
+          unconfirmed = true;
+          return;
+        }
+        show({ going: withEntry(files.going, id, 0) });
+        const onProgress = everySoOften((fraction) => show({ going: withEntry(files.going, id, fraction) }));
+        const response = await sendWithProgress(url, { method: "PUT", headers, body: file, signal: stop.signal }, onProgress).catch(() => null);
+        if (!response?.ok) throw new FileProblem("lost");
+        news.sent.add(id);
+      });
+    } catch (error) {
+      if (stop.signal.aborted) return;
+      if (fileProblem(error).reason === "unknown") console.error("Sending an attached file failed:", error);
+      // The next check-in gives a new link.
+      soon(RETRY_MS[0]);
+    } finally {
+      sends.delete(id);
+      show({ going: withEntry(files.going, id, undefined) });
+    }
+  });
+  if (unconfirmed) await changed().catch(() => undefined);
+  if (news.sent.size || unconfirmed) soon(sends.size > 0 ? Math.max(0, toldAt + GATHER_MS - Date.now()) : 0);
+}
+
+// ---------------------------------------------------------------------------
+// For the places that show attachments
+
+/** The state of the files here, for a place that shows these attachments: the ones that aren't here are asked for. */
+export function useFiles(attachments: readonly AttachmentView[]): Files {
+  useEffect(() => {
+    if (attachments.length === 0) return;
+    const place = {};
+    onScreen.set(place, attachments);
+    void (async () => {
+      if (!canKeepFiles()) return show({ held: new Set(), away: new Map(attachments.map(({ id }) => [id, "unsupported"])) });
+      if (files.held === null) await readList();
+      else await openUrls();
+      looks = 0;
+      if (wantedNow().length > 0) await checkInNow();
+    })().catch((error: unknown) => {
+      // A private window that has storage and refuses to use it.
+      console.error("Reading attached files failed:", error);
+      show({ held: new Set(), away: new Map(attachments.map(({ id }) => [id, "unsupported"])) });
+    });
+    return () => {
+      onScreen.delete(place);
+    };
+  }, [attachments]);
+  return useSyncExternalStore(
+    subscribe,
+    () => files,
+    () => NOTHING,
+  );
+}
+
+/** Gets a file that isn't here, whatever the reason it isn't. Resolves with whether it came at once. */
+export async function getFile(id: string): Promise<boolean> {
+  insisted.add(id);
+  wentWrong.delete(id);
+  try {
+    if (files.removed.has(id)) {
+      await wantBack(id);
+      await changed();
+    }
+    const problem = await checkInNow();
+    if (problem) throw problem;
+    await gets.get(id)?.done;
+    return files.held?.has(id) ?? false;
+  } finally {
+    insisted.delete(id);
+  }
+}
+
+/** Keeps a file in this browser, attaches it to a note or a task as `id`, and sends it to the others. Every way of adding a file ends here. */
+export async function attachFile(id: string, parent: AttachmentParent, file: File): Promise<AttachAnswer> {
+  if (!canKeepFiles()) throw new FileProblem("unsupported");
+  start();
+  const bytes = await file.arrayBuffer().catch(() => {
+    throw new FileProblem("unreadable");
+  });
+  // A copy of its own, since the one on the disk can change.
+  const kept = new Blob([bytes], { type: shownType("", file.name) });
+  const [checksum, preview] = await Promise.all([fileChecksum(bytes), makePreview(kept, attachmentKind(kept.type, file.name))]);
+  // Asks the browser not to clear this site's files by itself when the disk fills up.
+  void navigator.storage?.persist?.();
+
+  try {
+    const answer = await oneTabAtATime(async () => {
+      // Kept first: a page that closes now leaves a file no attachment has, which the next check-in deletes.
+      await keepFile(id, kept);
+      return ask<AttachAnswer>("POST", "/api/attachments", { id, parent, name: cleanAttachmentName(file.name), size: kept.size, checksum, preview });
+    });
+    attachedHere.add(id);
+    await changed();
+    if (answer.send) void send(answer.send);
+    if (answer.noRoom) {
+      show({ noRoom: new Set([...files.noRoom, id]) });
+      soon(NO_ROOM_MS);
+    }
+    if (answer.send || answer.noRoom) saveLastCheckIn({ againAt: Date.now() + RESUME_MS });
+    return answer;
+  } catch (error) {
+    // Refused. When the answer didn't come, it may be attached all the same: the next check-in says.
+    if (!(error instanceof RequestProblem) || error.status > 0) await dropFiles([id]).catch(() => undefined);
+    else soon(RETRY_MS[0]);
     throw error;
   }
 }
 
-/** Removes a file from this device only: the person's others keep theirs, and it can be got from them again. */
-export function removeFromDevice(id: string) {
-  return oneTabAtATime(async () => {
-    await letGo(id);
-    await sayWhatIsHeld().catch(() => undefined);
-  });
+/** Removes a file from this device only. Resolves with false, and keeps it, when no other device has it. */
+export async function removeFromDevice(id: string): Promise<boolean> {
+  news.removed.add(id);
+  const problem = await checkInNow();
+  news.removed.delete(id);
+  if (problem) throw problem;
+  return !files.held?.has(id);
 }
 
-/** Deletes an attachment everywhere: here now, and on the person's other devices when each next says what it holds. */
+/** Deletes an attachment for everyone: here now, and on each other device when it next checks in. */
 export async function deleteAttachment(id: string) {
   try {
     await ask("DELETE", `/api/attachments/${id}`);
   } catch (error) {
-    // Deleted from another device already.
+    // Someone deleted it already.
     if (!(error instanceof RequestProblem && error.status === 404)) throw error;
   }
-  stopGettingFile(id);
-  await coming.get(id)?.done;
-  await oneTabAtATime(() => letGo(id));
+  gets.get(id)?.stop.abort(NOT_NEEDED);
+  sends.get(id)?.abort(NOT_NEEDED);
+  if (!canKeepFiles()) return;
+  await dropFiles([id]);
+  await changed();
 }
 
-/**
- * Runs on every page of a browser that keeps files for the account (on-every-page.ts starts it): answers the person's
- * other devices when they open one that's here, and once a day tells AI Multi what is. Returns the stop.
- */
-export function shareFiles() {
-  if (deviceIndex().ids.length > 0) needLiveUpdates("files", { whileHidden: true });
-  const stop = answerDevices({ has: isHere, open: openFile });
-  const isDue = () => Date.now() - deviceIndex().checkedAt > DAY_MS;
-  const checkIfDue = () => {
-    if (!isDue()) return;
-    void oneTabAtATime(async () => {
-      if (isDue()) await sayWhatIsHeld({ tidy: true });
-    }).catch(() => undefined);
-  };
-  checkIfDue();
-  // A page left open for days checks when it's come back to.
-  document.addEventListener("visibilitychange", checkIfDue);
-  return () => {
-    document.removeEventListener("visibilitychange", checkIfDue);
-    stop();
-    needLiveUpdates("files", null);
-  };
+/** The files no other device has yet, to warn about before they leave this one. */
+export async function filesOnlyHere() {
+  return (await ask<{ files: { id: string; name: string }[] }>("GET", "/api/attachments/device")).files;
 }
 
-/** The files no other device has, to warn about before they leave this one. */
-export function filesOnlyHere() {
-  return oneTabAtATime(() => sayWhatIsHeld());
+function stopEverything() {
+  over = true;
+  clearTimeout(timer);
+  for (const { stop } of gets.values()) stop.abort(NOT_NEEDED);
+  for (const stop of sends.values()) stop.abort(NOT_NEEDED);
+  for (const url of files.urls.values()) URL.revokeObjectURL(url);
+  show({ ...NOTHING, held: new Set() });
 }
 
-/** Deletes all of this account's files from this browser, as when logging out, and tells AI Multi it has none any more. */
+/** Deletes all of this account's files from this browser, as when logging out. */
 export async function removeAllFromDevice() {
-  // A file that's being written can't be deleted.
-  await Promise.all(
-    [...coming.values()].map(({ stop, done }) => {
-      stop.abort();
-      return done;
-    }),
-  );
-  await oneTabAtATime(async () => {
-    const { deviceId } = deviceIndex();
-    for (const id of [...urls.keys()]) closeUrl(id);
-    await Promise.all([deviceId ? ask("POST", "/api/attachments/copies", { deviceId, held: [] }).catch(() => undefined) : null, removeAllFiles()]);
-    forgetDeviceIndex();
-  });
-}
-
-/** Deletes what a guest left in this browser (`forgottenGuests()`). */
-export async function removeFilesOf(userId: string) {
-  await removeAllFiles(userId);
-  forgetDeviceIndex(userId);
+  stopEverything();
+  tabs().postMessage({ userId: getPageUserId(), over: true });
+  await deleteEverything();
+  forgetLastCheckIn();
 }

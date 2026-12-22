@@ -2,12 +2,11 @@
 // Run with the app's unit tests (`npm run test:unit`), so it needs nothing from Cloudflare.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveToken, helloMessage, hintMessage, NOTIFY_SIGNATURE_HEADER, PING, PONG, signalMessage, SIGNAL_MAX_LENGTH, signNotify } from "../../src/lib/realtime-protocol";
+import { createLiveToken, hintMessage, HELLO_MESSAGE, NOTIFY_SIGNATURE_HEADER, PING, PONG, signNotify } from "../../src/lib/realtime-protocol";
 import worker, { PersonChannel, type Env, type PersonState } from "./index";
-import { MAX_NOTIFY_BYTES, MAX_SIGNALS_PER_MINUTE, MAX_SOCKETS } from "./limits";
+import { MAX_NOTIFY_BYTES, MAX_SOCKETS } from "./limits";
 
 const SECRET = "e2e-realtime-secret-not-a-real-secret-0123";
-const HELLO = helloMessage();
 
 class FakeSocket {
   sent: string[] = [];
@@ -171,7 +170,7 @@ test("a channel answers pings without waking, and says hello to each new socket"
   const client = channel.accept() as unknown as FakeSocket;
   assert.ok(client instanceof FakeSocket);
   assert.equal(state.sockets.length, 1);
-  assert.deepEqual(state.sockets[0].sent, [HELLO]);
+  assert.deepEqual(state.sockets[0].sent, [HELLO_MESSAGE]);
 });
 
 test("past its limit, a channel closes its oldest sockets", () => {
@@ -196,58 +195,9 @@ test("a hint goes to every open socket, past one that's closing", async () => {
   assert.equal(response.status, 204);
   assert.deepEqual(
     state.sockets.map((socket) => socket.sent),
-    [[HELLO], [HELLO, message], [HELLO, message]],
+    [[HELLO_MESSAGE], [HELLO_MESSAGE, message], [HELLO_MESSAGE, message]],
   );
   assert.equal((await channel.fetch(new Request("https://person/other"))).status, 404);
-});
-
-/** A channel with that many tabs connected, each having had its hello. */
-function connected(tabs: number) {
-  const state = fakeState();
-  const channel = new PersonChannel(state as unknown as PersonState);
-  for (let index = 0; index < tabs; index += 1) channel.accept();
-  for (const socket of state.sockets) socket.sent = [];
-  return { channel, sockets: state.sockets, say: (index: number, message: string | ArrayBuffer) => channel.webSocketMessage(state.sockets[index] as unknown as WebSocket, message) };
-}
-
-test("a tab's signal goes to the person's other devices, never back to it (#743)", () => {
-  const { sockets, say } = connected(3);
-  const signal = signalMessage({ from: "tab-1", data: { kind: "want", file: "f1" } });
-  sockets[2].broken = true;
-  say(0, signal);
-  assert.deepEqual(
-    sockets.map((socket) => socket.sent),
-    [[], [signal], []],
-    "past one that's closing, and not back to the sender",
-  );
-  // The Worker reads only who a signal is from and for: what the devices say to each other is theirs.
-  const answer = signalMessage({ from: "tab-2", to: "tab-1", data: { kind: "something new", nested: { list: [1, 2] } } });
-  say(1, answer);
-  assert.deepEqual(sockets[0].sent, [answer]);
-});
-
-test("anything else a tab sends goes nowhere", () => {
-  const { sockets, say } = connected(2);
-  const long = signalMessage({ from: "tab-1", data: { text: "x".repeat(SIGNAL_MAX_LENGTH) } });
-  for (const message of ["hello", "{", helloMessage(), hintMessage({ kind: "change" }), '{"type":"signal"}', '{"type":"signal","signal":{"from":"<b>","data":{}}}', long, new ArrayBuffer(8)]) say(0, message);
-  assert.deepEqual(sockets[1].sent, []);
-  assert.equal(sockets[0].closed, null);
-});
-
-test("a socket that floods the others with signals is closed", (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-22T12:00:00.000Z") });
-  const { sockets, say } = connected(2);
-  const signal = signalMessage({ from: "tab-1", data: { kind: "want", file: "f1" } });
-  for (let index = 0; index < MAX_SIGNALS_PER_MINUTE; index += 1) say(0, signal);
-  assert.equal(sockets[0].closed, null);
-  assert.equal(sockets[1].sent.length, MAX_SIGNALS_PER_MINUTE);
-  // The next minute starts the count again.
-  t.mock.timers.tick(60_000);
-  for (let index = 0; index < MAX_SIGNALS_PER_MINUTE; index += 1) say(0, signal);
-  assert.equal(sockets[0].closed, null);
-  say(0, signal);
-  assert.deepEqual(sockets[0].closed, { code: 1008, reason: "Too many messages" });
-  assert.equal(sockets[1].sent.length, MAX_SIGNALS_PER_MINUTE * 2);
 });
 
 test("a channel finishes the close a tab starts", () => {

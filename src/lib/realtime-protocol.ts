@@ -6,10 +6,6 @@
 // A hint says what kind of thing changed and its IDs, never a title or any other text, so no one's
 // content passes through Cloudflare: the tabs that get it refetch what they show from the app itself.
 //
-// A signal (#743) goes the other way: from one of a person's tabs, through the Worker, to that person's other
-// devices and nobody else's. Two devices use a few of them to agree on a direct connection, over which one
-// sends the other an attached file; the file never passes through the Worker.
-//
 // Tokens are signed, not stored, in the format of the AI apps' access tokens (src/lib/mcp/access-token.ts):
 // `aim_rt_<payload>.<signature>`, the payload base64url JSON and the signature its HMAC-SHA256 with
 // REALTIME_SECRET. A notify call's signature covers its time and body, as Stripe's webhooks do, so a
@@ -27,8 +23,6 @@ export const NOTIFY_MAX_AGE_SECONDS = 300;
 export const NOTIFY_MAX_PEOPLE = 200;
 /** The longest hint, as JSON. */
 export const HINT_MAX_LENGTH = 512;
-/** The longest signal, as JSON: a device's offer to connect, with its addresses, takes 1,000 to 4,000 characters. */
-export const SIGNAL_MAX_LENGTH = 16_384;
 /** What a tab sends to check that its socket still works, and the answer, which the Worker's runtime gives without waking anything. */
 export const PING = "ping";
 export const PONG = "pong";
@@ -52,33 +46,13 @@ export type LiveHintKind = "change" | "chat" | "direct";
  */
 export type LiveHint = { kind: LiveHintKind; projectId?: string; users?: string[]; from?: string };
 
-/**
- * A message from one of a person's tabs to their other devices: `from` and `to` are tabs' IDs, and one without `to` is
- * for every device. The Worker passes `data` on unread, so a new kind of message between devices needs no new Worker.
- */
-export type LiveSignal = { from: string; to?: string; data: Record<string, unknown> };
-
-/**
- * A server that helps two devices connect directly, as WebRTC's RTCIceServer: a STUN server tells a device its own
- * address on the internet, and a TURN server carries what they send, still encrypted, when nothing more direct works.
- */
-export type IceServer = { urls: string[]; username?: string; credential?: string };
-/** Cloudflare's STUN service: free, with no limit, and it learns nothing but the address that asks. */
-export const ICE_SERVERS: IceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
-
-/**
- * What the Worker sends a tab: "hello" once its socket is ready, then one message per hint and per signal. A hello
- * without `ice` comes from a Worker deployed before signals, which passes none on.
- */
-export type LiveMessage = { type: "hello"; ice?: IceServer[] } | { type: "hint"; hint: LiveHint } | { type: "signal"; signal: LiveSignal };
+/** What the Worker sends a tab: "hello" once its socket is ready, then one message per hint. */
+export type LiveMessage = { type: "hello" } | { type: "hint"; hint: LiveHint };
 
 /** A notify call: the people to tell, and what to tell them. */
 export type NotifyCall = { to: string[]; hint: LiveHint };
 
-/** The hello, with the servers a tab's devices connect to each other with. */
-export function helloMessage(ice: IceServer[] = ICE_SERVERS) {
-  return JSON.stringify({ type: "hello", ice } satisfies LiveMessage);
-}
+export const HELLO_MESSAGE = JSON.stringify({ type: "hello" } satisfies LiveMessage);
 
 const encoder = new TextEncoder();
 
@@ -200,54 +174,12 @@ export function hintMessage(hint: LiveHint) {
   return JSON.stringify({ type: "hint", hint } satisfies LiveMessage);
 }
 
-/** A signal the protocol allows: who it's from, who it's for and some data, not too long. Anything else is null. */
-export function readSignal(value: unknown): LiveSignal | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { from, to, data, ...rest } = value as Record<string, unknown>;
-  if (Object.keys(rest).length > 0 || !isId(from) || (to !== undefined && !isId(to))) return null;
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const signal: LiveSignal = { from, ...(to === undefined ? {} : { to }), data: data as Record<string, unknown> };
-  return JSON.stringify(signal).length <= SIGNAL_MAX_LENGTH ? signal : null;
-}
-
-/** The message that carries a signal, from a tab to the Worker and from the Worker to the other devices. */
-export function signalMessage(signal: LiveSignal) {
-  return JSON.stringify({ type: "signal", signal } satisfies LiveMessage);
-}
-
-/** What the Worker passes on to a person's other sockets when one of them sends `text`: a signal, or null for anything else. */
-export function passOn(text: string) {
-  // Longer than any signal: not worth parsing.
-  if (text.length > SIGNAL_MAX_LENGTH + 64) return null;
-  const message = readLiveMessage(text);
-  return message && message !== PONG && message.type === "signal" ? signalMessage(message.signal) : null;
-}
-
-/** The connection servers in a hello, or undefined when it has none a tab can use. */
-function readIceServers(value: unknown): IceServer[] | undefined {
-  if (!Array.isArray(value) || value.length > 10) return undefined;
-  const servers: IceServer[] = [];
-  for (const entry of value) {
-    const { urls, username, credential } = (entry ?? {}) as Record<string, unknown>;
-    if (!Array.isArray(urls) || !urls.every((url) => typeof url === "string" && /^(?:stun|turns?):/.test(url))) return undefined;
-    servers.push({ urls, ...(typeof username === "string" ? { username } : {}), ...(typeof credential === "string" ? { credential } : {}) });
-  }
-  return servers;
-}
-
-/** A message from the Worker, as a tab reads it: hello, a hint, a signal, a pong, or null for anything else. */
+/** A message from the Worker, as a tab reads it: hello, a hint, a pong, or null for anything else. */
 export function readLiveMessage(text: string): LiveMessage | typeof PONG | null {
   if (text === PONG) return PONG;
   try {
-    const message = JSON.parse(text) as { type?: unknown; hint?: unknown; signal?: unknown; ice?: unknown };
-    if (message.type === "hello") {
-      const ice = readIceServers(message.ice);
-      return ice ? { type: "hello", ice } : { type: "hello" };
-    }
-    if (message.type === "signal") {
-      const signal = readSignal(message.signal);
-      return signal ? { type: "signal", signal } : null;
-    }
+    const message = JSON.parse(text) as { type?: unknown; hint?: unknown };
+    if (message.type === "hello") return { type: "hello" };
     if (message.type !== "hint") return null;
     const hint = readHint(message.hint);
     return hint ? { type: "hint", hint } : null;

@@ -67,7 +67,9 @@ model User {
   projectComments              ProjectComment[]
   projectCommentAttachments    ProjectCommentAttachment[]
   projectChatAttachmentUploads ProjectChatAttachmentUpload[]
+  devices                      Device[]
   attachments                  Attachment[]
+  waitingFiles                 WaitingFile[]
   treePages                    TreePage[]
   recentShortcut               RecentShortcut?
   projectChatReads             ProjectChatRead[]
@@ -403,6 +405,7 @@ model Session {
   expiresAt DateTime
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device    Device?
 
   @@index([userId])
   @@index([expiresAt])
@@ -1023,51 +1026,99 @@ model ProjectChatAttachmentUpload {
   @@index([expiresAt])
 }
 
-/// A file attached to a note or a task (#743): its name, size and checksum, never the file. The file stays on the devices
-/// of the person who attached it, and goes from one of them to another directly (the README's "Attachments").
+/// A browser or a phone that keeps attached files (#743): here from the first time it checks in until its sign-in ends.
+/// It needs every file its person can see, so the cloud keeps a file until each of these has it (WaitingFile).
+model Device {
+  id        String   @id @default(cuid())
+  userId    String
+  /// The browser's sign-in: logging out takes the device with it, and what it had.
+  sessionId String?  @unique
+  createdAt DateTime @default(now())
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session Session?         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  copies  AttachmentCopy[]
+  sending WaitingFile[]
+
+  @@index([userId])
+}
+
+/// A file on a note or a task (#743): what it is, and a small preview. The file itself is on the devices of everyone who
+/// can see the item, and only passes through the cloud (the README's "Attachments").
 /// Exactly one of `noteId` and `taskId` is set, which the database checks. To attach files to another kind of item, add its
 /// column here and to that check, and its entry in `PARENTS` (src/lib/attachments/server.ts).
 model Attachment {
-  /// Made by the device that attached the file (a UUID), so it can store the file under it first.
-  id        String   @id
-  /// Who attached it: the file goes only between their devices, and only they can delete it.
-  userId    String
-  noteId    String?
-  taskId    String?
-  name      String
-  /// The file's own type as the device gave it, such as "image/png". Pages show a file with `shownType()` instead.
-  type      String
-  /// In bytes, up to ATTACHMENT_MAX_BYTES.
-  size      Int
-  /// What the file's contents add up to (src/lib/attachments/checksum.ts), so a device knows it received the same file.
-  checksum  String
-  createdAt DateTime @default(now())
+  /// Made by the device that adds it (a UUID), so it can keep the file under it first.
+  id          String    @id
+  /// Who added it.
+  userId      String
+  noteId      String?
+  taskId      String?
+  name        String
+  /// From the name's extension, as with the project chat's files.
+  type        String
+  /// In bytes.
+  size        Int
+  /// The file's SHA-256, as hex: a device keeps only a copy that matches it.
+  checksum    String
+  /// A picture of a few KB, for a device that doesn't have the file yet: image/webp, image/jpeg or image/png.
+  previewType String?
+  preview     Bytes?
+  createdAt   DateTime  @default(now())
+  /// When devices last got something new to do about it: it was added, it reached the cloud, or one asked for it.
+  changedAt   DateTime  @default(now())
+  /// Set while a device needs the file and the cloud doesn't have it: one that has it sends it.
+  askedAt     DateTime?
+  /// Who needs it: their own devices are asked before other people's.
+  askedById   String?
 
-  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  note   Note?            @relation(fields: [noteId], references: [id], onDelete: Cascade)
-  task   Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  copies AttachmentCopy[]
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note    Note?            @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  task    Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  copies  AttachmentCopy[]
+  waiting WaitingFile?
 
   @@index([userId])
   @@index([noteId])
   @@index([taskId])
+  @@index([askedAt])
 }
 
-/// A device that has an attachment's file (#743): each one says which files it holds, so the others can tell where a file is
-/// and warn before the last copy goes.
+/// A device that has an attachment's file, or had it removed by its person (#743).
 model AttachmentCopy {
   attachmentId String
-  /// The device's own random ID: one per browser and account.
   deviceId     String
-  /// Such as "Chrome on Windows".
-  deviceName   String
-  /// When the device last said it has the file, at least once a day while it's in use. A browser whose data was cleared
-  /// never says that it lost its files; it only stops being seen.
-  seenAt       DateTime @default(now())
+  /// When someone removed the file from this device: it isn't sent there again until someone asks for it there.
+  removedAt    DateTime?
 
   attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  device     Device     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 
   @@id([attachmentId, deviceId])
+  @@index([deviceId])
+}
+
+/// An attached file in the cloud, on its way from one device to the others (#743). It's deleted once every device has it,
+/// and after 7 days at most. The row outlives its attachment and its people, so the stored file is always found and deleted.
+model WaitingFile {
+  /// Where it is in the bucket.
+  key          String    @id
+  attachmentId String?   @unique
+  /// In bytes. They count toward what AI Multi keeps in the bucket, and what this person has waiting there.
+  size         Int
+  /// Whose device sends it, and which.
+  userId       String?
+  deviceId     String?
+  /// Until when the device's link to send it works.
+  sendBy       DateTime
+  /// When all of it had arrived. Null while it's being sent.
+  storedAt     DateTime?
+
+  attachment Attachment? @relation(fields: [attachmentId], references: [id], onDelete: SetNull)
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  device     Device?     @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
   @@index([deviceId])
 }
 

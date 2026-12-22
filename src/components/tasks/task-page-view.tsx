@@ -133,7 +133,6 @@ const noopSubscribe = () => () => {};
 export function TaskPageView({
   initialTask,
   attachments,
-  userId,
   parent,
   canEdit,
   estimate: initialEstimate,
@@ -141,7 +140,6 @@ export function TaskPageView({
 }: {
   initialTask: Task;
   attachments: AttachmentView[];
-  userId: string;
   parent: RelatedTask | null;
   canEdit: boolean;
   estimate: EstimateButtonState | null;
@@ -899,7 +897,7 @@ export function TaskPageView({
             onEditingChange={setEditingSection}
           />
 
-          <Attachments key={`attachments-${task.id}`} parent={{ kind: "task", id: task.id }} attachments={attachments} userId={userId} canAdd={canEdit} />
+          <Attachments key={`attachments-${task.id}`} parent={{ kind: "task", id: task.id }} attachments={attachments} canAdd={canEdit} />
 
           {github && github.projectId === task.projectId ? (
             <TaskPullRequests

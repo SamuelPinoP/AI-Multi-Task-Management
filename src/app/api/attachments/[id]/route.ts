@@ -5,7 +5,7 @@ import { runFollowUps } from "@/lib/writes";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Deletes an attachment for every device (#743); each drops its copy of the file when it next says what it holds. */
+/** Deletes an attachment for everyone (#743); each device drops its copy of the file the next time it checks in. */
 export async function DELETE(_req: Request, context: RouteContext) {
   try {
     const user = await requireApiUser();

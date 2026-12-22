@@ -39,17 +39,16 @@ export type GalleryItem = {
   type: string;
   size: number;
   kind: AttachmentKind;
-  /**
-   * "ready" opens in the viewer. "busy" is on its way to or from this device, with how far it is in `progress`.
-   * "away" is on another device: opening it gets it first, with the gallery's `onGet`. "locked" can't be opened here.
-   */
-  state: "ready" | "busy" | "away" | "locked";
-  /** From 0 to 1, while busy. */
+  /** "ready" opens in the viewer. "busy" can't be opened yet. "away" isn't here: opening it asks for it first, with the gallery's `onGet`. */
+  state: "ready" | "busy" | "away";
+  /** From 0 to 1: how much of it has arrived while it's busy, or has been sent on while it's ready. */
   progress?: number | null;
-  /** Said on its card in place of its type, such as whose devices it's on. */
+  /** Why it can't be opened yet, such as that it waits for a device that has it. */
   detail?: string;
   /** Where to show it from. Null while it isn't here, and for a moment while it's being opened. */
   src: string | null;
+  /** A small picture that stands in for a photo or a video until it's here. It's asked for only then. */
+  poster?: string | null;
   /** For "Open in a new tab". */
   openUrl: string | null;
   downloadUrl: string | null;
@@ -188,20 +187,17 @@ export function AttachmentGallery({
   label,
   compact = false,
   onGet,
-  onStop,
 }: {
   items: GalleryItem[];
   label: string;
   /** For a page the files are only part of: a photo on its own stays small there. */
   compact?: boolean;
-  /** Gets a file that's on another device. Resolves with whether it's here now. */
+  /** Gets a file that isn't here. Resolves with whether it is now. */
   onGet?: (id: string) => Promise<boolean>;
-  /** Stops a file that's on its way here. */
-  onStop?: (id: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const awaitOpening = useAwaitedOpening(setOpenId);
-  const media = items.filter((item) => isMediaKind(item.kind) && (item.state === "ready" || item.src !== null));
+  const media = items.filter((item) => isMediaKind(item.kind) && (item.state === "ready" || item.src !== null || Boolean(item.poster)));
   const documents = items.filter((item) => !media.includes(item));
   // The viewer steps through the files that are here, in the order they're shown.
   const ready = [...media, ...documents].filter((item) => item.state === "ready");
@@ -230,7 +226,7 @@ export function AttachmentGallery({
       {documents.length > 0 ? (
         <div className={cn("grid w-full max-w-2xl grid-cols-1 gap-2", documents.length > 1 ? "sm:grid-cols-2" : "sm:max-w-sm", compact && "items-start")}>
           {documents.map((item) => (
-            <DocumentCard key={item.id} item={item} onOpen={() => open(item)} onStop={onStop ? () => onStop(item.id) : undefined} />
+            <DocumentCard key={item.id} item={item} onOpen={() => open(item)} />
           ))}
         </div>
       ) : null}
@@ -272,12 +268,12 @@ function useAwaitedOpening(open: (id: string) => void) {
   };
 }
 
-/** How far a busy file is, as "42%", or null when it isn't known. */
+/** How far along a file is, as "42%", or null when it isn't on its way, or that isn't known. */
 function percentOf(item: GalleryItem) {
-  return item.state === "busy" && typeof item.progress === "number" ? `${Math.round(item.progress * 100)}%` : null;
+  return typeof item.progress === "number" ? `${Math.round(item.progress * 100)}%` : null;
 }
 
-/** Laid over the picture of a file that's on its way. */
+/** Laid over the picture of a file that's being added. */
 function BusyOverlay({ item }: { item: GalleryItem }) {
   const percent = percentOf(item);
   return (
@@ -289,6 +285,22 @@ function BusyOverlay({ item }: { item: GalleryItem }) {
           <span className="block h-full bg-white transition-[width]" style={{ width: percent }} />
         </span>
       ) : null}
+    </span>
+  );
+}
+
+/** A line along the bottom of a file that's arriving, or being sent on, without hiding what it shows meanwhile. */
+function ProgressLine({ item }: { item: GalleryItem }) {
+  const percent = percentOf(item);
+  if (!percent) return null;
+  return (
+    <span
+      role="progressbar"
+      aria-label={`${item.state === "ready" ? "Sending" : "Getting"} ${item.name}`}
+      aria-valuenow={Math.round((item.progress ?? 0) * 100)}
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/25 dark:bg-white/20"
+    >
+      <span className="block h-full bg-accent transition-[width]" style={{ width: percent }} />
     </span>
   );
 }
@@ -307,10 +319,20 @@ function MediaTile({
   const ref = useRef<HTMLDivElement | null>(null);
   const near = useNearViewport(ref);
   const [duration, setDuration] = useState("");
-  const [failed, setFailed] = useState(false);
-  const { name, kind, src } = item;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [stoodIn, setStoodIn] = useState(false);
+  const { name, kind, src, detail } = item;
+  const loaded = src !== null && loadedSrc === src;
+  const failed = src !== null && failedSrc === src;
+  // Once shown, the small picture stays under the file until that has loaded, so the tile never goes blank. A photo this
+  // browser can't draw, such as a HEIC one, keeps it.
+  if ((item.state !== "ready" || failed) && !stoodIn) setStoodIn(true);
+  const standIn = stoodIn && item.poster ? item.poster : null;
   const isVideo = kind === "video";
   const fit = single ? "object-contain" : "object-cover";
+  const adding = item.state === "busy" && !item.poster;
+  const backdrop = standIn ?? (isVideo || failed ? null : src);
 
   return (
     <div
@@ -319,6 +341,15 @@ function MediaTile({
         single && !isVideo ? "aspect-[16/10]" : ASPECT_CLASS[layout.aspect]
       }`}
     >
+      {near && single && backdrop ? (
+        // A blurred copy fills the frame so photos of any shape look intentional.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={backdrop} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl" />
+      ) : null}
+      {near && standIn && !loaded ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={standIn} alt="" className={`absolute inset-0 h-full w-full ${fit}`} />
+      ) : null}
       {near && src && !failed ? (
         isVideo ? (
           <video
@@ -329,28 +360,23 @@ function MediaTile({
             tabIndex={-1}
             aria-hidden="true"
             onLoadedMetadata={(event) => setDuration(formatDuration(event.currentTarget.duration))}
-            onError={() => setFailed(true)}
+            onLoadedData={() => setLoadedSrc(src)}
+            onError={() => setFailedSrc(src)}
             className={`pointer-events-none absolute inset-0 h-full w-full ${fit} transition duration-300 group-hover:scale-[1.03]`}
           />
         ) : (
-          <>
-            {single ? (
-              // A blurred copy fills the frame so photos of any shape look intentional.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={src} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl" />
-            ) : null}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              alt=""
-              decoding="async"
-              onError={() => setFailed(true)}
-              className={`absolute inset-0 h-full w-full ${fit} transition duration-300 group-hover:scale-[1.03]`}
-            />
-          </>
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt=""
+            decoding="async"
+            onLoad={() => setLoadedSrc(src)}
+            onError={() => setFailedSrc(src)}
+            className={`absolute inset-0 h-full w-full ${fit} transition duration-300 group-hover:scale-[1.03]`}
+          />
         )
       ) : null}
-      {failed ? (
+      {failed && !standIn ? (
         <span className="absolute inset-0 flex items-center justify-center bg-zinc-800">
           <FileBadge kind={kind} fileName={name} />
         </span>
@@ -367,32 +393,36 @@ function MediaTile({
               <PlayGlyph className={layout.colSpan === 2 ? "ml-0.5 h-5 w-5" : "ml-1 h-6 w-6"} />
             </span>
           </span>
-          <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 text-xs font-medium text-white">
-            <span className="truncate drop-shadow">{name}</span>
-            {duration ? <span className="shrink-0 rounded-md bg-black/65 px-1.5 py-0.5 tabular-nums">{duration}</span> : null}
-          </span>
+          {detail ? null : (
+            <span className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center justify-between gap-2 text-xs font-medium text-white">
+              <span className="truncate drop-shadow">{name}</span>
+              {duration ? <span className="shrink-0 rounded-md bg-black/65 px-1.5 py-0.5 tabular-nums">{duration}</span> : null}
+            </span>
+          )}
         </>
       ) : (
         <span className="pointer-events-none absolute inset-0 bg-black/0 transition group-hover:bg-black/10" />
       )}
-      {item.state === "busy" ? <BusyOverlay item={item} /> : null}
+      {adding ? <BusyOverlay item={item} /> : null}
+      {detail && !adding ? <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/70 px-3 py-2 text-xs font-medium text-white">{detail}</span> : null}
+      {adding ? null : <ProgressLine item={item} />}
       {/* Laid over the tile, so the name, duration and progress shown on it
           aren't part of the button and can't contradict its label (WCAG 2.5.3). */}
       <button
         type="button"
         onClick={onOpen}
-        disabled={item.state === "busy" || !src}
-        aria-label={`${isVideo ? "Play" : "Open"} ${name}`}
+        disabled={item.state === "busy" || (item.state === "ready" && !src)}
+        aria-label={`${item.state === "away" ? "Get" : isVideo ? "Play" : "Open"} ${name}`}
         title={name}
         className="absolute inset-0 outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-sky-400 disabled:cursor-progress"
       />
-      {item.menu && item.state !== "busy" ? <div className="absolute right-2 top-2 rounded-full bg-black/60 text-white transition hover:bg-black/80">{item.menu}</div> : null}
+      {item.menu ? <div className="absolute right-2 top-2 rounded-full bg-black/60 text-white transition hover:bg-black/80">{item.menu}</div> : null}
     </div>
   );
 }
 
-function DocumentCard({ item, onOpen, onStop }: { item: GalleryItem; onOpen: () => void; onStop?: () => void }) {
-  const { name, kind, state, src } = item;
+function DocumentCard({ item, onOpen }: { item: GalleryItem; onOpen: () => void }) {
+  const { name, kind, state, src, detail } = item;
   const busy = state === "busy";
   const [pages, setPages] = useState<number | null>(null);
   const thumbnail =
@@ -404,12 +434,7 @@ function DocumentCard({ item, onOpen, onStop }: { item: GalleryItem; onOpen: () 
   const percent = percentOf(item);
 
   return (
-    <div
-      className={cn(
-        "group relative overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800",
-        state !== "locked" && "transition hover:-translate-y-0.5 hover:shadow-md hover:ring-zinc-300 dark:hover:ring-zinc-700",
-      )}
-    >
+    <div className="group relative overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-zinc-200 transition hover:-translate-y-0.5 hover:shadow-md hover:ring-zinc-300 dark:bg-zinc-900 dark:ring-zinc-800 dark:hover:ring-zinc-700">
       {thumbnail ? (
         <div className="relative aspect-[16/9] overflow-hidden bg-zinc-100 dark:bg-zinc-800/70">
           {thumbnail}
@@ -432,38 +457,27 @@ function DocumentCard({ item, onOpen, onStop }: { item: GalleryItem; onOpen: () 
           ) : null}
         </span>
         <div className="min-w-0">
-          {state === "locked" ? (
-            <p className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100" title={name}>
-              {name}
-            </p>
-          ) : (
-            // The file name is the button's whole text; its ::after covers the card, so the whole card opens the viewer.
-            <button
-              type="button"
-              onClick={onOpen}
-              disabled={busy}
-              aria-label={state === "away" ? `Get ${name} from another device` : `Open ${name}`}
-              className="block w-full truncate text-left text-sm font-semibold text-zinc-900 outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-4 focus-visible:after:ring-inset focus-visible:after:ring-sky-400 disabled:cursor-progress dark:text-zinc-100"
-            >
-              {name}
-            </button>
-          )}
-          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {item.detail ?? attachmentTypeLabel(kind, name)} · {formatFileSize(item.size)}
+          {/* The file name is the button's whole text; its ::after covers the card, so the whole card opens the viewer. */}
+          <button
+            type="button"
+            onClick={onOpen}
+            disabled={busy || (state === "ready" && !src)}
+            aria-label={`${state === "away" ? "Get" : "Open"} ${name}`}
+            className="block w-full truncate text-left text-sm font-semibold text-zinc-900 outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-4 focus-visible:after:ring-inset focus-visible:after:ring-sky-400 disabled:cursor-progress dark:text-zinc-100"
+          >
+            {name}
+          </button>
+          <p className={cn("text-xs text-zinc-500 dark:text-zinc-400", !detail && "truncate")}>
+            {detail ?? attachmentTypeLabel(kind, name)} · {formatFileSize(item.size)}
             {pages ? ` · ${pages} page${pages === 1 ? "" : "s"}` : ""}
-            {percent ? ` · ${percent}` : ""}
+            {busy && percent ? ` · ${percent}` : ""}
           </p>
         </div>
       </div>
-      {busy ? (
-        onStop ? (
-          <button type="button" onClick={onStop} aria-label={`Stop getting ${name}`} title="Stop" className={cn(cardActionClass, "bottom-4 h-9 w-9")}>
-            <Icon path={CLOSE_PATH} />
-          </button>
-        ) : null
-      ) : item.menu ? (
+      {busy ? null : <ProgressLine item={item} />}
+      {item.menu ? (
         <div className={cn(cardActionClass, "bottom-4")}>{item.menu}</div>
-      ) : item.downloadUrl ? (
+      ) : item.downloadUrl && !busy ? (
         <a href={item.downloadUrl} download={name} aria-label={`Download ${name}`} title="Download" className={cn(cardActionClass, "h-9 w-9")}>
           <Icon path={DOWNLOAD_PATH} />
         </a>

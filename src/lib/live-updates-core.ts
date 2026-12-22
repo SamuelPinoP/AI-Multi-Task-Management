@@ -2,7 +2,7 @@
 // gathers the hints it gets. Kept free of browser globals, with the clock, the socket and the ticket passed in,
 // so the guards that protect the Worker's free daily requests are unit tested with plain Node. The browser
 // glue (one socket per browser, visibility) is in src/lib/live-updates.ts.
-import { PING, PONG, readLiveMessage, signalMessage, type IceServer, type LiveHint, type LiveSignal } from "@/lib/realtime-protocol";
+import { PING, PONG, readLiveMessage, type LiveHint } from "@/lib/realtime-protocol";
 
 /** The header each request to the API carries with its tab's ID, which the server puts in its hint as `from`. */
 export const LIVE_TAB_HEADER = "x-live-tab";
@@ -85,8 +85,6 @@ export type LiveConnectionDeps = {
   open(url: string, handlers: LiveSocketHandlers): LiveSocketHandle;
   onStatus(status: LiveStatus): void;
   onHint(hint: LiveHint): void;
-  /** A message from another of the person's devices (#743). */
-  onSignal(signal: LiveSignal): void;
   /** Connected again after hints may have been missed: refresh as if each page was come back to. */
   onResync(): void;
 };
@@ -106,8 +104,6 @@ export function createLiveConnection(deps: LiveConnectionDeps) {
   let attempt = 0;
   let socket: LiveSocketHandle | null = null;
   let ticket: LiveTicket | null = null;
-  /** How devices connect to each other, from the last hello; null when the Worker is too old to pass their signals on. */
-  let ice: IceServer[] | null = null;
   /** Hints may have been missed since start(): the next hello resyncs. */
   let missed = false;
   const timers = { retry: null as unknown, hello: null as unknown, stable: null as unknown, ping: null as unknown, pong: null as unknown };
@@ -183,13 +179,8 @@ export function createLiveConnection(deps: LiveConnectionDeps) {
       if (status === "live") deps.onHint(message.hint);
       return;
     }
-    if (message.type === "signal") {
-      if (status === "live") deps.onSignal(message.signal);
-      return;
-    }
     if (status === "live") return;
     clearTimer("hello");
-    ice = message.ice ?? null;
     setStatus("live");
     timers.stable = deps.setTimeout(() => {
       timers.stable = null;
@@ -275,12 +266,7 @@ export function createLiveConnection(deps: LiveConnectionDeps) {
       if (status === "gave-up") void connect();
       else if (status === "live") ping();
     },
-    /** Sends a signal to the person's other devices, when they can be reached: whoever waits for an answer stops waiting by itself. */
-    signal(signal: LiveSignal) {
-      if (status === "live" && ice) socket?.send(signalMessage(signal));
-    },
     status: () => status,
-    ice: () => ice,
   };
 }
 

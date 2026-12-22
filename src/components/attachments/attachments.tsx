@@ -3,11 +3,11 @@
 /**
  * The files attached to something, such as a note or a task, and every way to add more: picking them, or dropping or
  * pasting them anywhere on the page (#743). Anything else that takes attachments shows them with this too: what to pass
- * is its `parent`, and what the server knows about its files (`attachmentsFor` in src/lib/attachments/server.ts).
+ * is its `parent`, and what the server knows about its files (`ITEM_ATTACHMENTS` in src/lib/attachments/server.ts).
  */
 
 import { Download, MonitorX, MoreHorizontal, Paperclip, Trash2 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AttachmentGallery, type GalleryItem } from "@/components/attachments/attachment-gallery";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -16,32 +16,31 @@ import { uiButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HelpTip } from "@/components/ui/help-tip";
 import { toast } from "@/components/ui/toaster";
-import {
-  attachFile,
-  deleteAttachment,
-  filesOnlyHere,
-  getFile,
-  removeFromDevice,
-  RequestProblem,
-  stopGettingFile,
-  useFileActivity,
-  useFileUrls,
-} from "@/lib/attachments/client";
-import { attachmentRefusal, type AttachmentParent, type AttachmentView } from "@/lib/attachments/core";
-import { useDeviceIndex } from "@/lib/attachments/device-index";
+import { attachFile, type AwayReason, deleteAttachment, getFile, removeFromDevice, RequestProblem, useFiles } from "@/lib/attachments/client";
+import { attachmentPreviewUrl, attachmentRefusal, type AttachmentParent, type AttachmentView } from "@/lib/attachments/core";
 import { attachmentKind, isMediaKind, opensInTab, shownType } from "@/lib/attachments/display";
 import { useDroppedFiles, usePastedFiles } from "@/lib/attachments/incoming-files";
-import { fileProblem, otherDevices, problemText } from "@/lib/attachments/problems";
+import { fileProblem, problemText } from "@/lib/attachments/problems";
 import { cn } from "@/lib/cn";
-import { useHydrated } from "@/lib/use-hydrated";
+import { ACCEPTED_FILE_TYPES } from "@/lib/project-chat-attachment-validation";
+import { openGuestSignupFor } from "@/lib/workspace-events";
 
 /** A file being attached. A photo or video shows from the file that was picked until it's kept here. */
 type Adding = { id: string; file: File; src: string | null };
 
+/** What's said on a file that isn't on this device. Tapping it asks for it again, whatever it says. */
+const AWAY_TEXT: Record<AwayReason | "removed", string> = {
+  waiting: "Waiting for a device that has this file",
+  gone: "This file is gone: no device has it any more",
+  wifi: "Downloads on Wi-Fi. Tap to get it now",
+  full: "No room in this browser. Tap to try again",
+  unsupported: "This browser can't keep files. Update it, or use another",
+  removed: "Removed from this device. Tap to get it again",
+};
+
 export function Attachments({
   parent,
   attachments,
-  userId,
   canAdd,
   heading: Heading = "h2",
   onChange,
@@ -49,8 +48,7 @@ export function Attachments({
   parent: AttachmentParent;
   /** As the server has them. What's added or deleted here shows at once, before they come again. */
   attachments: readonly AttachmentView[];
-  /** Whose page this is: only the person who attached a file can open it, on their own devices. */
-  userId: string | null;
+  /** Whether this person may change what they're attached to: whoever may can also delete its files. */
   canAdd: boolean;
   heading?: "h2" | "h3";
   /** Tells a page that keeps the list itself what changed here. */
@@ -65,28 +63,28 @@ export function Attachments({
   /** The attachment to confirm deleting, and whether that's because this device's copy is the last. */
   const [toDelete, setToDelete] = useState<{ attachment: AttachmentView; last: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
-  // Which files are on this device is known only in the browser.
-  const hydrated = useHydrated();
-  const device = useDeviceIndex();
-  const activity = useFileActivity();
 
-  const known = new Set(attachments.map(({ id }) => id));
-  const shown = [...attachments, ...added.filter(({ id }) => !known.has(id))].filter(({ id }) => !deleted.includes(id));
-  const urls = useFileUrls(shown);
+  const shown = useMemo(() => {
+    const known = new Set(attachments.map(({ id }) => id));
+    return [...attachments, ...added.filter(({ id }) => !known.has(id))].filter(({ id }) => !deleted.includes(id));
+  }, [added, attachments, deleted]);
+  const files = useFiles(shown);
 
-  function sayWhyNot(error: unknown, attachment: Pick<AttachmentView, "name" | "copies">) {
-    if (error instanceof RequestProblem && error.status === 401) {
-      toast.error(SESSION_ENDED_CHANGE, { action: logInAgainAction });
+  function sayWhyNot(error: unknown, name: string) {
+    if (error instanceof RequestProblem) {
+      if (error.status === 401) toast.error(SESSION_ENDED_CHANGE, { action: logInAgainAction });
+      else if (!openGuestSignupFor(error.answer)) toast.error(error.message);
       return;
     }
-    const why = error instanceof RequestProblem ? error.message : problemText(fileProblem(error).reason, attachment, device.deviceId);
-    if (why) toast.error(why);
+    const { reason } = fileProblem(error);
+    if (reason === "unknown") console.error("An attached file's change failed:", error);
+    toast.error(problemText(reason, name));
   }
 
-  async function add(files: readonly File[]) {
+  async function add(picked: readonly File[]) {
     const refusals: string[] = [];
     const next: Adding[] = [];
-    for (const file of files) {
+    for (const file of picked) {
       const refusal = attachmentRefusal(file, shown.length + adding.length + next.length);
       if (refusal) refusals.push(refusal);
       else next.push({ id: crypto.randomUUID(), file, src: isMediaKind(attachmentKind(file.type, file.name)) ? URL.createObjectURL(file) : null });
@@ -95,30 +93,35 @@ export function Attachments({
     setAdding((current) => [...current, ...next]);
     for (const { id, file, src } of next) {
       try {
-        const attachment = await attachFile(id, parent, file);
+        const { attachment } = await attachFile(id, parent, file);
         setAdded((current) => [...current, attachment]);
         onChange?.((current) => [...current.filter((other) => other.id !== id), attachment]);
       } catch (error) {
-        sayWhyNot(error, { name: file.name, copies: [] });
+        sayWhyNot(error, file.name);
       }
       setAdding((current) => current.filter((other) => other.id !== id));
       if (src) URL.revokeObjectURL(src);
     }
   }
 
-  usePastedFiles(place, (files) => void add(files), canAdd);
-  const dragging = useDroppedFiles(place, (files) => void add(files), canAdd);
+  usePastedFiles(place, (pasted) => void add(pasted), canAdd);
+  const dragging = useDroppedFiles(place, (dropped) => void add(dropped), canAdd);
+
+  async function getHere(id: string) {
+    try {
+      return await getFile(id);
+    } catch (error) {
+      sayWhyNot(error, shown.find((attachment) => attachment.id === id)?.name ?? "");
+      return false;
+    }
+  }
 
   async function removeHere(attachment: AttachmentView) {
     try {
-      const last = (await filesOnlyHere()).some(({ id }) => id === attachment.id);
-      if (last) setToDelete({ attachment, last });
-      else {
-        await removeFromDevice(attachment.id);
-        toast.success(`Removed “${attachment.name}” from this device.`);
-      }
+      if (await removeFromDevice(attachment.id)) toast.success(`Removed “${attachment.name}” from this device.`);
+      else setToDelete({ attachment, last: true });
     } catch (error) {
-      sayWhyNot(error, attachment);
+      sayWhyNot(error, attachment.name);
     }
   }
 
@@ -130,63 +133,74 @@ export function Attachments({
       onChange?.((current) => current.filter(({ id }) => id !== attachment.id));
       setToDelete(null);
     } catch (error) {
-      sayWhyNot(error, attachment);
+      sayWhyNot(error, attachment.name);
     } finally {
       setDeleting(false);
     }
   }
 
-  function itemOf(attachment: AttachmentView): GalleryItem {
-    const { id, name, type, size, user } = attachment;
-    const file = { id, name, type, size, kind: attachmentKind(type, name), openUrl: null, downloadUrl: null, previewUrl: null };
-    if (user.id !== userId) return { ...file, state: "locked", src: null, detail: `Only on ${user.name || "someone else"}'s devices` };
-    const now = activity.get(id);
-    if (now && !now.problem) return { ...file, state: "busy", src: null, progress: now.progress, detail: now.progress === null ? "Connecting…" : undefined };
-    const here = device.ids.includes(id);
-    const url = (here && urls.get(id)) || null;
-    const others = otherDevices(attachment, device.deviceId);
-    return {
-      ...file,
-      // Most often the page opens where the file is, so a photo's place is kept until that's known.
-      state: here || !hydrated ? "ready" : "away",
-      src: url,
-      openUrl: opensInTab(shownType(type, name)) ? url : null,
-      downloadUrl: url,
-      menu: hydrated ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label={`More actions for ${name}`}
-            title="More actions"
-            className="grid h-9 w-9 place-items-center rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-w-72">
-            <DropdownMenuLabel>
-              {here ? (others ? `On this device and ${others}` : "Only on this device") : others ? `On ${others}` : "None of your devices has it"}
-            </DropdownMenuLabel>
-            {url ? (
-              <DropdownMenuItem asChild>
-                <a href={url} download={name}>
-                  <Download aria-hidden="true" />
-                  Download
-                </a>
-              </DropdownMenuItem>
-            ) : null}
-            {here ? (
-              <DropdownMenuItem onSelect={() => void removeHere(attachment)}>
-                <MonitorX aria-hidden="true" />
-                Remove from this device
-              </DropdownMenuItem>
-            ) : null}
+  function menuFor(attachment: AttachmentView, here: boolean, url: string | null) {
+    const { name } = attachment;
+    if (!here && !canAdd) return undefined;
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`More actions for ${name}`}
+          title="More actions"
+          className="grid h-9 w-9 place-items-center rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <MoreHorizontal aria-hidden="true" className="h-4 w-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="max-w-72">
+          {files.noRoom.has(attachment.id) ? <DropdownMenuLabel>Stays on this device until there&rsquo;s room in the cloud for it</DropdownMenuLabel> : null}
+          {url ? (
+            <DropdownMenuItem asChild>
+              <a href={url} download={name}>
+                <Download aria-hidden="true" />
+                Download
+              </a>
+            </DropdownMenuItem>
+          ) : null}
+          {here ? (
+            <DropdownMenuItem onSelect={() => void removeHere(attachment)}>
+              <MonitorX aria-hidden="true" />
+              Remove from this device
+            </DropdownMenuItem>
+          ) : null}
+          {canAdd ? (
             <DropdownMenuItem onSelect={() => setToDelete({ attachment, last: false })} className="text-danger [&_svg]:text-danger">
               <Trash2 aria-hidden="true" />
               Delete
             </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : undefined,
-    };
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
+
+  function itemOf(attachment: AttachmentView): GalleryItem {
+    const { id, name, type, size } = attachment;
+    const file = { id, name, type, size, kind: attachmentKind(type, name), previewUrl: null, poster: attachment.previewType ? attachmentPreviewUrl(id) : null };
+    const nowhere = { src: null, openUrl: null, downloadUrl: null };
+    // This browser's storage hasn't said yet what's here, and most often everything is: only the place is kept.
+    if (files.held === null) return { ...file, ...nowhere, state: "ready" };
+    if (files.held.has(id)) {
+      const url = files.urls.get(id) ?? null;
+      return {
+        ...file,
+        state: "ready",
+        progress: files.going.get(id),
+        src: url,
+        openUrl: opensInTab(shownType(type, name)) ? url : null,
+        downloadUrl: url,
+        menu: menuFor(attachment, true, url),
+      };
+    }
+    const reason = files.removed.has(id) ? "removed" : files.away.get(id);
+    const menu = menuFor(attachment, false, null);
+    // Until AI Multi has answered, it's most likely on its way.
+    if (files.coming.has(id) || !reason) return { ...file, ...nowhere, state: "busy", progress: files.coming.get(id), menu };
+    return { ...file, ...nowhere, state: "away", detail: AWAY_TEXT[reason], menu };
   }
 
   const items: GalleryItem[] = [
@@ -206,11 +220,10 @@ export function Attachments({
         </Heading>
         <HelpTip label="About attachments">
           <p>
-            Files stay on your own devices, not in the cloud. When you open one on another device, it comes straight from a device that has it, so keep AI
-            Multi open there.
+            Files go to every device of everyone who can see this, and stay there. The cloud only passes them on: a file is deleted from it once every device has
+            it, or after 7 days.
           </p>
-          <p>Teammates see a file&rsquo;s name but can&rsquo;t open it. To share a file with them, send it in the project&rsquo;s chat.</p>
-          <p>Clearing this site&rsquo;s data in a browser deletes the files it has.</p>
+          <p>Logging out, or clearing this site&rsquo;s data, deletes this browser&rsquo;s copies.</p>
         </HelpTip>
         {canAdd ? (
           <>
@@ -223,27 +236,19 @@ export function Attachments({
               type="file"
               multiple
               hidden
+              accept={ACCEPTED_FILE_TYPES}
               aria-label="Files to attach"
               onChange={(event) => {
-                const files = [...(event.target.files ?? [])];
+                const picked = [...(event.target.files ?? [])];
                 // Cleared, so the same file can be picked again.
                 event.target.value = "";
-                void add(files);
+                void add(picked);
               }}
             />
           </>
         ) : null}
       </div>
-      {items.length > 0 ? <AttachmentGallery items={items} label="Attachments" compact onGet={(id) => getById(shown, id)} onStop={stopGettingFile} /> : null}
-      {shown.map((attachment) => {
-        const problem = activity.get(attachment.id)?.problem;
-        const why = problem ? problemText(problem, attachment, device.deviceId) : null;
-        return why ? (
-          <p key={attachment.id} role="alert" className="text-sm text-danger wrap-anywhere">
-            {why}
-          </p>
-        ) : null;
-      })}
+      {items.length > 0 ? <AttachmentGallery items={items} label="Attachments" compact onGet={getHere} /> : null}
 
       {dragging
         ? createPortal(
@@ -262,8 +267,8 @@ export function Attachments({
         title={toDelete?.last ? "Delete the last copy?" : "Delete this attachment?"}
         message={
           toDelete?.last
-            ? `No other device you've used this month has “${toDelete.attachment.name}”, so removing it from this one deletes it for good.`
-            : `“${toDelete?.attachment.name}” is deleted from all your devices, for good.`
+            ? `No other device has “${toDelete.attachment.name}” yet, so removing it from this one deletes it for good, for everyone.`
+            : `“${toDelete?.attachment.name}” is deleted from every device, for everyone who can see it.`
         }
         loading={deleting}
         onCancel={() => setToDelete(null)}
@@ -273,9 +278,4 @@ export function Attachments({
       />
     </section>
   );
-}
-
-function getById(attachments: readonly AttachmentView[], id: string) {
-  const attachment = attachments.find((other) => other.id === id);
-  return attachment ? getFile(attachment) : Promise.resolve(false);
 }

@@ -75,7 +75,7 @@ import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
-import { markLiveUpdatesOff, onLiveHints, startLiveUpdates, useLiveUpdatesNeeded } from "@/lib/live-updates";
+import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
 import { pageShowsChats } from "@/lib/live-updates-core";
 import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
@@ -1353,21 +1353,19 @@ export function AppShell({
     return () => window.clearTimeout(timer);
   }, [loadedMidSync, refreshIfChanged, showWorkspaceShell]);
 
+  // Attached files (#743) come here before anyone opens the note or task they're on, whenever the counts say there are new ones.
+  useFilesOnEveryPage(nav?.files ?? "");
+
   // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
   // (what kind of thing changed, never its text), and the tabs it reaches ask the question above. A message in a
   // chat updates only the counts on pages that show no chat; the page itself refreshes when it's come back to.
-  // Someone who works alone is connected too while this browser holds attached files, or wants one: their devices
-  // find each other through the same Worker (#743).
   const userId = currentUser?.id ?? null;
-  useFilesOnEveryPage(Boolean(currentUser?.isGuest));
-  const liveNeeded = useLiveUpdatesNeeded();
-  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && (nav?.hasTeammates || liveNeeded));
+  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hasTeammates);
   useEffect(() => {
-    if (!liveUpdates) markLiveUpdatesOff();
     if (!liveOn || !userId) return;
     return startLiveUpdates(userId);
-  }, [liveOn, liveUpdates, userId]);
+  }, [liveOn, userId]);
   useEffect(() => {
     if (!liveOn) return;
     return onLiveHints(({ hints, newestAt }) => {

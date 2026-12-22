@@ -2,21 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createLiveToken,
-  helloMessage,
   HINT_MAX_LENGTH,
   hintMessage,
-  ICE_SERVERS,
   LIVE_TOKEN_SECONDS,
   NOTIFY_MAX_AGE_SECONDS,
   NOTIFY_MAX_PEOPLE,
-  passOn,
   PONG,
   readHint,
   readLiveMessage,
   readNotifyCall,
-  readSignal,
-  SIGNAL_MAX_LENGTH,
-  signalMessage,
   signNotify,
   verifyLiveToken,
   verifyNotify,
@@ -130,41 +124,4 @@ test("tabs read hello, hints and pongs, and ignore anything else", () => {
   assert.equal(readLiveMessage(JSON.stringify({ type: "hint", hint: { kind: "chat", text: "hi" } })), null);
   assert.equal(readLiveMessage(JSON.stringify({ type: "other" })), null);
   assert.equal(readLiveMessage("{"), null);
-});
-
-test("a hello says how a person's devices connect to each other; one from an older Worker doesn't (#743)", () => {
-  assert.deepEqual(readLiveMessage(helloMessage()), { type: "hello", ice: ICE_SERVERS });
-  assert.deepEqual(readLiveMessage(helloMessage([])), { type: "hello", ice: [] });
-  const relay = [{ urls: ["turn:turn.example.com:3478?transport=udp"], username: "u", credential: "c" }];
-  assert.deepEqual(readLiveMessage(helloMessage(relay)), { type: "hello", ice: relay });
-  for (const ice of ["stun:example.com", [{ urls: "stun:example.com" }], [{ urls: ["https://example.com"] }], [null], Array.from({ length: 11 }, () => ({ urls: [] }))]) {
-    assert.deepEqual(readLiveMessage(JSON.stringify({ type: "hello", ice })), { type: "hello" }, JSON.stringify(ice).slice(0, 60));
-  }
-});
-
-test("a signal carries who it's from, who it's for and any data, and nothing else (#743)", () => {
-  const signal = { from: "tab-1", to: "tab-2", data: { kind: "offer", sdp: "v=0" } };
-  assert.deepEqual(readSignal(signal), signal);
-  assert.deepEqual(readSignal({ from: "tab-1", data: {} }), { from: "tab-1", data: {} });
-  assert.deepEqual(readLiveMessage(signalMessage(signal)), { type: "signal", signal });
-  for (const [why, value] of Object.entries({
-    "no sender": { data: {} },
-    "a sender that isn't an ID": { from: "a b", data: {} },
-    "a receiver that isn't an ID": { from: "tab-1", to: "", data: {} },
-    "no data": { from: "tab-1" },
-    "data that isn't an object": { from: "tab-1", data: ["x"] },
-    "something extra": { from: "tab-1", data: {}, user: "someone-else" },
-    "too long": { from: "tab-1", data: { text: "x".repeat(SIGNAL_MAX_LENGTH) } },
-    "a list": [signal],
-    "nothing": null,
-  })) {
-    assert.equal(readSignal(value), null, why);
-  }
-});
-
-test("only signals are passed on, written afresh (#743)", () => {
-  const signal = { from: "tab-1", data: { kind: "want" } };
-  assert.equal(passOn(signalMessage(signal)), signalMessage(signal));
-  assert.equal(passOn(JSON.stringify({ signal, type: "signal", extra: "dropped" })), signalMessage(signal));
-  for (const text of [PONG, "{", helloMessage(), JSON.stringify({ type: "hint", hint: { kind: "change" } }), "x".repeat(SIGNAL_MAX_LENGTH * 2)]) assert.equal(passOn(text), null, text.slice(0, 40));
 });

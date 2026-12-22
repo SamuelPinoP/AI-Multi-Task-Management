@@ -34,7 +34,7 @@ export type ProjectChatS3Usage = {
   userBytes: number;
 };
 
-type QuotaDb = Pick<Prisma.TransactionClient, "projectCommentAttachment" | "projectChatAttachmentUpload">;
+type QuotaDb = Pick<Prisma.TransactionClient, "projectCommentAttachment" | "projectChatAttachmentUpload" | "waitingFile">;
 type UploadCleanupDb = Pick<Prisma.TransactionClient, "projectChatAttachmentUpload">;
 
 export class ProjectChatQuotaConfigError extends Error {
@@ -108,31 +108,34 @@ export function projectChatQuotaRejection({
 }
 
 /**
- * Bytes in the aws-s3 provider (Cloudflare R2): saved attachments plus every
- * pending direct upload. Pending uploads count until cleanup deletes them, even
- * after they expire, because the browser may already have put the object.
+ * Bytes in the aws-s3 provider (Cloudflare R2) for everyone together: the chats' saved attachments, every
+ * pending direct upload, and the files of notes and tasks on their way to other devices (#743). Pending
+ * uploads count until cleanup deletes them, even after they expire, because the browser may already have
+ * put the object.
  */
-export async function projectChatS3Usage(db: QuotaDb, userId: string): Promise<ProjectChatS3Usage> {
-  const [attachments, userAttachments, uploads, userUploads] = await Promise.all([
+export async function projectChatS3TotalBytes(db: QuotaDb) {
+  const [attachments, uploads, waiting] = await Promise.all([
     db.projectCommentAttachment.aggregate({ where: { storageProvider: "AWS_S3" }, _sum: { fileSize: true } }),
-    db.projectCommentAttachment.aggregate({ where: { storageProvider: "AWS_S3", userId }, _sum: { fileSize: true } }),
     db.projectChatAttachmentUpload.aggregate({ where: { storageProvider: "AWS_S3" }, _sum: { fileSize: true } }),
-    db.projectChatAttachmentUpload.aggregate({ where: { storageProvider: "AWS_S3", userId }, _sum: { fileSize: true } }),
+    db.waitingFile.aggregate({ _sum: { size: true } }),
   ]);
-
-  return {
-    totalBytes: (attachments._sum.fileSize ?? 0) + (uploads._sum.fileSize ?? 0),
-    userBytes: (userAttachments._sum.fileSize ?? 0) + (userUploads._sum.fileSize ?? 0),
-  };
+  return (attachments._sum.fileSize ?? 0) + (uploads._sum.fileSize ?? 0) + (waiting._sum.size ?? 0);
 }
 
-/** Bytes in the aws-s3 provider for everyone together, counted as projectChatS3Usage does (the usage page, #286). */
-export async function projectChatS3TotalBytes(db: QuotaDb) {
-  const [attachments, uploads] = await Promise.all([
-    db.projectCommentAttachment.aggregate({ where: { storageProvider: "AWS_S3" }, _sum: { fileSize: true } }),
-    db.projectChatAttachmentUpload.aggregate({ where: { storageProvider: "AWS_S3" }, _sum: { fileSize: true } }),
+/** Everyone's bytes, as projectChatS3TotalBytes counts them, and one person's chat files, which have a limit of their own. */
+export async function projectChatS3Usage(db: QuotaDb, userId: string): Promise<ProjectChatS3Usage> {
+  const [totalBytes, attachments, uploads] = await Promise.all([
+    projectChatS3TotalBytes(db),
+    db.projectCommentAttachment.aggregate({ where: { storageProvider: "AWS_S3", userId }, _sum: { fileSize: true } }),
+    db.projectChatAttachmentUpload.aggregate({ where: { storageProvider: "AWS_S3", userId }, _sum: { fileSize: true } }),
   ]);
-  return (attachments._sum.fileSize ?? 0) + (uploads._sum.fileSize ?? 0);
+  return { totalBytes, userBytes: (attachments._sum.fileSize ?? 0) + (uploads._sum.fileSize ?? 0) };
+}
+
+/** The same for a file of a note or task that needs to wait in the bucket: one person's waiting files have the same limit as their chat files, counted apart (#743). */
+export async function waitingFilesUsage(db: QuotaDb, userId: string): Promise<ProjectChatS3Usage> {
+  const [totalBytes, waiting] = await Promise.all([projectChatS3TotalBytes(db), db.waitingFile.aggregate({ where: { userId }, _sum: { size: true } })]);
+  return { totalBytes, userBytes: waiting._sum.size ?? 0 };
 }
 
 /** Throws a ProjectChatQuotaError when the new bytes would pass either limit. */

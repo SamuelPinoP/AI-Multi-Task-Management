@@ -1,5 +1,6 @@
 import "server-only";
 import { TaskStatus } from "@prisma/client";
+import { filesVersion } from "@/lib/attachments/mailbox";
 import { normalizeAuthEmail } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
@@ -44,6 +45,8 @@ export type WorkspaceNav = {
   hasTeammates: boolean;
   /** Whether a sync with GitHub was due or under way when these were counted (#283): a page that shows tasks then looks again. */
   githubSyncing: boolean;
+  /** Changes when this browser may have attached files to download, send or delete (#743, `filesVersion()`). */
+  files: string;
   /** The workspace stamp these counts go with (`getWorkspaceStamp()`): sent back, it lets the route say only that nothing changed. */
   stamp: string;
 };
@@ -72,7 +75,7 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
   const activeProjectsWhere = { AND: [projectAccessWhere(user.id), { status: "ACTIVE" as const }] };
   const openTaskWhere = { deletedAt: null, status: { not: TaskStatus.DONE } };
 
-  const [projects, activeProjectCount, openTasks, pendingInvitations, chatProjects, unreadNotifications, trashItems, guest] = await Promise.all([
+  const [projects, activeProjectCount, openTasks, pendingInvitations, chatProjects, unreadNotifications, trashItems, guest, files] = await Promise.all([
     prisma.project.findMany({
       where: activeProjectsWhere,
       select: {
@@ -112,6 +115,8 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     prisma.notification.count({ where: { userId: user.id, readAt: null } }),
     countTrash(user.id),
     getGuestUsage(user),
+    // Guests can't attach files.
+    user.isGuest ? "" : filesVersion(user.id),
   ]);
   const [unreadChat, unreadDirect] = await Promise.all([
     getChatUnreadCounts(user.id, chatProjects.map((project) => project.id)),
@@ -135,5 +140,6 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     guest,
     hasTeammates: hasTeammates(user.id, chatProjects),
     githubSyncing: getGithubApp() !== null && chatProjects.some((project) => githubConnection(project) !== null && githubSyncUnderWay(project.githubSyncStartedAt, now)),
+    files,
   };
 }

@@ -1,104 +1,112 @@
-// The attached files themselves, in this browser's private storage (OPFS): a folder per account that only this site can
-// read (#743). Browsers keep it until the site's data is cleared. A file that isn't whole yet has an empty file beside
-// it that says so, so what counts as kept is always known from the folder alone.
-import { FileProblem } from "@/lib/attachments/problems";
+// The attached files themselves, in this browser's private storage (#743): a database per account that only this site
+// can read, in IndexedDB, which keeps a file on the disk and hands it back without loading it whole. A file is in it
+// entirely or not at all, so whatever is there can be shown. It also remembers which files were removed here on purpose.
 import { getPageUserId } from "@/lib/page-user";
 
-const FOLDER = "attachments";
-const UNFINISHED = ".part";
+const DATABASE_PREFIX = "ai-multi-files:";
+const FILES = "files";
+const REMOVED = "removed";
 
-/** Whether this browser can keep files, and check them: Safari can from version 26, and Firefox not in private windows. */
+/** Whether this browser can keep files, check them, and take turns between its tabs. */
 export function canKeepFiles() {
-  return (
-    typeof navigator !== "undefined" &&
-    typeof navigator.storage?.getDirectory === "function" &&
-    typeof FileSystemFileHandle !== "undefined" &&
-    "createWritable" in FileSystemFileHandle.prototype &&
-    Boolean(navigator.locks && globalThis.crypto?.subtle)
-  );
+  return typeof indexedDB !== "undefined" && typeof navigator !== "undefined" && Boolean(navigator.locks && globalThis.crypto?.subtle);
 }
 
-const isNotFound = (error: unknown) => (error as { name?: unknown } | null)?.name === "NotFoundError";
+let opened: { name: string; database: Promise<IDBDatabase> } | null = null;
 
-/** An account's folder, the page's unless another is given, or null when there isn't one yet. */
-async function folder(create: true): Promise<FileSystemDirectoryHandle>;
-async function folder(create: false, userId?: string): Promise<FileSystemDirectoryHandle | null>;
-async function folder(create: boolean, userId = getPageUserId()) {
-  if (!userId || !canKeepFiles()) {
-    if (create) throw new FileProblem("unsupported");
-    return null;
-  }
-  try {
-    const root = await navigator.storage.getDirectory();
-    return await (await root.getDirectoryHandle(FOLDER, { create })).getDirectoryHandle(userId, { create });
-  } catch (error) {
-    if (!create && isNotFound(error)) return null;
-    // A private window that has the API and refuses to use it.
-    if ((error as { name?: unknown } | null)?.name === "SecurityError") throw new FileProblem("unsupported");
-    throw error;
-  }
+function openDatabase() {
+  const name = DATABASE_PREFIX + getPageUserId();
+  if (opened?.name === name) return opened.database;
+  const database = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore(FILES);
+      request.result.createObjectStore(REMOVED);
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      // Another tab is logging out and deletes it.
+      request.result.onversionchange = () => {
+        request.result.close();
+        opened = null;
+      };
+      request.result.onclose = () => {
+        opened = null;
+      };
+      resolve(request.result);
+    };
+  });
+  opened = { name, database };
+  // Asked for again, it's tried again.
+  database.catch(() => {
+    opened = null;
+  });
+  return database;
 }
 
-/** The file stored under `id`, whole or not, or null. It's read from the disk as it's used, whatever its size. */
-export async function openFile(id: string): Promise<File | null> {
-  try {
-    return (await (await (await folder(false))?.getFileHandle(id))?.getFile()) ?? null;
-  } catch (error) {
-    if (isNotFound(error)) return null;
-    throw error;
-  }
+/** Does some work in one go: all of it is saved, or none. `read` picks what to answer once it is. */
+async function inOneGo<T>(mode: IDBTransactionMode, work: (files: IDBObjectStore, removed: IDBObjectStore) => () => T): Promise<T> {
+  const transaction = (await openDatabase()).transaction([FILES, REMOVED], mode);
+  return new Promise<T>((resolve, reject) => {
+    const read = work(transaction.objectStore(FILES), transaction.objectStore(REMOVED));
+    transaction.oncomplete = () => resolve(read());
+    // A full disk says so here.
+    transaction.onabort = () => reject(transaction.error);
+  });
 }
 
-/** Opens the file `id` for writing after its first `from` bytes. What's written is there once it's closed, unfinished until `finishFile()`. */
-export async function writeFileFrom(id: string, from: number) {
-  const own = await folder(true);
-  await own.getFileHandle(id + UNFINISHED, { create: true });
-  const file = await (await own.getFileHandle(id, { create: true })).createWritable({ keepExistingData: from > 0 });
-  if (from > 0) {
-    await file.truncate(from);
-    await file.seek(from);
-  }
-  return { write: (bytes: Blob) => file.write(bytes), close: () => file.close() };
+/** Which files are here, and which were removed from here. */
+export function filesHere() {
+  return inOneGo("readonly", (files, removed) => {
+    const held = files.getAllKeys();
+    const gone = removed.getAllKeys();
+    return () => ({ held: held.result as string[], removed: gone.result as string[] });
+  });
 }
 
-async function removeEntry(name: string, userId?: string) {
-  try {
-    await (await folder(false, userId))?.removeEntry(name);
-  } catch (error) {
-    if (!isNotFound(error)) throw error;
-  }
+/** A file kept here, or null. It's read from the disk as it's used. */
+export function readFile(id: string) {
+  return inOneGo("readonly", (files) => {
+    const file = files.get(id);
+    return () => (file.result as Blob | undefined) ?? null;
+  });
 }
 
-/** The file `id` is whole and checked: from now on it counts as kept. */
-export async function finishFile(id: string) {
-  await removeEntry(id + UNFINISHED);
+export function keepFile(id: string, file: Blob) {
+  return inOneGo("readwrite", (files, removed) => {
+    files.put(file, id);
+    removed.delete(id);
+    return () => undefined;
+  });
 }
 
-/** Deletes a file, whole or not. One that's being written, in another tab, can't be. */
-export async function removeFile(id: string, userId?: string) {
-  await removeEntry(id, userId);
-  await removeEntry(id + UNFINISHED, userId);
+/** Deletes files from here. `onPurpose` remembers that someone removed them, so they aren't brought back by themselves. */
+export function dropFiles(ids: readonly string[], { onPurpose = false } = {}) {
+  return inOneGo("readwrite", (files, removed) => {
+    for (const id of ids) {
+      files.delete(id);
+      if (onPurpose) removed.put(true, id);
+    }
+    return () => undefined;
+  });
 }
 
-/** The files in an account's folder: the whole ones, and the unfinished with when each was last written. */
-export async function filesInFolder(userId?: string) {
-  const written = new Map<string, number>();
-  const entries = (await folder(false, userId)) as (FileSystemDirectoryHandle & AsyncIterable<[string, FileSystemHandle]>) | null;
-  for await (const [name, handle] of entries ?? []) {
-    if (handle.kind === "file") written.set(name, (await (handle as FileSystemFileHandle).getFile()).lastModified);
-  }
-  const whole = new Set<string>();
-  const unfinished = new Map<string, number>();
-  for (const [name, at] of written) {
-    const id = name.endsWith(UNFINISHED) ? name.slice(0, -UNFINISHED.length) : name;
-    if (written.has(id + UNFINISHED)) unfinished.set(id, Math.max(at, unfinished.get(id) ?? 0));
-    else whole.add(id);
-  }
-  return { whole, unfinished };
+/** Forgets that a file was removed from here: someone wants it back. */
+export function wantBack(id: string) {
+  return inOneGo("readwrite", (_files, removed) => {
+    removed.delete(id);
+    return () => undefined;
+  });
 }
 
-/** Deletes every file in an account's folder, but one that another tab is writing. */
-export async function removeAllFiles(userId?: string) {
-  const { whole, unfinished } = await filesInFolder(userId);
-  for (const id of [...whole, ...unfinished.keys()]) await removeFile(id, userId).catch(() => undefined);
+/** Deletes everything this account keeps here. */
+export async function deleteEverything() {
+  const name = DATABASE_PREFIX + getPageUserId();
+  (await opened?.database.catch(() => null))?.close();
+  opened = null;
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
 }

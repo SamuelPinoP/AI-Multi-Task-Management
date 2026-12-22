@@ -33,6 +33,9 @@ function stampRows(userId: string, email: string) {
       SELECT "id", "updatedAt" FROM "Task"
       WHERE "userId" = ${userId} OR "assigneeId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
     ),
+    my_notes AS (
+      SELECT "id", "updatedAt" FROM "Note" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
+    ),
     my_direct_chats AS (
       SELECT "id", "createdAt" FROM "DirectChat" WHERE "userAId" = ${userId} OR "userBId" = ${userId}
     ),
@@ -45,7 +48,8 @@ function stampRows(userId: string, email: string) {
       UNION ALL SELECT count(*), max("updatedAt") FROM "TaskComment" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("updatedAt") FROM "TaskLink" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("createdAt") FROM "TaskDependency" WHERE "taskId" IN (SELECT "id" FROM my_tasks)
-      UNION ALL SELECT count(*), max("updatedAt") FROM "Note" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
+      UNION ALL SELECT count(*), max("updatedAt") FROM my_notes
+      UNION ALL SELECT count(*), max("changedAt") FROM "Attachment" WHERE "noteId" IN (SELECT "id" FROM my_notes) OR "taskId" IN (SELECT "id" FROM my_tasks)
       UNION ALL SELECT count(*), max("updatedAt") FROM "Event" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "Project" WHERE "id" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectMember" WHERE "projectId" IN (SELECT "id" FROM my_projects)

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { TaskPageView } from "@/components/tasks/task-page-view";
 import type { Task } from "@/components/tasks/types";
 import { estimateButtonFor } from "@/lib/ai/estimate-server";
-import { attachmentsFor } from "@/lib/attachments/server";
+import { ITEM_ATTACHMENTS } from "@/lib/attachments/server";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
@@ -37,7 +37,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
 
   const found = await prisma.task.findFirst({
     where: { id, ...visibleTaskWhere(user.id) },
-    include: { ...taskInclude(user.id), attachments: attachmentsFor(user.id) },
+    include: { ...taskInclude(user.id), attachments: ITEM_ATTACHMENTS },
   });
   if (!found) {
     return (
@@ -71,6 +71,6 @@ export default async function TaskPage({ params }: TaskPageProps) {
   // The same shape /api/tasks returns, with dates as strings.
   const initialTask = JSON.parse(JSON.stringify(task)) as Task;
   return (
-    <TaskPageView initialTask={initialTask} attachments={attachments} userId={user.id} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />
+    <TaskPageView initialTask={initialTask} attachments={attachments} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />
   );
 }

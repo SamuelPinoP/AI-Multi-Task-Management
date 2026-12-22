@@ -115,10 +115,10 @@ export default async function UsagePage() {
       <Card id="usage-storage" icon={<HardDrive aria-hidden="true" className={iconClass} />} title="File storage">
         {storage.status === "r2" ? (
           <div className="mt-4 space-y-5">
-            <UsageMeter label="Chat attachments" used={storage.attachmentBytes} limit={storage.attachmentCapBytes} format={formatBytes}>
+            <UsageMeter label="Attachments" used={storage.attachmentBytes} limit={storage.attachmentCapBytes} format={formatBytes}>
               <p>
-                Uploads stop at the app&apos;s own cap (PROJECT_CHAT_S3_QUOTA_BYTES), which stays under R2&apos;s free{" "}
-                {formatLimitValue(FREE_TIER_LIMITS.r2Storage)}.
+                The chats&apos; files, and those of notes and tasks on their way to people&apos;s devices. Uploads stop at the app&apos;s own cap
+                (PROJECT_CHAT_S3_QUOTA_BYTES), which stays under R2&apos;s free {formatLimitValue(FREE_TIER_LIMITS.r2Storage)}.
               </p>
             </UsageMeter>
             <UsageMeter
@@ -129,7 +129,7 @@ export default async function UsagePage() {
             >
               {storage.backups ? (
                 <p>
-                  Chat attachments plus {formatCount(storage.backups.count)} database{" "}
+                  Attachments plus {formatCount(storage.backups.count)} database{" "}
                   {storage.backups.count === 1 ? "backup" : "backups"} ({formatBytes(storage.backups.bytes)})
                   {storage.backups.newest
                     ? `, the newest from ${formatInstant(storage.backups.newest, timeZone, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
