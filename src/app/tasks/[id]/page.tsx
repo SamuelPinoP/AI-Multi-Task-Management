@@ -4,6 +4,7 @@ import Link from "next/link";
 import { TaskPageView } from "@/components/tasks/task-page-view";
 import type { Task } from "@/components/tasks/types";
 import { estimateButtonFor } from "@/lib/ai/estimate-server";
+import { attachmentsFor } from "@/lib/attachments/server";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
@@ -34,8 +35,11 @@ export default async function TaskPage({ params }: TaskPageProps) {
   const user = await requirePageUser();
   const { id } = await params;
 
-  const task = await prisma.task.findFirst({ where: { id, ...visibleTaskWhere(user.id) }, include: taskInclude(user.id) });
-  if (!task) {
+  const found = await prisma.task.findFirst({
+    where: { id, ...visibleTaskWhere(user.id) },
+    include: { ...taskInclude(user.id), attachments: attachmentsFor(user.id) },
+  });
+  if (!found) {
     return (
       <div className="mx-auto grid max-w-xl gap-2 px-4 py-16 text-center">
         <h1 className="text-title">Task not found</h1>
@@ -47,6 +51,8 @@ export default async function TaskPage({ params }: TaskPageProps) {
     );
   }
 
+  // The attached files (#743) go apart from the task, whose later copies from the API come without them.
+  const { attachments, ...task } = found;
   // Someone who left the project still sees the tasks they made there, but not its repository.
   const access = task.projectId ? await getProjectAccess(task.projectId, user.id) : null;
   const canEdit = !task.projectId || canEditProjectContent(access);
@@ -64,5 +70,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
 
   // The same shape /api/tasks returns, with dates as strings.
   const initialTask = JSON.parse(JSON.stringify(task)) as Task;
-  return <TaskPageView initialTask={initialTask} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />;
+  return (
+    <TaskPageView initialTask={initialTask} attachments={attachments} userId={user.id} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />
+  );
 }

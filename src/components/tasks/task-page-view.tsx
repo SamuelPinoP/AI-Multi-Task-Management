@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { Attachments } from "@/components/attachments/attachments";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { logInAgainAction, SESSION_ENDED_CHANGE, sessionEndedMessage } from "@/components/session-ended-text";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -33,6 +34,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toaster";
 import { estimateToast, type EstimateButtonState, type EstimateError, type EstimateResponse } from "@/lib/ai/estimate-client";
+import type { AttachmentView } from "@/lib/attachments/core";
 import { cn } from "@/lib/cn";
 import { descriptionWithIntro, parseDescription } from "@/lib/description-sections";
 import { labelsOfTask } from "@/lib/labels";
@@ -130,12 +132,16 @@ const noopSubscribe = () => () => {};
  */
 export function TaskPageView({
   initialTask,
+  attachments,
+  userId,
   parent,
   canEdit,
   estimate: initialEstimate,
   github,
 }: {
   initialTask: Task;
+  attachments: AttachmentView[];
+  userId: string;
   parent: RelatedTask | null;
   canEdit: boolean;
   estimate: EstimateButtonState | null;
@@ -878,8 +884,8 @@ export function TaskPageView({
         </aside>
 
         <div className="grid content-start gap-8 lg:col-start-1 lg:row-start-2">
-          {/* Plain text, or sections such as a ticket the AI wrote (#433). The description and the activity are keyed
-              by the task, so both start afresh for another one, each with its own prefix: siblings can't share a key (#653). */}
+          {/* Plain text, or sections such as a ticket the AI wrote (#433). The description, the attachments and the activity are
+              keyed by the task, so each starts afresh for another one, with its own prefix: siblings can't share a key (#653). */}
           <TaskDescription
             key={`description-${task.id}`}
             description={task.description ?? ""}
@@ -892,6 +898,8 @@ export function TaskPageView({
             keepIntroAs={taskDescriptionBox(task.id)}
             onEditingChange={setEditingSection}
           />
+
+          <Attachments key={`attachments-${task.id}`} parent={{ kind: "task", id: task.id }} attachments={attachments} userId={userId} canAdd={canEdit} />
 
           {github && github.projectId === task.projectId ? (
             <TaskPullRequests
