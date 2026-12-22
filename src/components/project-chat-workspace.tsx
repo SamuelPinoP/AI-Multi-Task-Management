@@ -6,12 +6,13 @@ import { AiDockSlot } from "@/components/ai/ai-dock";
 import { useChatSearch } from "@/components/chats/chat-search";
 import { ChatSearchPanel, Highlighted } from "@/components/chats/chat-search-panel";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { AttachmentGallery, ComposerAttachmentTray } from "@/components/project-chat-attachments";
+import { ComposerAttachmentTray, MessageAttachments } from "@/components/project-chat-files";
 import { pageUserHeadersFor } from "@/components/session-watch";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { keepToastsAbove } from "@/components/ui/toaster";
 import { useUserTimeZone } from "@/components/user-time-zone";
+import { formatFileSize } from "@/lib/attachments/display";
 import {
   chatVersionOf,
   createChatChecks,
@@ -23,7 +24,6 @@ import { searchChat } from "@/lib/chat-search";
 import { formatUnreadCount } from "@/lib/chats";
 import { cn } from "@/lib/cn";
 import { useLiveConnected } from "@/lib/live-updates";
-import { formatFileSize } from "@/lib/project-chat-attachment-display";
 import { sendsChatMessage } from "@/lib/shortcuts";
 import { isPageIdle, onReturnRefresh } from "@/lib/use-page-activity";
 import { formatInstant } from "@/lib/user-time";
@@ -1117,7 +1117,7 @@ export function ProjectChatWorkspace({
                       </p>
                     ) : null}
                     {comment.attachments.length > 0 ? (
-                      <AttachmentGallery
+                      <MessageAttachments
                         projectId={projectId ?? ""}
                         attachments={
                           isPending

@@ -1,9 +1,11 @@
-// How project chat attachments are presented: kind, labels, gallery layout and URLs.
-// Shared by the chat UI and its tests, so it must stay free of browser-only APIs.
+// How an attached file is presented, wherever it's attached: its kind, a type that's safe to show it with, labels
+// and the gallery's layout. The project chat, notes and tasks share it, and so do the server and the tests, so it
+// has no Node or browser-only APIs.
 
 export type AttachmentKind =
   | "image"
   | "video"
+  | "audio"
   | "pdf"
   | "docx"
   | "word"
@@ -17,11 +19,59 @@ export type TextFormat = "csv" | "json" | "plain";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".m4v"]);
+const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".wav", ".ogg"]);
 const TEXT_EXTENSIONS = new Set([".txt", ".csv", ".json"]);
+
+/** The types files are shown with, by extension. None of them can run a script, so no file can act as a page of the app. */
+const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
+  ".avif": "image/avif",
+  ".csv": "text/csv",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".json": "application/json",
+  ".m4a": "audio/mp4",
+  ".m4v": "video/x-m4v",
+  ".mov": "video/quicktime",
+  ".mp3": "audio/mpeg",
+  ".mp4": "video/mp4",
+  ".ogg": "audio/ogg",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".txt": "text/plain",
+  ".wav": "audio/wav",
+  ".webm": "video/webm",
+  ".webp": "image/webp",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".zip": "application/zip",
+};
+const SHOWN_TYPES = new Set(Object.values(CONTENT_TYPES_BY_EXTENSION));
+/** What a file of any other type is shown with: the browser only ever downloads it. */
+const DOWNLOAD_ONLY_TYPE = "application/octet-stream";
 
 export function fileExtension(fileName: string) {
   const dotIndex = fileName.lastIndexOf(".");
   return dotIndex > 0 ? fileName.slice(dotIndex).toLowerCase() : "";
+}
+
+/**
+ * A type that's safe to show a file with: its own when it's one of those above, or its extension's, and otherwise one
+ * the browser only downloads. A web page or an SVG picture could run a script, so neither is ever shown as one.
+ */
+export function shownType(fileType: string, fileName: string) {
+  const type = fileType.toLowerCase();
+  return SHOWN_TYPES.has(type) ? type : (CONTENT_TYPES_BY_EXTENSION[fileExtension(fileName)] ?? DOWNLOAD_ONLY_TYPE);
+}
+
+/** Whether opening the file in a tab of its own shows it, rather than downloading it. */
+export function opensInTab(type: string) {
+  return /^(?:image|video|audio)\//.test(type) || type === "application/pdf" || type === "text/plain" || type === "application/json";
 }
 
 export function attachmentKind(fileType: string, fileName: string): AttachmentKind {
@@ -30,6 +80,7 @@ export function attachmentKind(fileType: string, fileName: string): AttachmentKi
 
   if (type.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) return "image";
   if (type.startsWith("video/") || VIDEO_EXTENSIONS.has(extension)) return "video";
+  if (type.startsWith("audio/") || AUDIO_EXTENSIONS.has(extension)) return "audio";
   if (type === "application/pdf" || extension === ".pdf") return "pdf";
   if (
     extension === ".docx" ||
@@ -51,9 +102,9 @@ export function isMediaKind(kind: AttachmentKind): kind is "image" | "video" {
   return kind === "image" || kind === "video";
 }
 
-/** Kinds the in-chat viewer can show without downloading the file. */
+/** Kinds the viewer can show without downloading the file. */
 export function canPreviewKind(kind: AttachmentKind) {
-  return ["image", "video", "pdf", "docx", "text"].includes(kind);
+  return ["image", "video", "audio", "pdf", "docx", "text"].includes(kind);
 }
 
 export function textFormat(fileName: string, fileType = ""): TextFormat {
@@ -75,6 +126,8 @@ export function attachmentTypeLabel(kind: AttachmentKind, fileName: string) {
       return `${extension === "JPEG" ? "JPG" : extension} image`;
     case "video":
       return `${extension === "M4V" ? "MP4" : extension} video`;
+    case "audio":
+      return `${extension} audio`;
     case "pdf":
       return "PDF document";
     case "docx":
@@ -96,7 +149,8 @@ export function attachmentTypeLabel(kind: AttachmentKind, fileName: string) {
 export function formatFileSize(size: number) {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  if (size < 1024 ** 3) return `${(size / 1024 ** 2).toFixed(1)} MB`;
+  return `${(size / 1024 ** 3).toFixed(1)} GB`;
 }
 
 /** 7 -> "0:07", 62 -> "1:02", 3723 -> "1:02:03". */
@@ -136,7 +190,8 @@ export function mediaGridLayout(count: number): MediaTileLayout[] {
   return [half, half, ...Array.from({ length: count - 2 }, () => third)];
 }
 
-export function attachmentUrls(projectId: string, attachmentId: string) {
+/** Where a project chat's files are served from: they're in cloud storage, unlike those of notes and tasks. */
+export function chatAttachmentUrls(projectId: string, attachmentId: string) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}`;
   return {
     view: `${base}/download`,
