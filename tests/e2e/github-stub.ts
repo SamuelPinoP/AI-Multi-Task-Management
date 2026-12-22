@@ -1,10 +1,12 @@
 import http from "node:http";
+import { answerGithubApp } from "./github-app-stub";
 
 /**
  * Playwright global setup: a stand-in for GitHub's REST API (SMART-12), so the
  * GitHub tests never depend on github.com or its rate limits. The app reaches
  * it through GITHUB_API_URL, set by scripts/run-playwright-e2e.mjs and
- * playwright.config.ts to http://127.0.0.1:<E2E port + 1000>.
+ * playwright.config.ts to http://127.0.0.1:<E2E port + 1000>. The AI Multi
+ * app's part of GitHub (#487), its pages included, is in github-app-stub.ts.
  *
  * - ai-multi-demo/roadmap: a public repository with one pull request and two issues.
  * - ai-multi-demo/hidden: private (a token could see it); the app must refuse it.
@@ -54,10 +56,13 @@ export function githubStubPort() {
 
 export default async function globalSetup() {
   const server = http.createServer((request, response) => {
-    const path = new URL(request.url ?? "/", "http://stub").pathname;
-    const route = routes[path] ?? { status: 404, body: { message: "Not Found" } };
-    response.writeHead(route.status, { "Content-Type": "application/json" });
-    response.end(JSON.stringify(route.body));
+    void (async () => {
+      const url = new URL(request.url ?? "/", "http://stub");
+      if (await answerGithubApp(request, response, url)) return;
+      const route = routes[url.pathname] ?? { status: 404, body: { message: "Not Found" } };
+      response.writeHead(route.status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(route.body));
+    })();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

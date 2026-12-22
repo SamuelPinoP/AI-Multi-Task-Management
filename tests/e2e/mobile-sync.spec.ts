@@ -142,7 +142,7 @@ test("the phone's first upload makes each item once, in the trash too; sending i
        FROM "Task" t JOIN "Project" p ON p.id = t."projectId" WHERE t.id = $1`,
     [ids.task, ids.project],
   );
-  expect(rows).toEqual([{ title: "Plant tulips", projectId: ids.project, dueDate: "2027-03-01", created: "2026-01-02", via: "Multi for Android", activities: "0" }]);
+  expect(rows).toEqual([{ title: "Plant tulips", projectId: ids.project, dueDate: "2027-03-01", created: "2026-01-02", via: "AI Multi for Android", activities: "0" }]);
   const trash = await json<{ id: string }[] | { items: { id: string }[] }>(await web.get("/api/trash"));
   expect(JSON.stringify(trash)).toContain(ids.note);
   const tasks = await json<{ id: string; labels: { label: { name: string } }[] }[]>(await web.get("/api/tasks"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeGithubProblem, githubProblemFor, parseGithubRepo, summarizeGithubRepo } from "./github-core";
+import { describeGithubProblem, githubProblemFor, needsGithubReconnect, parseGithubRepo, summarizeGithubRepo, type GithubProblem } from "./github-core";
 
 test("reads owner/name from what people paste", () => {
   assert.equal(parseGithubRepo("vercel/next.js"), "vercel/next.js");
@@ -47,6 +47,7 @@ test("shapes GitHub's answers: issues without pull requests, newest few", () => 
   const summary = summarizeGithubRepo("octo/roadmap", repoJson, [pull], [pull, ...[1, 2, 3, 4, 5, 6].map(issue)]);
   assert.equal(summary.repo, "Octo/Roadmap");
   assert.equal(summary.description, "A demo");
+  assert.equal(summary.private, false);
   assert.equal(summary.stars, 7);
   assert.equal(summary.openItems, 3);
   assert.deepEqual(summary.pulls, [{ number: 12, title: "Add sharing", url: "https://github.com/Octo/Roadmap/pull/12", author: "sam", updatedAt: "2026-10-20T15:00:00Z", draft: true }]);
@@ -77,4 +78,15 @@ test("explains GitHub's errors", () => {
   assert.equal(githubProblemFor(429), "rate-limited");
   assert.equal(githubProblemFor(502), "unavailable");
   assert.match(describeGithubProblem("not-found", "octo/x"), /octo\/x/);
+});
+
+test("a broken connection asks for a new one; anything else passes by itself (#487)", () => {
+  const broken: GithubProblem[] = ["uninstalled", "suspended", "not-included"];
+  for (const problem of broken) {
+    assert.equal(needsGithubReconnect(problem), true, problem);
+    assert.match(describeGithubProblem(problem, "acme/plans"), /AI Multi .*acme\/plans/);
+  }
+  const passing: GithubProblem[] = ["not-found", "rate-limited", "unavailable"];
+  for (const problem of passing) assert.equal(needsGithubReconnect(problem), false, problem);
+  assert.equal(needsGithubReconnect(undefined), false);
 });

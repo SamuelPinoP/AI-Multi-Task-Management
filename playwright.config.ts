@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { firebaseTestEnv } from "./scripts/e2e-firebase.mjs";
+import { githubAppTestEnv } from "./scripts/e2e-github-app.mjs";
 
 const e2ePort = process.env.E2E_PORT || "3100";
 // tests/e2e/github-stub.ts answers for GitHub's API on this port (SMART-12),
@@ -90,6 +91,8 @@ export default defineConfig({
           SIGNUP_ENABLED: "true",
           GITHUB_API_URL: githubStubUrl,
           GITHUB_TOKEN: "",
+          // The AI Multi app on GitHub (#487), with a key made for this run; github-app-stub.ts plays its side.
+          ...githubAppTestEnv(),
           // The OAuth client tests/e2e/google-stub.ts accepts; test values, not secrets.
           GOOGLE_CLIENT_ID: "e2e-client.apps.googleusercontent.com",
           GOOGLE_CLIENT_SECRET: "e2e-client-secret",
@@ -124,7 +127,7 @@ export default defineConfig({
       // The browser flows again on a phone-sized screen.
       name: "mobile",
       use: { ...devices["Pixel 7"] },
-      testMatch: /(workspace|app-shell|accent-color|home|tasks|quick-add|projects|notes|events|calendar|accessibility|project-insights|subtasks|goals|linked-notes|project-templates|project-github|tree|chat-composer|message-boxes|chat-messages|chat-search|phone-fields|text-size|labels|bulk-edit|tasks-by-project|tasks-phone|project-sections|task-comments|direct-messages|project-members|add-people|phone-titles|usage|users|feedback|ai-page|ai-proposal-card|ai-tickets|ai-bar|ai-dock|ai-focus|guest-mode|guest-login|guest-start|other-tabs|integrations|oauth|task-numbers|task-estimates|login-reasons|local-drafts|link-prefetch).spec.ts/,
+      testMatch: /(workspace|app-shell|accent-color|home|tasks|quick-add|projects|notes|events|calendar|accessibility|project-insights|subtasks|goals|linked-notes|project-templates|project-github|project-github-app|tree|chat-composer|message-boxes|chat-messages|chat-search|phone-fields|text-size|labels|bulk-edit|tasks-by-project|tasks-phone|project-sections|task-comments|direct-messages|project-members|add-people|phone-titles|usage|users|feedback|ai-page|ai-proposal-card|ai-tickets|ai-bar|ai-dock|ai-focus|guest-mode|guest-login|guest-start|other-tabs|integrations|oauth|task-numbers|task-estimates|login-reasons|local-drafts|link-prefetch).spec.ts/,
     },
   ],
 });

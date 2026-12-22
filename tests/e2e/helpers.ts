@@ -60,6 +60,18 @@ export async function leaveAiBox(page: Page) {
   await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
 }
 
+/**
+ * Opens search with Ctrl K, pressed again until the page has hydrated and listens: a page that just loaded
+ * shows before it listens, and a key pressed in between is lost. Only while search is closed, as Ctrl K closes it too.
+ */
+export async function openSearchWithShortcut(page: Page) {
+  const field = page.getByPlaceholder("Search or run a command...");
+  await expect(async () => {
+    if (!(await field.isVisible())) await page.keyboard.press("Control+K");
+    await expect(field).toBeFocused({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
 /** Whether a request calls a server action, such as the start page's guest workspace (#628): Next.js names the action in a header. */
 export function isServerAction(request: Request) {
   return request.method() === "POST" && Boolean(request.headers()["next-action"]);

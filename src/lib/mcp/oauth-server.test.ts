@@ -809,7 +809,7 @@ test("revoking a refresh token ends that device's connection, and the app's with
 });
 
 // The Android app (#687): what it registers and sends, as SamuelPinoP/Multi's AuthServer and AppAuth do.
-const MOBILE_REDIRECT = "com.example.multi:/oauth2redirect";
+const MOBILE_REDIRECT = "io.github.samuelpinop.aimulti:/oauth2redirect";
 const MOBILE_RESOURCE = `${ORIGIN}/api/mobile`;
 const MOBILE_ONLY = { MOBILE_APP_ENABLED: "true", MCP_TOKEN_SECRET: SECRET, APP_BASE_URL: ORIGIN };
 const BOTH = { ...ENV, MOBILE_APP_ENABLED: "true" };
@@ -854,7 +854,7 @@ test("the Android app signs in while MCP stays off, named as itself, with tokens
   const clientId = await registerPhone(site, "Something else");
   const consent = await site.server.prepareConsent(phoneLink(clientId), { origin: ORIGIN, ip: IP });
   assert.ok(consent.kind === "consent");
-  assert.deepEqual(consent.app, { name: "Multi for Android", address: "com.example.multi", loopback: false, mobile: true });
+  assert.deepEqual(consent.app, { name: "AI Multi for Android", address: "io.github.samuelpinop.aimulti", loopback: false, mobile: true });
   assert.equal(consent.request.resource, MOBILE_RESOURCE);
   assert.deepEqual(consent.request.scopes, ["read", "write"]);
 
@@ -866,8 +866,8 @@ test("the Android app signs in while MCP stays off, named as itself, with tokens
     id: "grant-1",
     userId: "person",
     clientId,
-    clientName: "Multi for Android",
-    clientAddress: "com.example.multi",
+    clientName: "AI Multi for Android",
+    clientAddress: "io.github.samuelpinop.aimulti",
     scopes: ["read", "write"],
     revokedAt: null,
   });

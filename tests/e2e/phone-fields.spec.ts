@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest, plusTab, signUpAndLogIn } from "./helpers";
+import { continueAsGuest, openSearchWithShortcut, plusTab, signUpAndLogIn } from "./helpers";
 
 /*
  * Form fields on phones (#337). iOS Safari zooms the page in when a field's
@@ -40,7 +40,7 @@ test("the command palette's search field uses 16px text on phones and 14px on wi
   if (isMobile) {
     await page.getByRole("button", { name: "Search" }).click();
   } else {
-    await page.keyboard.press("Control+K");
+    await openSearchWithShortcut(page);
   }
   const search = page.getByPlaceholder("Search or run a command...");
   await expect(search).toBeVisible();

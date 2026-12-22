@@ -4,7 +4,7 @@
  *
  * - The owner created the project. They can do everything below, and they
  *   alone dismiss an admin or remove one.
- * - Admins invite people, add and remove members, and make members admins.
+ * - Admins invite people, add and remove members, make members admins, and connect the project to GitHub.
  * - Everyone else is a member (stored as EDITOR). Every member edits the project's content.
  *
  * There is no Viewer: #385 made every viewer an editor and #388 dropped the value.
@@ -39,6 +39,14 @@ export function parseAssignableRole(value: unknown, { required = false }: { requ
 /** The owner and admins invite people and add, remove and promote members. */
 export function canManageMembers(actor: ProjectRole | null | undefined): boolean {
   return actor === "OWNER" || actor === "ADMIN";
+}
+
+/**
+ * The owner and admins connect the project to GitHub through the AI Multi app,
+ * and disconnect it (#487). Linking a public repository by its name stays the owner's.
+ */
+export function canConnectGithub(actor: ProjectRole | null | undefined): boolean {
+  return canManageMembers(actor);
 }
 
 /** Whether `actor` may remove a member whose row holds `target`: the owner removes anyone, an admin only editors. */

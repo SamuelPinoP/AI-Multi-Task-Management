@@ -59,6 +59,7 @@ type CleanupDb = Pick<
   | "mcpGrant"
   | "googleSignInNonce"
   | "syncRecord"
+  | "githubRepositoryList"
 >;
 
 export type DailyCleanupResult = {
@@ -90,6 +91,8 @@ export type DailyCleanupResult = {
   googleSignInNonces: number;
   /** The Android app's records of what changed (#688), a day after no cursor can need them. */
   syncRecords: number;
+  /** Expired lists of the GitHub repositories someone could connect (#487), an hour after they came back from GitHub. */
+  githubRepositoryLists: number;
   guests: number;
   /** Guests skipped because a stored file couldn't be deleted; they are retried the next day. */
   guestsSkipped: number;
@@ -107,6 +110,7 @@ export type DailyCleanupResult = {
  *   expired refresh tokens, registrations nobody connected with, grants long disconnected, and the
  *   Android app's Google sign-in nonces that expired unused;
  * - the Android app's records of what changed, older than any cursor that still works (SYNC_RECORD_DAYS);
+ * - expired lists of the GitHub repositories someone could connect to a project;
  * - guest workspaces older than INACTIVE_GUEST_DAYS without a valid session (a guest has no
  *   password, so once its session is gone nobody can reach it), with their data and stored files;
  * - direct chat uploads that expired without being attached, with their stored files.
@@ -152,6 +156,7 @@ export async function runDailyCleanup({
   });
   const mcp = await cleanUpAppSignIns(db, now);
   const syncRecords = await db.syncRecord.deleteMany({ where: { at: { lt: new Date(now.getTime() - (SYNC_RECORD_DAYS + 1) * 86_400_000) } } });
+  const githubRepositoryLists = await db.githubRepositoryList.deleteMany({ where: { expiresAt: { lt: now } } });
   const guests = await deleteInactiveGuests({ db, deleteStoredObjects, now });
 
   let uploads = 0;
@@ -175,6 +180,7 @@ export async function runDailyCleanup({
     mcpToolCalls: mcpToolCalls.count,
     ...mcp,
     syncRecords: syncRecords.count,
+    githubRepositoryLists: githubRepositoryLists.count,
     guests: guests.deleted,
     guestsSkipped: guests.skipped,
     uploads,

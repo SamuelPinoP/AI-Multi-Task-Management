@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createPrivateKey } from "node:crypto";
 import "dotenv/config";
 
 const ALLOWED_STORAGE_PROVIDERS = new Set(["local", "vercel-blob", "aws-s3"]);
@@ -126,6 +127,30 @@ if (emailProvider !== undefined && !ALLOWED_EMAIL_PROVIDERS.has(emailProvider)) 
 // GitHub data on project pages must come from GitHub itself (SMART-12).
 if (isVercelProductionEnvironment() && cleanEnvValue("GITHUB_API_URL")) {
   errors.push("GITHUB_API_URL is only for tests. Remove it from Production; the app talks to api.github.com.");
+}
+
+// Connecting repositories through the AI Multi app on GitHub (#487) needs all five settings; with none, projects link
+// public repositories only. `npm run github-app:create` writes them (README, "Setting up the AI Multi app").
+const githubAppNames = ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_PRIVATE_KEY"];
+const missingGithubApp = githubAppNames.filter((name) => !cleanEnvValue(name));
+if (missingGithubApp.length > 0 && missingGithubApp.length < githubAppNames.length) {
+  errors.push(`The GitHub App's settings go together. Add ${missingGithubApp.join(", ")}, or remove the others to leave connecting GitHub off.`);
+} else if (missingGithubApp.length === 0) {
+  if (!/^\d+$/.test(cleanEnvValue("GITHUB_APP_ID"))) {
+    errors.push("Invalid GITHUB_APP_ID. Use the App ID from the app's page on GitHub, a number.");
+  }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanEnvValue("GITHUB_APP_SLUG"))) {
+    errors.push("Invalid GITHUB_APP_SLUG. Use the last part of the app's address, such as ai-multi in github.com/apps/ai-multi.");
+  }
+  let keyType = null;
+  try {
+    keyType = createPrivateKey(cleanEnvValue("GITHUB_APP_PRIVATE_KEY").replaceAll("\\n", "\n")).asymmetricKeyType;
+  } catch {
+    // Reported below.
+  }
+  if (keyType !== "rsa") {
+    errors.push("Invalid GITHUB_APP_PRIVATE_KEY. Use the whole private key GitHub made for the app, from BEGIN to END, with \\n for its line breaks.");
+  }
 }
 
 // Sign in with Google (#356) needs both halves of the OAuth client; with neither, the button is hidden.

@@ -13,7 +13,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { confirmationLink, continueAsGuest, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { confirmationLink, continueAsGuest, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Sign-in for AI apps (#477): the MCP SDK's own OAuth client finds the consent page from the
 // endpoint's metadata, registers, and trades the code for tokens; the person clicks Allow or
@@ -449,10 +449,10 @@ test("a guest with an account logs in from the pop-up and comes back to the cons
   expect(Object.fromEntries(back.searchParams)).toEqual(Object.fromEntries(sent.searchParams));
 });
 
-// The Android app (#687, SamuelPinoP/Multi) signs in the same way, with addresses of its own scheme.
-const PHONE_REDIRECT = "com.example.multi:/oauth2redirect";
+// The Android app (#687, SamuelPinoP/Multi) signs in the same way, with addresses of its own scheme, its ID (Multi#745).
+const PHONE_REDIRECT = "io.github.samuelpinop.aimulti:/oauth2redirect";
 
-test("the Android app connects on a consent page that names it, its token works only for its own API, and Disconnect ends it", async ({ page, request, isMobile }) => {
+test("the Android app connects on a consent page that names it, its token works only for its own API, Connected apps knows it by its old name too, and Disconnect ends it", async ({ page, request, isMobile }) => {
   await signUpAndLogIn(page, "Android app");
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   // As the app registers on every sign-in: public, under its own scheme, asking to read, write and stay connected.
@@ -480,8 +480,8 @@ test("the Android app connects on a consent page that names it, its token works 
   });
 
   await page.goto(`/oauth/authorize?${link}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Multi for Android wants to use your AI Multi account" })).toBeVisible();
-  await expect(page.getByText("com.example.multi", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "AI Multi for Android wants to use your AI Multi account" })).toBeVisible();
+  await expect(page.getByText("io.github.samuelpinop.aimulti", { exact: true })).toBeVisible();
   await expect(page.getByText("See your tasks, projects, labels, notes and events, and keep a copy on your phone")).toBeVisible();
   await expect(page.getByText("Create, change and delete them from your phone")).toBeVisible();
   expect(await page.locator("#main-content, main").first().evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
@@ -507,15 +507,36 @@ test("the Android app connects on a consent page that names it, its token works 
   });
   expect(mcp.status()).toBe(401);
 
+  // A phone connected before Multi#745: its grant keeps the app's name from then, and its old ID.
+  const old = randomBytes(4).toString("hex");
+  await queryDatabase(
+    `INSERT INTO "McpGrant" (id, "userId", "clientId", "clientName", "clientAddress", scopes, "createdAt") VALUES ($1, $2, $3, 'Multi for Android', 'com.example.multi', ARRAY['read', 'write'], (now() AT TIME ZONE 'utc'))`,
+    [`e2e-old-phone-${old}`, await sessionUserId(page.context()), `e2e-old-phone-client-${old}`],
+  );
+
   await page.goto("/integrations");
-  const row = page.getByRole("region", { name: "Connected apps" }).getByRole("listitem").filter({ hasText: "Multi for Android" });
+  const apps = page.getByRole("region", { name: "Connected apps" }).getByRole("listitem");
+  const row = apps.filter({ has: page.getByText("AI Multi for Android", { exact: true }) });
+  const before = apps.filter({ has: page.getByText("Multi for Android", { exact: true }) });
   await expect(row).toBeVisible();
-  if (!isMobile) await expect(row.getByText("Syncs with the Multi app on your Android phone")).toBeVisible();
-  await row.getByRole("button", { name: "Disconnect Multi for Android", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Disconnect Multi for Android?" });
+  await expect(before).toBeVisible();
+  if (!isMobile) {
+    await expect(row.getByText("Syncs with the AI Multi app on your Android phone")).toBeVisible();
+    // The one from before is still the app, not an unknown AI app.
+    await expect(before.getByText("Syncs with the AI Multi app on your Android phone")).toBeVisible();
+  }
+  await before.getByRole("button", { name: "Disconnect Multi for Android", exact: true }).click();
+  const oldDialog = page.getByRole("dialog", { name: "Disconnect Multi for Android?" });
+  await expect(oldDialog).toContainText("your phone signs out the next time it syncs.");
+  await oldDialog.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(page.getByText("Multi for Android is disconnected", { exact: true })).toBeVisible();
+  await expect(before).toHaveCount(0);
+
+  await row.getByRole("button", { name: "Disconnect AI Multi for Android", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Disconnect AI Multi for Android?" });
   await expect(dialog).toContainText("your phone signs out the next time it syncs. To use it again, connect it in the Multi app.");
   await dialog.getByRole("button", { name: "Disconnect", exact: true }).click();
-  await expect(page.getByText("Multi for Android is disconnected")).toBeVisible();
+  await expect(page.getByText("AI Multi for Android is disconnected", { exact: true })).toBeVisible();
   // The phone's next refresh ends its connection.
   expect(await (await refreshWith(request, clientId, tokens.refresh_token)).json()).toMatchObject({ error: "invalid_grant" });
 });

@@ -73,6 +73,32 @@ test.describe("on a computer", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
+  test("Esc leaves the box right after a dialog closed, and while the page's last part still arrives", async ({ page }) => {
+    await signUpAndLogIn(page, "E2E AI focus Esc");
+    await page.goto("/tasks");
+    await expect(aiBox(page)).toBeFocused();
+    // A dialog is an element at the end of the body, and the box looks again 50 ms after one closes. With Esc
+    // pressed in between, the box took the keyboard back.
+    await page.evaluate(async () => {
+      document.body.appendChild(document.createElement("div")).remove();
+      await new Promise((resolve) => setTimeout(resolve));
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(200);
+    await expectNothingFocused(page);
+    // On a slow page, React sends the parts that weren't ready yet in hidden elements there, and removes each once
+    // its part is in place. That isn't a dialog closing.
+    await page.evaluate(() => {
+      const part = document.body.appendChild(document.createElement("div"));
+      part.hidden = true;
+      part.remove();
+    });
+    await page.waitForTimeout(200);
+    await expectNothingFocused(page);
+    await page.keyboard.press("?");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  });
+
   test("a note opened from the list gets the keyboard, and gives it back once it closes", async ({ page }) => {
     await signUpAndLogIn(page, "E2E AI focus notes");
     const title = uniqueName("Focus note");

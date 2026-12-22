@@ -100,6 +100,10 @@ In Gmail, "Show original" on a received email should report `SPF: PASS`, `DKIM: 
 
 Until the brand is verified (free, under **Branding**, but it takes a few days and needs a privacy policy link), Google's screen names the site's address instead of "AI Multi". Sign-in works either way. Google sign-in stays off on previews: their addresses change, and Google only sends people back to the redirect URIs listed in step 3.
 
+### Connecting GitHub repositories (optional, free)
+
+A project's owner and admins can connect a GitHub repository, private ones too, once the AI Multi app on GitHub exists and its five settings are in Vercel (#487). The README's [Setting up the AI Multi app](README.md#setting-up-the-ai-multi-app) has the steps. Without the settings, projects link public repositories only.
+
 ### AI assistant (optional, free tier)
 
 The AI assistant (#307) answers through a model provider, Gemini by default. Without `GEMINI_API_KEY` it's off and the rule-based planner answers instead, so the app works either way.
@@ -123,12 +127,12 @@ Changing `MCP_TOKEN_SECRET` ends every access token at once, the Android app's t
 
 ### The Android app (optional, free)
 
-The Android app ([Multi](https://github.com/SamuelPinoP/Multi)) signs in on the same consent page (#687) and syncs through `/api/mobile` (#688). Its tokens work only there, and AI apps' only on `/api/mcp`, so it can be on while `MCP_ENABLED` stays off. Until `MOBILE_APP_ENABLED` is `"true"`, its sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
+The Android app ([AI Multi for Android](https://github.com/SamuelPinoP/Multi)) signs in on the same consent page (#687) and syncs through `/api/mobile` (#688). Its tokens work only there, and AI apps' only on `/api/mcp`, so it can be on while `MCP_ENABLED` stays off. Until `MOBILE_APP_ENABLED` is `"true"`, its sign-in and API answer 404, which the app reads as "this AI Multi doesn't sync".
 
 1. If `MCP_TOKEN_SECRET` isn't set yet, add it as in step 1 above: it signs the app's tokens too. The deploy check refuses `MOBILE_APP_ENABLED="true"` without it.
 2. Run `npx -y vercel@latest env add MOBILE_APP_ENABLED production` and enter `true`. It takes effect with the next deploy.
 
-Connected apps on the Integrations page lists each phone's connection as "Multi for Android"; Disconnect signs the phone out on its next request. With only this switch on, the page lists the connected apps and nothing about AI apps.
+Connected apps on the Integrations page lists each phone's connection as "AI Multi for Android"; Disconnect signs the phone out on its next request. With only this switch on, the page lists the connected apps and nothing about AI apps.
 
 **Continue with Google in the app (#725).** With Google sign-in set up (above), the app can also sign in in one tap with Android's own account sheet, with no browser and no Allow step. Google gives the app an ID token only if the app's ID and signing key are registered in the same Google Cloud project, and AI Multi takes only tokens Google gave one of those builds.
 

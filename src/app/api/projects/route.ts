@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { OMIT_GITHUB_CONNECTION } from "@/lib/github-connect-core";
 import { parseEventTimes, parseRepeatUntil } from "@/lib/event-time";
 import { projectAccessWhere, getProjectAccessForUser } from "@/lib/project-access";
 import { findProjectTemplate, planTemplate } from "@/lib/project-templates";
@@ -36,6 +37,7 @@ export async function GET(req: Request) {
           statusFilter ? { status: statusFilter } : {},
         ],
       },
+      omit: OMIT_GITHUB_CONNECTION,
       include: {
         members: { where: { userId: user.id }, select: { userId: true, role: true } },
         _count: { select: { members: true, tasks: { where: { deletedAt: null, status: { not: "DONE" } } } } },

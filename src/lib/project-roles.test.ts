@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canChangeRole, canManageMembers, canRemoveMember, memberRole, parseAssignableRole, PROJECT_ROLE_LABELS } from "./project-roles";
+import { canChangeRole, canConnectGithub, canManageMembers, canRemoveMember, memberRole, parseAssignableRole, PROJECT_ROLE_LABELS } from "./project-roles";
 
 test("member rows read as admins or editors; an Owner row would be an editor", () => {
   assert.equal(memberRole("ADMIN"), "ADMIN");
@@ -25,6 +25,13 @@ test("the owner and admins manage people; editors and outsiders don't", () => {
   assert.equal(canManageMembers("ADMIN"), true);
   assert.equal(canManageMembers("EDITOR"), false);
   assert.equal(canManageMembers(null), false);
+});
+
+test("the owner and admins connect the project to GitHub; editors and outsiders don't (#487)", () => {
+  assert.equal(canConnectGithub("OWNER"), true);
+  assert.equal(canConnectGithub("ADMIN"), true);
+  assert.equal(canConnectGithub("EDITOR"), false);
+  assert.equal(canConnectGithub(undefined), false);
 });
 
 test("admins remove editors; only the owner removes an admin", () => {
