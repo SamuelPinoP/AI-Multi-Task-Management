@@ -1,5 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { signUpAndLogIn, uniqueName } from "./helpers";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { comeBack, signUpAndLogIn, uniqueName } from "./helpers";
 
 async function createProject(owner: APIRequestContext) {
   const name = uniqueName("Refresh project");
@@ -11,12 +11,6 @@ async function createProject(owner: APIRequestContext) {
 async function invite(owner: APIRequestContext, projectId: string, email: string) {
   const response = await owner.post(`/api/projects/${projectId}/invitations`, { data: { email, role: "EDITOR" } });
   expect(response.ok(), await response.text()).toBe(true);
-}
-
-/** Half a minute away (say, on the phone), then the window gets focus again. */
-async function comeBack(page: Page) {
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 }
 
 test("pages catch up with an invitation sent and accepted elsewhere when you come back", async ({ browser }) => {

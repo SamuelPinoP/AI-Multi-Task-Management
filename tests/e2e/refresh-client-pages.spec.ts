@@ -1,16 +1,10 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
-import { middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
+import { comeBack, middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
 
 // comeBack() moves the clock half a minute on. Past midnight, Events would move today's event into
 // Past and Calendar could turn to a month without it (#615), so the browser runs where it's midday
 // and the changes take today's date from the page.
 test.use({ timezoneId: middayTimeZone() });
-
-/** Half a minute away (say, on the phone), then the window gets focus again. */
-async function comeBack(page: Page) {
-  await page.clock.fastForward(31_000);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-}
 
 /** The page's date `daysFromToday` days on, as a date input takes it. */
 function dateInputValue(page: Page, daysFromToday: number) {

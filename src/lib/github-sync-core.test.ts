@@ -9,6 +9,7 @@ import {
   isGithubVia,
   planGithubSync,
   readGithubRecord,
+  githubSyncUnderWay,
   secondsUntilGithubSync,
   type GithubLink,
   type GithubRecord,
@@ -27,6 +28,11 @@ test("a project asks GitHub every 2 minutes at most", () => {
   assert.equal(secondsUntilGithubSync(started, new Date(started.getTime() + 119_999)), 1);
   assert.equal(secondsUntilGithubSync(started, new Date(started.getTime() + 120_000)), 0);
   assert.equal(secondsUntilGithubSync(started, at("23:00")), 0);
+
+  // A page drawn while one is due, or in its first seconds, looks again for what it changes.
+  const after = (seconds: number) => githubSyncUnderWay(started, new Date(started.getTime() + seconds * 1000));
+  assert.equal(githubSyncUnderWay(null, started), true);
+  assert.deepEqual([0, 9, 10, 60, 119, 120, 3_600].map(after), [true, true, false, false, false, true, true]);
 });
 
 test("a run looks back to the last one that worked, or to the connection, and a little further", () => {

@@ -50,8 +50,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
-            issues. AI Multi keeps the repository&apos;s name and your GitHub username, and you can disconnect it at any
-            time.
+            issues, and the pull requests that name the project&apos;s tasks. AI Multi keeps the repository&apos;s name, your
+            GitHub username, and what the tasks show of their pull requests. You can disconnect it at any time.
           </li>
           <li>You can ask to see, export or delete your data at any time.</li>
           <li>AI Multi is for people {MINIMUM_AGE} and older.</li>
@@ -138,7 +138,8 @@ export default function PrivacyPage() {
         <p>
           <strong>GitHub.</strong> If you connect a project to a GitHub repository, AI Multi keeps your GitHub username and
           the repository&apos;s name, and reads the repository&apos;s open pull requests and issues to show them in the
-          project. See{" "}
+          project. With the project&apos;s tasks it keeps the pull requests that name them, and the pull requests and issues
+          someone links to them: their titles, states and authors&apos; GitHub usernames, among others. See{" "}
           <a href="#github" className={legalLinkClass}>
             GitHub repositories
           </a>{" "}
@@ -271,8 +272,10 @@ export default function PrivacyPage() {
             until then too. The records of what changed, which let phones catch up: 91 days. Backups leave out both.
           </li>
           <li>
-            A project&apos;s GitHub repository: until someone disconnects or unlinks it, or deletes the project. Your GitHub
-            username: until your account is deleted, or you ask for it to be removed.
+            A project&apos;s GitHub repository: until someone disconnects or unlinks it, or deletes the project. The pull
+            requests and issues on a task: until then too, or until they no longer belong to it, the task moves to another
+            project or it&apos;s deleted for good. Your GitHub username: until your account is deleted, or you ask for it to be
+            removed.
           </li>
           <li>Database backups: the 30 most recent daily backups, so deleted data leaves the backups within 30 days.</li>
         </ul>
@@ -457,7 +460,8 @@ export default function PrivacyPage() {
         <p>
           A project can show the open pull requests and issues of a GitHub repository. Its owner can link a public one by its
           address. Its owner and admins can also connect one, private or public, through AI Multi&apos;s app on GitHub, which
-          they install there on the repositories they choose. Guest workspaces can&apos;t connect one.
+          they install there on the repositories they choose. A connected repository&apos;s pull requests also show on the
+          project&apos;s tasks they name, and can change the status of those tasks. Guest workspaces can&apos;t connect one.
         </p>
         <ul className={legalListClass}>
           <li>
@@ -469,19 +473,25 @@ export default function PrivacyPage() {
           <li>
             <strong>What it reads after that:</strong> when someone opens the project&apos;s page, the repository&apos;s
             name, description and counts, and its latest open pull requests and issues: their numbers, titles and states,
-            when they last changed, and the GitHub usernames of the people who opened them. It doesn&apos;t read the
-            repository&apos;s code.
+            when they last changed, and the GitHub usernames of the people who opened them. When someone opens a page that
+            shows the project&apos;s tasks, comes back to one or clicks Sync now, at most every 2 minutes, it also reads the
+            pull requests that changed since the last time, and looks for the tasks they name in their titles, descriptions
+            and branch names. If someone has linked an issue to a task, it reads the issues that changed too. It doesn&apos;t
+            read the repository&apos;s code.
           </li>
           <li>
             <strong>Who sees it:</strong> everyone in the project, including people who can&apos;t open the repository on
             GitHub. So connect a private repository only to a project whose members may see that.
           </li>
           <li>
-            <strong>What AI Multi keeps:</strong> your GitHub username, with your account; the repository&apos;s name, and
-            the IDs of the repository and of the app&apos;s installation on GitHub, with the project; and the list you choose
-            from, until you choose one or for about a day, which backups leave out. It doesn&apos;t store pull requests and
-            issues: it reads them again each time. Those of a public repository linked by its address stay in a cache, so
-            GitHub isn&apos;t asked too often.
+            <strong>What AI Multi keeps:</strong> your GitHub username, with your account; the repository&apos;s name, the
+            IDs of the repository and of the app&apos;s installation on GitHub, and when it last asked GitHub, with the project;
+            and the list you choose from, until you choose one or for about a day, which backups leave out. With a task, it
+            keeps the pull requests that name it and the pull requests and issues someone links to it: their number, address,
+            title and state, when they last changed, and the GitHub username of the person who opened them. The task&apos;s
+            history says which pull request changed its status, by number. It doesn&apos;t store other pull requests and
+            issues, nor any description or branch name: it reads them again each time. Those of a public repository linked by
+            its address stay in a cache, so GitHub isn&apos;t asked too often.
           </li>
           <li>
             <strong>What the app may do on GitHub:</strong> GitHub shows its permissions before you install it: to read
@@ -490,8 +500,9 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Disconnecting:</strong> in the project&apos;s GitHub section, click Disconnect. AI Multi stops reading the
-            repository and deletes its name from the project. The app stays installed on GitHub until you uninstall it there,
-            in your settings under Applications, which ends its access to every repository at once.
+            repository, and deletes its name from the project and its pull requests and issues from the project&apos;s tasks.
+            The app stays installed on GitHub until you uninstall it there, in your settings under Applications, which ends
+            its access to every repository at once.
           </li>
         </ul>
       </LegalSection>

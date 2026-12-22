@@ -1,7 +1,7 @@
 "use client";
 
 import { GitBranch, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { changeGithub } from "@/components/projects/github-change";
 import { uiButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
@@ -16,6 +16,11 @@ import { GithubStateIcon, GithubStatePill } from "./github-state";
 import { taskCopyActions } from "./task-copy";
 import type { Task } from "./types";
 
+/** Words that stay on one line, such as "Fixes AM-142", which would break at its hyphen. */
+function Whole({ children }: { children: ReactNode }) {
+  return <span className="whitespace-nowrap">{children}</span>;
+}
+
 function LinkList({ links, removable, removing, onRemove }: { links: ShownGithubLink[]; removable: boolean; removing: string | null; onRemove: (link: ShownGithubLink) => void }) {
   const timeZone = useUserTimeZone();
   const todayKey = useTodayKey();
@@ -24,7 +29,7 @@ function LinkList({ links, removable, removing, onRemove }: { links: ShownGithub
       {links.map((link) => {
         const { id, kind, number, title, state, author, closes, pasted, url } = link;
         const isPull = kind === "PULL_REQUEST";
-        const details = [author, isPull ? (closes ? "Closes this task" : "Part of this task") : null, describeGithubChange(link, timeZone, todayKey)];
+        const details = [author, isPull ? (closes ? "Closes this task" : "Part of this task") : null, describeGithubChange(link, timeZone, todayKey)].filter(Boolean);
         return (
           <li key={id} className="flex items-start gap-2.5 border-t border-line px-3 py-2.5 first:border-t-0">
             <GithubStateIcon kind={kind} state={state} className="mt-0.5 h-4 w-4" />
@@ -35,7 +40,14 @@ function LinkList({ links, removable, removing, onRemove }: { links: ShownGithub
                   , {state.toLowerCase()} {isPull ? "pull request" : "issue"} (opens GitHub in a new tab)
                 </span>
               </a>
-              <p className="mt-0.5 text-xs text-muted">{details.filter(Boolean).join(" · ")}</p>
+              <p className="mt-0.5 text-xs text-muted">
+                {details.map((detail, index) => (
+                  <Fragment key={detail}>
+                    {index > 0 ? " · " : null}
+                    <Whole>{detail}</Whole>
+                  </Fragment>
+                ))}
+              </p>
             </div>
             <GithubStatePill kind={kind} state={state} />
             {removable && pasted ? (
@@ -120,8 +132,8 @@ export function TaskPullRequests({ task, repo, canEdit, onChange }: { task: Task
           Copy branch name
         </button>
         <p className="min-w-0 text-xs leading-5 text-muted">
-          Put {id} in the branch name, PR title or description. &ldquo;{taskClosingLine(task.number)}&rdquo; marks this task done when the PR merges; &ldquo;Part of {id}&rdquo; links it without
-          changing it.
+          Put <Whole>{id}</Whole> in the branch name, PR title or description. <Whole>&ldquo;{taskClosingLine(task.number)}&rdquo;</Whole> marks this task done when the PR merges;{" "}
+          <Whole>&ldquo;Part of {id}&rdquo;</Whole> links it without changing it.
         </p>
       </div>
       {issues.length > 0 ? (

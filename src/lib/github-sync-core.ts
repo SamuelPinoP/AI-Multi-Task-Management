@@ -14,6 +14,17 @@ export function secondsUntilGithubSync(startedAt: Date | null, now: Date) {
   return Math.max(0, Math.ceil(GITHUB_SYNC_SECONDS - (now.getTime() - startedAt.getTime()) / 1000));
 }
 
+/** How long a run may take until what it changed is written down: mostly about a second. */
+const RUN_SECONDS = 10;
+
+/** Whether a page drawn now can't show yet what a run changes: opening it sets one off, or one just set out. */
+export function githubSyncUnderWay(startedAt: Date | null, now: Date) {
+  return secondsUntilGithubSync(startedAt, now) === 0 || secondsUntilGithubSync(startedAt, now) > GITHUB_SYNC_SECONDS - RUN_SECONDS;
+}
+
+/** How long after such a page starts it looks again. */
+export const GITHUB_LOOK_AGAIN_MS = 3_000;
+
 /** How far a run looks back past the one before it, for clocks that differ and changes GitHub was still writing down. */
 const OVERLAP_MS = 5 * 60_000;
 

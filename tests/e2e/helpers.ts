@@ -173,6 +173,12 @@ export async function longPress(target: Locator) {
   await target.click({ delay: 700 });
 }
 
+/** Half a minute away (say, on the phone), then the window gets focus again. The page's clock is Playwright's (`page.clock.install()`). */
+export async function comeBack(page: Page) {
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
 /** Runs one query against the test database (the server's DATABASE_URL). */
 export async function queryDatabase<T extends Record<string, unknown> = Record<string, unknown>>(text: string, values: unknown[] = []) {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });

@@ -72,6 +72,7 @@ import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
 import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
+import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
 import { pageShowsChats } from "@/lib/live-updates-core";
@@ -1319,6 +1320,15 @@ export function AppShell({
     if (!showWorkspaceShell) return;
     return gateReturnRefreshes((refreshPages) => void refreshIfChanged(refreshPages, true));
   }, [refreshIfChanged, showWorkspaceShell]);
+
+  // Once a page that shows tasks is sent, the server asks GitHub what their pull requests did (#283), so what that
+  // changes can't be on the page yet. One loaded with a sync due or under way asks the question when that's done.
+  const [loadedMidSync] = useState(() => Boolean(initialNav?.githubSyncing && githubSyncScopeOf(pathname)));
+  useEffect(() => {
+    if (!loadedMidSync || !showWorkspaceShell) return;
+    const timer = window.setTimeout(() => void refreshIfChanged(runPageRefreshes), GITHUB_LOOK_AGAIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [loadedMidSync, refreshIfChanged, showWorkspaceShell]);
 
   // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
