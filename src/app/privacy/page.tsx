@@ -46,7 +46,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
-            your phone, and changes them if you allow that. You can disconnect it at any time.
+            your phone, with the names of the people in your projects, and changes them if you allow that. You can
+            disconnect it at any time.
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
@@ -128,8 +129,8 @@ export default function PrivacyPage() {
         <p>
           <strong>AI Multi for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
           catch up, it also records, whether or not you use the app, when an item is deleted for good, moved out of a
-          project or given other labels, and when someone&apos;s access to a project changes, never what the item says.
-          See{" "}
+          project or given other labels, when a task loses its assignee, and when the people in a project change, never
+          what the item says. See{" "}
           <a href="#android" className={legalLinkClass}>
             AI Multi for Android
           </a>{" "}
@@ -423,9 +424,9 @@ export default function PrivacyPage() {
         </p>
         <ul className={legalListClass}>
           <li>
-            <strong>What it keeps on your phone:</strong> your projects, labels, tasks (not subtasks), notes and events,
-            including those in projects you share with other people and those in the Trash. It never gets your password or
-            anyone&apos;s email address.
+            <strong>What it keeps on your phone:</strong> your projects, labels, tasks and subtasks, notes and events,
+            including those in projects you share with other people and those in the Trash, the names of the people in
+            those projects, and whom each task is assigned to. It never gets your password or anyone&apos;s email address.
           </li>
           <li>
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
@@ -436,9 +437,9 @@ export default function PrivacyPage() {
           <li>
             <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps
             above. So that phones can catch up, it also records, whether or not you use the app, when an item is deleted
-            for good, moved out of a project or given other labels, and when someone&apos;s access to a project changes:
-            the kind of item, its ID, the IDs of the person and the project concerned, and the time, never what the item
-            says. These records are deleted after 91 days, and backups leave them out.
+            for good, moved out of a project or given other labels, when a task loses its assignee, and when the people in
+            a project change: the kind of item, its ID, the IDs of the person and the project concerned, and the time,
+            never what the item says. These records are deleted after 91 days, and backups leave them out.
           </li>
           <li>
             <strong>Telling your phone:</strong> when something you can see changes, AI Multi can tell your phone, so it

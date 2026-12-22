@@ -31,7 +31,20 @@ export const SYNC_RECORD_DAYS = 90;
 
 const DAY_MS = 86_400_000;
 
-export type FieldValue = string | string[] | null;
+/**
+ * What only newer versions of the app know (#742). An app names what it knows in every request (`knows`), and gets it:
+ * "subtasks", as tasks with a `parentId`, and "assignees", a task's `assigneeId` and the `members` of a project. An
+ * app that names nothing gets exactly the answers from before these existed, so installed versions keep working: a new
+ * field would change the version of every item it has.
+ */
+export const SYNC_FEATURES = ["subtasks", "assignees"] as const;
+export type SyncFeature = (typeof SYNC_FEATURES)[number];
+export type Knows = Readonly<Record<SyncFeature, boolean>>;
+export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false };
+
+/** Someone a project's tasks can be assigned to, as the phone gets them: never with an email address. */
+export type SyncMember = { id: string; name: string };
+export type FieldValue = string | string[] | SyncMember[] | null;
 export type Fields = Record<string, FieldValue>;
 
 /** An item as the phone reads it. `fields` (and `version`) are null when it's gone for good, or the person can't see it any more. */
@@ -52,7 +65,7 @@ export type SyncResult = {
   id: string;
   status: SyncStatus;
   version?: string;
-  /** With `saved`: what was saved differently from what was sent. */
+  /** With `saved`: what was saved differently from what was sent, and for an app that `knows` more, what else changed with it. */
   fields?: Fields;
   /** With `conflict`, and with `refused` when another label has the name. */
   item?: SyncItem;
@@ -88,7 +101,7 @@ export type SyncChange = {
 export type ParsedChange = { ok: true; change: SyncChange } | { ok: false; kind: string; id: string; reason: string };
 
 /** `push` is the phone's address for push messages (#689), or null when it has none. */
-export type SyncRequest = { account: string | null; cursor: string | null; changes: ParsedChange[]; push: string | null };
+export type SyncRequest = { account: string | null; cursor: string | null; changes: ParsedChange[]; push: string | null; knows: Knows };
 
 const ITEM_ID = /^[A-Za-z0-9_-]{1,100}$/;
 /** The phone makes its new items' IDs: random UUIDs, which become the IDs of the rows here. */
@@ -105,6 +118,8 @@ export function parseSyncRequest(body: unknown): { ok: true; request: SyncReques
   if (!optionalText(body.account) || !optionalText(body.cursor) || !optionalText(body.push)) {
     return { ok: false, error: "account, cursor and push are text or null." };
   }
+  const knows = parseKnows(body.knows);
+  if (!knows) return { ok: false, error: "knows is a list of text." };
   const changes = body.changes ?? [];
   if (!Array.isArray(changes)) return { ok: false, error: "changes is a list." };
   if (changes.length > SYNC_MAX_CHANGES) return { ok: false, error: `A request has at most ${SYNC_MAX_CHANGES} changes.` };
@@ -122,8 +137,16 @@ export function parseSyncRequest(body: unknown): { ok: true; request: SyncReques
       cursor: (body.cursor as string | null | undefined) ?? null,
       changes: parsed,
       push: (body.push as string | null | undefined) ?? null,
+      knows,
     },
   };
+}
+
+/** What the app says it knows. A name AI Multi doesn't have is one of a newer app, and nothing it can use. */
+function parseKnows(value: unknown): Knows | null {
+  if (value === undefined || value === null) return KNOWS_NOTHING;
+  if (!Array.isArray(value) || value.some((name) => typeof name !== "string")) return null;
+  return { subtasks: value.includes("subtasks"), assignees: value.includes("assignees") };
 }
 
 function parseChange(change: Record<string, unknown>, kind: string, id: string): ParsedChange {
@@ -177,17 +200,27 @@ export const STREAM_START: StreamKey = { t: 0, k: -1, i: "" };
 export type SyncCursor = { p: StreamKey; b: number; a: number; r: number | null };
 
 const CURSOR_PREFIX = "1.";
-
-export function encodeCursor(cursor: SyncCursor): string {
-  return CURSOR_PREFIX + Buffer.from(JSON.stringify([cursor.p.t, cursor.p.k, cursor.p.i, cursor.b, cursor.a, cursor.r])).toString("base64url");
+/** What a cursor ends with: the list of what the app knows, and nothing at all for one that names nothing. */
+function knownPart(knows: Knows) {
+  const names = SYNC_FEATURES.filter((name) => knows[name]);
+  return names.length ? [names] : [];
 }
 
-/** The cursor in `value`, or null when it isn't one of AI Multi's. */
-export function decodeCursor(value: string): SyncCursor | null {
+/** The cursor for an app that `knows` this much, which only it can go on from. */
+export function encodeCursor(cursor: SyncCursor, knows: Knows = KNOWS_NOTHING): string {
+  const parts = [cursor.p.t, cursor.p.k, cursor.p.i, cursor.b, cursor.a, cursor.r, ...knownPart(knows)];
+  return CURSOR_PREFIX + Buffer.from(JSON.stringify(parts)).toString("base64url");
+}
+
+/**
+ * The cursor in `value`, or null when it isn't one of AI Multi's, or was for an app that knew something else: a phone
+ * whose app was updated since has everything to read again, with what the old version didn't know.
+ */
+export function decodeCursor(value: string, knows: Knows = KNOWS_NOTHING): SyncCursor | null {
   if (!value.startsWith(CURSOR_PREFIX) || value.length > 500) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(value.slice(CURSOR_PREFIX.length), "base64url").toString("utf8"));
-    if (!Array.isArray(parsed) || parsed.length !== 6) return null;
+    if (!Array.isArray(parsed) || parsed.length < 6 || JSON.stringify(parsed.slice(6)) !== JSON.stringify(knownPart(knows))) return null;
     const [t, k, i, b, a, r] = parsed as unknown[];
     const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
     if (!isTime(t) || !Number.isInteger(k) || (k as number) < -1 || (k as number) > RECORDS || typeof i !== "string" || i.length > 100) return null;
@@ -258,8 +291,29 @@ export function mergeStreams<T>(sources: readonly (readonly StreamEntry<T>[])[],
 const text = (value: string | null | undefined) => (value ? value : null);
 const instant = (value: Date | null | undefined) => (value ? value.toISOString() : null);
 
-export function projectFields(row: { name: string; description: string | null; color: string | null; status: string; priority: string; createdAt: Date }): Fields {
-  return { name: text(row.name), description: text(row.description), color: text(row.color), status: row.status, priority: row.priority, createdAt: instant(row.createdAt) };
+/**
+ * A member's name as the phone gets it. AI Multi shows the email address of a member who joined without a name; the
+ * phone gets what is before its @, as chats show such a person (src/lib/direct-chats-core.ts).
+ */
+export function memberName(name: string) {
+  const withoutAddress = (word: string) => (word.indexOf("@") > 0 ? word.slice(0, word.indexOf("@")) : word);
+  return name.split(" ").map(withoutAddress).join(" ");
+}
+
+/** A project's fields, with its people for an app that knows assignees: read-only, in the order AI Multi lists them. */
+export function projectFields(
+  row: { name: string; description: string | null; color: string | null; status: string; priority: string; createdAt: Date },
+  members?: readonly SyncMember[],
+): Fields {
+  return {
+    name: text(row.name),
+    description: text(row.description),
+    color: text(row.color),
+    status: row.status,
+    priority: row.priority,
+    createdAt: instant(row.createdAt),
+    ...(members ? { members: members.map((member) => ({ id: member.id, name: memberName(member.name) })) } : {}),
+  };
 }
 
 export function labelFields(row: { name: string; color: string; projectId: string | null; createdAt: Date }): Fields {
@@ -267,8 +321,20 @@ export function labelFields(row: { name: string; color: string; projectId: strin
 }
 
 export function taskFields(
-  row: { title: string; description: string | null; status: string; completedAt: Date | null; priority: string; dueDate: Date | null; projectId: string | null; createdAt: Date },
+  row: {
+    title: string;
+    description: string | null;
+    status: string;
+    completedAt: Date | null;
+    priority: string;
+    dueDate: Date | null;
+    projectId: string | null;
+    createdAt: Date;
+    parentId?: string | null;
+    assigneeId?: string | null;
+  },
   labelIds: readonly string[],
+  knows: Knows = KNOWS_NOTHING,
 ): Fields {
   return {
     title: text(row.title),
@@ -280,6 +346,8 @@ export function taskFields(
     projectId: row.projectId,
     labelIds: [...labelIds].sort(),
     createdAt: instant(row.createdAt),
+    ...(knows.subtasks ? { parentId: row.parentId ?? null } : {}),
+    ...(knows.assignees ? { assigneeId: row.assigneeId ?? null } : {}),
   };
 }
 
@@ -333,9 +401,9 @@ export function itemSize(item: SyncItem) {
   return Buffer.byteLength(JSON.stringify(item));
 }
 
-/** A field's value as the phone holds it: text, null, or a set (compared in order). */
+/** A field's value as the phone holds it: text, null, or a set (compared in order), of members too. */
 function comparable(value: unknown): unknown {
-  if (Array.isArray(value)) return [...new Set(value.map(String))].sort();
+  if (Array.isArray(value)) return [...new Set(value.map((entry) => (isRecord(entry) ? JSON.stringify([entry.id, entry.name]) : String(entry))))].sort();
   if (value === undefined || value === null) return null;
   return typeof value === "string" ? value : String(value);
 }
@@ -351,6 +419,16 @@ export function savedDifferently(sent: Record<string, unknown>, saved: Fields): 
     if (JSON.stringify(comparable(value)) !== JSON.stringify(comparable(saved[field]))) different[field] = saved[field];
   }
   return different;
+}
+
+/**
+ * The same for an app that knows more than the first versions: every field its copy would have wrong once it puts what
+ * it sent on top of what it `had` (null for a new item). So it hears of what a change brings along too, such as the
+ * assignee and the labels a task leaves behind in its old project.
+ */
+export function changedWithIt(had: Fields | null, sent: Record<string, unknown>, saved: Fields): Fields {
+  const nothing = Object.fromEntries(Object.keys(saved).map((field) => [field, null]));
+  return savedDifferently({ ...nothing, ...had, ...sent }, saved);
 }
 
 /** When a new item was made: the phone's time for it, unless that is in the future or before AI Multi existed. */
@@ -474,6 +552,43 @@ export function taskValues(fields: Record<string, unknown>, current: TaskValues 
 export function taskLabelIds(sent: unknown, current: readonly string[], inScope: ReadonlySet<string>): string[] {
   const wanted = Array.isArray(sent) ? sent.filter((id): id is string => typeof id === "string") : current;
   return [...new Set(wanted)].filter((id) => inScope.has(id)).slice(0, LABELS_PER_TASK_MAX);
+}
+
+/** Why the person can't change a task they see only because they made it: they left its project, or it moved to one they aren't in. */
+export const NOT_IN_PROJECT = "You aren't in this task's project, so you can't change it.";
+
+/** The task a new one from the phone goes under, or null when it isn't a subtask. */
+export const sentParent = (fields: Record<string, unknown>) => (typeof fields.parentId === "string" && fields.parentId ? fields.parentId : null);
+
+/**
+ * Whether a new subtask can go under `parent`, by the web's rules (createTask in src/lib/task-writes.ts): a task the
+ * person sees, in a project they're in, that isn't a subtask itself. It can be in the trash, which takes a task without
+ * its subtasks. The subtask gets its parent's project, whatever the phone says.
+ */
+export function checkParent(parent: { projectId: string | null; parentId: string | null } | undefined, projects: ReadonlySet<string>): Refusal | null {
+  if (!parent) return { refused: "Its parent task isn't on AI Multi." };
+  if (parent.projectId && !projects.has(parent.projectId)) return { refused: NOT_IN_PROJECT };
+  return parent.parentId ? { refused: "Subtasks can't have their own subtasks." } : null;
+}
+
+/**
+ * Who has the task after a change, by the web's rules too: a member of the project it's in by then, or nobody.
+ * `members` has the project of each member the phone named. A task that moves loses its assignee unless the change
+ * names one, and an assignee from a project the person can't put the task in goes the way of that project.
+ */
+export function taskAssignee(
+  fields: Record<string, unknown>,
+  current: { projectId: string | null; assigneeId: string | null } | null,
+  projectId: string | null,
+  members: ReadonlyMap<string, string>,
+): { assigneeId: string | null } | Refusal {
+  const kept = current && current.projectId === projectId ? current.assigneeId : null;
+  if (!has(fields, "assigneeId") || (has(fields, "projectId") && (fields.projectId ?? null) !== projectId)) return { assigneeId: kept };
+  const sent = fields.assigneeId;
+  if (sent === null || sent === "") return { assigneeId: null };
+  if (!projectId) return { refused: "Only a task in a project can be assigned to someone." };
+  if (typeof sent !== "string" || members.get(sent) !== projectId) return { refused: "Only someone in the task's project can be assigned to it." };
+  return { assigneeId: sent };
 }
 
 export type NoteValues = { title: string; content: string | null };

@@ -102,6 +102,8 @@ export async function POST(req: Request, context: RouteContext) {
         : null;
       return { member, invitation };
     });
+    // Tasks can be assigned to them already, so the people in the project see them.
+    notifyLive({ projectIds: [projectId] });
 
     const email = invitation
       ? await sendInvitationEmail({

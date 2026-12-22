@@ -9,12 +9,15 @@ import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
 import { READ_ONLY_MESSAGE, type MobileCaller } from "@/lib/mobile/access";
 import { keepPushAddress } from "@/lib/mobile/push-server";
 import {
+  NOT_IN_PROJECT,
   RECORDS,
   SYNC_KINDS,
   SYNC_PAGE_BYTES,
   SYNC_PAGE_ITEMS,
   UNREADABLE,
+  changedWithIt,
   changesOwnerFields,
+  checkParent,
   createdAtFrom,
   decodeCursor,
   encodeCursor,
@@ -32,14 +35,17 @@ import {
   projectFields,
   projectValues,
   savedDifferently,
+  sentParent,
   startCursor,
   syncItem,
+  taskAssignee,
   taskFields,
   taskLabelIds,
   taskValues,
   trashedAt,
   versionOf,
   type Fields,
+  type Knows,
   type ParsedChange,
   type StreamEntry,
   type StreamKey,
@@ -48,10 +54,12 @@ import {
   type SyncCursor,
   type SyncItem,
   type SyncKind,
+  type SyncMember,
   type SyncRequest,
   type SyncResult,
   type SyncStatus,
 } from "@/lib/mobile/sync-core";
+import { notifyTasksAssigned } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
 import { deleteProjectChatAttachments } from "@/lib/project-chat-storage";
@@ -75,6 +83,8 @@ const PROJECT_SELECT = {
   updatedAt: true,
   userId: true,
 } satisfies Prisma.ProjectSelect;
+/** The people a project's tasks can be assigned to, in the order its page lists them, for apps that know assignees. */
+const MEMBERS_SELECT = { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, name: true } } satisfies Prisma.Project$membersArgs;
 const LABEL_SELECT = { id: true, name: true, color: true, projectId: true, userId: true, createdAt: true, updatedAt: true } satisfies Prisma.LabelSelect;
 const TASK_SELECT = {
   id: true,
@@ -91,6 +101,8 @@ const TASK_SELECT = {
   deletedById: true,
   userId: true,
   parentId: true,
+  assigneeId: true,
+  sectionId: true,
   labels: { select: { labelId: true } },
 } satisfies Prisma.TaskSelect;
 const NOTE_SELECT = {
@@ -122,7 +134,7 @@ const EVENT_SELECT = {
   projectId: true,
 } satisfies Prisma.EventSelect;
 
-type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof PROJECT_SELECT }>;
+type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof PROJECT_SELECT }> & { members?: SyncMember[] };
 type LabelRow = Prisma.LabelGetPayload<{ select: typeof LABEL_SELECT }>;
 type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }>;
 type NoteRow = Prisma.NoteGetPayload<{ select: typeof NOTE_SELECT }>;
@@ -130,14 +142,14 @@ type EventRow = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
 type Rows = { project: ProjectRow; label: LabelRow; task: TaskRow; note: NoteRow; event: EventRow };
 type AnyRow = Rows[SyncKind];
 
-/** Whom the request is for, and the projects they can open: their own and those they're a member of. */
-type View = { userId: string; projects: Set<string> };
+/** Whom the request is for, the projects they can open (their own and those they're a member of), and what their app knows. */
+type View = { userId: string; projects: Set<string>; knows: Knows };
 
-async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly string[]): Promise<Map<string, Rows[K]>> {
+async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly string[], knows: Knows): Promise<Map<string, Rows[K]>> {
   if (!ids.length) return new Map();
   const where = { id: { in: [...new Set(ids)] } };
   let rows: AnyRow[];
-  if (kind === "project") rows = await db.project.findMany({ where, select: PROJECT_SELECT });
+  if (kind === "project") rows = await db.project.findMany({ where, select: { ...PROJECT_SELECT, ...(knows.assignees ? { members: MEMBERS_SELECT } : {}) } });
   else if (kind === "label") rows = await db.label.findMany({ where, select: LABEL_SELECT });
   else if (kind === "task") rows = await db.task.findMany({ where, select: TASK_SELECT });
   else if (kind === "note") rows = await db.note.findMany({ where, select: NOTE_SELECT });
@@ -145,10 +157,11 @@ async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly strin
   return new Map(rows.map((row) => [row.id, row as Rows[K]]));
 }
 
-function fieldsOf(kind: SyncKind, row: AnyRow): Fields {
-  if (kind === "project") return projectFields(row as ProjectRow);
+function fieldsOf(kind: SyncKind, row: AnyRow, knows: Knows): Fields {
+  // A project the phone just made has no members yet.
+  if (kind === "project") return projectFields(row as ProjectRow, knows.assignees ? ((row as ProjectRow).members ?? []) : undefined);
   if (kind === "label") return labelFields(row as LabelRow);
-  if (kind === "task") return taskFields(row as TaskRow, (row as TaskRow).labels.map((label) => label.labelId));
+  if (kind === "task") return taskFields(row as TaskRow, (row as TaskRow).labels.map((label) => label.labelId), knows);
   if (kind === "note") return noteFields(row as NoteRow);
   return eventFields(row as EventRow);
 }
@@ -162,8 +175,8 @@ function canSee(kind: SyncKind, row: AnyRow, view: View) {
     const label = row as LabelRow;
     return label.projectId ? view.projects.has(label.projectId) : label.userId === view.userId;
   }
-  // A subtask doesn't sync.
-  if (kind === "task" && (row as TaskRow).parentId) return false;
+  // A subtask syncs only with an app that knows them.
+  if (kind === "task" && (row as TaskRow).parentId && !view.knows.subtasks) return false;
   const item = row as TaskRow | NoteRow | EventRow;
   return item.userId === view.userId || (item.projectId !== null && view.projects.has(item.projectId));
 }
@@ -172,7 +185,7 @@ function canSee(kind: SyncKind, row: AnyRow, view: View) {
 function itemOf(kind: SyncKind, id: string, row: AnyRow | undefined, view: View, changedAt?: Date): SyncItem {
   if (!row || !canSee(kind, row, view)) return syncItem(kind, id, null, changedAt ?? row?.updatedAt ?? new Date(), null);
   const updatedAt = changedAt && changedAt > row.updatedAt ? changedAt : row.updatedAt;
-  return syncItem(kind, id, fieldsOf(kind, row), updatedAt, deletedAtOf(row));
+  return syncItem(kind, id, fieldsOf(kind, row, view.knows), updatedAt, deletedAtOf(row));
 }
 
 /** Runs `work` on every value, a few at a time, so one sync doesn't take all of the database's connections. */
@@ -183,7 +196,8 @@ async function inChunks<T>(values: readonly T[], work: (value: T) => Promise<voi
 const sameTime = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
 
-type Pending = { index: number; change: SyncChange };
+/** A change waiting for its result. `had` is the item at the version the phone changed. */
+type Pending = { index: number; change: SyncChange; had?: AnyRow };
 
 /** Saves one request's changes. Each change gets its own result; one AI Multi can't have doesn't stop the others. */
 class ChangeWriter {
@@ -192,8 +206,14 @@ class ChangeWriter {
   readonly saved = new Map<string, string>();
   readonly feeds = { userIds: new Set<string>(), projectIds: new Set<string>() };
   readonly live = { userIds: new Set<string>(), projectIds: new Set<string>() };
+  /** The tasks that got someone new to do them, who hears of it. */
+  readonly assigned: string[] = [];
+  /** The project each task this request moved is in now. Its subtasks went with it. */
+  private readonly moved = new Map<string, string | null>();
   /** The labels the person sees, kept up to date as this request changes them; loaded when needed. */
   private labels: Map<string, LabelRow> | null = null;
+  /** Whether the app knows more than the first versions, which get the answers they always got. */
+  private readonly knowsMore: boolean;
 
   constructor(
     private readonly db: Db,
@@ -203,6 +223,7 @@ class ChangeWriter {
     count: number,
   ) {
     this.results = new Array<SyncResult>(count);
+    this.knowsMore = view.knows.subtasks || view.knows.assignees;
   }
 
   async apply(parsed: readonly ParsedChange[]) {
@@ -245,10 +266,11 @@ class ChangeWriter {
 
   private savedAs(entry: Pending, row: AnyRow) {
     const { kind, id, fields: sent } = entry.change;
-    const fields = fieldsOf(kind, row);
+    const { knows } = this.view;
+    const fields = fieldsOf(kind, row, knows);
     const version = versionOf(fields, deletedAtOf(row));
     this.saved.set(`${kind}:${id}`, version);
-    const different = savedDifferently(sent, fields);
+    const different = this.knowsMore ? changedWithIt(entry.had ? fieldsOf(kind, entry.had, knows) : null, sent, fields) : savedDifferently(sent, fields);
     this.answer(entry, "saved", { version, ...(Object.keys(different).length ? { fields: different } : {}) });
   }
 
@@ -284,7 +306,7 @@ class ChangeWriter {
       }
       const item = itemOf(kind, change.id, row, this.view);
       if (change.version !== item.version) this.answer(entry, "conflict", { item });
-      else updates.push({ entry, row });
+      else updates.push({ entry: { ...entry, had: entry.had ?? row }, row });
     }
     return { creates, updates };
   }
@@ -292,7 +314,7 @@ class ChangeWriter {
   /** Answers a change whose write found the item changed (or made) by someone else meanwhile. */
   private async lost(entry: Pending) {
     const { kind, id } = entry.change;
-    const row = (await loadRows(this.db, kind, [id])).get(id);
+    const row = (await loadRows(this.db, kind, [id], this.view.knows)).get(id);
     if (row && canSee(kind, row, this.view)) this.answer(entry, "conflict", { item: itemOf(kind, id, row, this.view) });
     else if (row && entry.change.version === null) this.answer(entry, "refused", { reason: UNREADABLE });
     else this.answer(entry, "gone");
@@ -300,7 +322,7 @@ class ChangeWriter {
 
   /** Answers the changes that were saved, from their rows as they are now. */
   private async reread(kind: SyncKind, entries: readonly Pending[]) {
-    const rows = await loadRows(this.db, kind, entries.map((entry) => entry.change.id));
+    const rows = await loadRows(this.db, kind, entries.map((entry) => entry.change.id), this.view.knows);
     for (const entry of entries) {
       const row = rows.get(entry.change.id);
       if (row) this.savedAs(entry, row);
@@ -312,7 +334,7 @@ class ChangeWriter {
 
   private async projects(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id));
+    const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id), this.view.knows);
     const { creates, updates } = this.sort("project", pending, rows, false);
 
     const made: { entry: Pending; data: Prisma.ProjectCreateManyInput }[] = [];
@@ -417,7 +439,7 @@ class ChangeWriter {
   private async labelChanges(pending: readonly Pending[]) {
     const labels = await this.visibleLabels();
     const ids = pending.map((entry) => entry.change.id);
-    const others = await loadRows(this.db, "label", ids.filter((id) => !labels.has(id)));
+    const others = await loadRows(this.db, "label", ids.filter((id) => !labels.has(id)), this.view.knows);
     const rows = new Map<string, LabelRow>(ids.flatMap((id) => {
       const row = labels.get(id) ?? others.get(id);
       return row ? [[id, row] as const] : [];
@@ -532,17 +554,66 @@ class ChangeWriter {
   // ---- Tasks
 
   private async tasks(pending: readonly Pending[]) {
-    const { userId } = this.view;
-    const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id));
+    const { knows } = this.view;
+    const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id), knows);
+    // The parent a change's task has, or is to go under.
+    const parentOf = ({ change }: Pending) => {
+      const row = rows.get(change.id);
+      return row ? row.parentId : sentParent(change.fields);
+    };
+    const subtasks = knows.subtasks ? pending.filter(parentOf) : [];
+    await this.saveTasks(knows.subtasks ? pending.filter((entry) => !parentOf(entry)) : pending, rows);
+    if (!subtasks.length) return;
+    // Subtasks follow, whatever the order the phone sent them in: a new one needs its parent, which can be new too, and
+    // the project its parent is in by now.
+    const parents = await loadRows(this.db, "task", subtasks.map((entry) => parentOf(entry)!), knows);
+    const after = await loadRows(this.db, "task", subtasks.map((entry) => entry.change.id), knows);
+    await this.saveTasks(subtasks.map((entry) => this.afterMove(entry, rows.get(entry.change.id), after.get(entry.change.id))), after, parents);
+  }
+
+  /**
+   * A change to a subtask whose parent this request moved. The phone made it to the subtask from before the move
+   * (`had`), so it goes on from the subtask as the move left it (`row`), unless someone else changed that as well.
+   */
+  private afterMove(entry: Pending, had: TaskRow | undefined, row: TaskRow | undefined): Pending {
+    const projectId = had?.parentId ? this.moved.get(had.parentId) : undefined;
+    if (!had || !row || projectId === undefined) return entry;
+    const version = (task: TaskRow) => versionOf(fieldsOf("task", task, this.view.knows), task.deletedAt);
+    const taken = { ...had, projectId, assigneeId: null, labels: [] };
+    if (entry.change.version !== version(had) || version(row) !== version(taken)) return entry;
+    return { ...entry, change: { ...entry.change, version: version(row) }, had };
+  }
+
+  /** The project of each member the changes name as an assignee. */
+  private async namedMembers(pending: readonly Pending[]) {
+    const ids = this.view.knows.assignees ? pending.flatMap(({ change }) => (typeof change.fields.assigneeId === "string" ? [change.fields.assigneeId] : [])) : [];
+    const rows = ids.length ? await this.db.projectMember.findMany({ where: { id: { in: ids } }, select: { id: true, projectId: true } }) : [];
+    return new Map(rows.map((row) => [row.id, row.projectId]));
+  }
+
+  /** Saves new tasks and changes to others. The `parents` of new subtasks are there when those are among them. */
+  private async saveTasks(pending: readonly Pending[], rows: Map<string, TaskRow>, parents = new Map<string, TaskRow>()) {
+    const { userId, knows } = this.view;
     const { creates, updates } = this.sort("task", pending, rows, true);
     const labels = await this.visibleLabels();
+    const members = await this.namedMembers(pending);
 
     const made: { entry: Pending; data: Prisma.TaskCreateManyInput; labelIds: string[] }[] = [];
     for (const entry of creates) {
       const { fields, deletedAt } = entry.change;
-      const values = taskValues(fields, null, this.view.projects, this.now);
+      const parentId = knows.subtasks ? sentParent(fields) : null;
+      const parent = parentId ? parents.get(parentId) : undefined;
+      const refusal = parentId ? checkParent(parent && canSee("task", parent, this.view) ? parent : undefined, this.view.projects) : null;
+      const values = refusal ?? taskValues(fields, null, this.view.projects, this.now);
       if (isRefusal(values)) {
         this.answer(entry, "refused", { reason: values.refused });
+        continue;
+      }
+      // A subtask goes in its parent's project and section, as on the web.
+      if (parent) values.projectId = parent.projectId;
+      const assignee = knows.assignees ? taskAssignee(fields, null, values.projectId, members) : { assigneeId: null };
+      if (isRefusal(assignee)) {
+        this.answer(entry, "refused", { reason: assignee.refused });
         continue;
       }
       const labelIds = taskLabelIds(fields.labelIds, [], this.labelIdsFor(labels, values.projectId, userId));
@@ -550,7 +621,17 @@ class ChangeWriter {
       made.push({
         entry,
         labelIds,
-        data: { id: entry.change.id, ...values, userId, deletedAt: trashed, deletedById: trashed ? userId : null, createdAt: createdAtFrom(fields, this.now) },
+        data: {
+          id: entry.change.id,
+          ...values,
+          ...assignee,
+          parentId,
+          sectionId: parent?.sectionId ?? null,
+          userId,
+          deletedAt: trashed,
+          deletedById: trashed ? userId : null,
+          createdAt: createdAtFrom(fields, this.now),
+        },
       });
     }
     if (made.length) {
@@ -565,7 +646,10 @@ class ChangeWriter {
           data: mine.map(({ entry }) => ({ taskId: entry.change.id, actorId: userId, via: this.caller.actor.via ?? null, kind: "CREATED" as const })),
         });
       }
-      for (const { data } of mine) this.touch([userId], [data.projectId ?? null]);
+      for (const { data } of mine) {
+        this.touch([userId], [data.projectId ?? null]);
+        if (data.assigneeId) this.assigned.push(data.id!);
+      }
       for (const { entry } of made) if (!created.has(entry.change.id)) await this.lost(entry);
       await this.reread("task", mine.map(({ entry }) => entry));
     }
@@ -574,6 +658,12 @@ class ChangeWriter {
     const plans: Plan[] = [];
     for (const { entry, row } of updates) {
       const { fields, deletedAt } = entry.change;
+      // As on the web, where a task in a project the person left is only for them to see. The first versions may still
+      // change one, as before.
+      if (this.knowsMore && row.projectId && !this.view.projects.has(row.projectId)) {
+        this.answer(entry, "refused", { reason: NOT_IN_PROJECT });
+        continue;
+      }
       const current = {
         title: row.title,
         description: row.description,
@@ -583,12 +673,20 @@ class ChangeWriter {
         dueDate: row.dueDate,
         projectId: row.projectId,
       };
-      const values = taskValues(fields, current, this.view.projects, this.now);
+      // A subtask stays in its parent's project: only moving its parent moves it.
+      const values = taskValues(row.parentId ? { ...fields, projectId: row.projectId } : fields, current, this.view.projects, this.now);
       if (isRefusal(values)) {
         this.answer(entry, "refused", { reason: values.refused });
         continue;
       }
       const moved = values.projectId !== row.projectId;
+      // Its assignee and section were the old project's, as when the task's page moves it (task-writes.ts).
+      const assignee = knows.assignees ? taskAssignee(fields, row, values.projectId, members) : { assigneeId: moved ? null : row.assigneeId };
+      if (isRefusal(assignee)) {
+        this.answer(entry, "refused", { reason: assignee.refused });
+        continue;
+      }
+      const reassigned = assignee.assigneeId !== row.assigneeId;
       const currentLabels = row.labels.map((label) => label.labelId);
       const labelIds = taskLabelIds(Object.hasOwn(fields, "labelIds") ? fields.labelIds : undefined, currentLabels, this.labelIdsFor(labels, values.projectId, row.userId));
       const trashed = deletedAt ? (row.deletedAt ?? trashedAt(deletedAt, this.now)) : null;
@@ -601,6 +699,7 @@ class ChangeWriter {
         values.priority === current.priority &&
         sameTime(values.dueDate, current.dueDate) &&
         !moved &&
+        !reassigned &&
         !labelsChanged &&
         sameTime(trashed, row.deletedAt);
       if (same) {
@@ -617,8 +716,8 @@ class ChangeWriter {
           ...values,
           deletedAt: trashed,
           deletedById: trashed ? (row.deletedAt ? row.deletedById : userId) : null,
-          // Its assignee and section were the old project's, as when the task's page moves it (task-writes.ts).
-          ...(moved ? { assigneeId: null, sectionId: null } : {}),
+          ...(reassigned ? assignee : {}),
+          ...(moved ? { sectionId: null } : {}),
         },
       });
     }
@@ -634,6 +733,7 @@ class ChangeWriter {
       if (plan.moved) {
         // Its subtasks go with it, without what belonged to the old project.
         const projectId = data.projectId as string | null;
+        this.moved.set(row.id, projectId);
         await this.db.task.updateMany({ where: { parentId: row.id }, data: { projectId, assigneeId: null, sectionId: null } });
         const subtasks = await this.db.task.findMany({ where: { parentId: row.id }, select: { id: true } });
         if (subtasks.length) await dropLabelsOutsideScope(subtasks.map((subtask) => subtask.id), labelScopeFor({ projectId, userId: row.userId }), this.db);
@@ -643,6 +743,7 @@ class ChangeWriter {
         if (labelIds.length) await this.db.taskLabel.createMany({ data: labelIds.map((labelId) => ({ taskId: row.id, labelId })), skipDuplicates: true });
       }
       this.touch([row.userId], [row.projectId, (data.projectId as string | null) ?? null]);
+      if (data.assigneeId) this.assigned.push(row.id);
       written.push(plan);
     });
     const writtenIds = new Set(written.map(({ row }) => row.id));
@@ -654,7 +755,7 @@ class ChangeWriter {
 
   private async notes(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id));
+    const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id), this.view.knows);
     const { creates, updates } = this.sort("note", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.NoteCreateManyInput }[] = [];
@@ -688,7 +789,7 @@ class ChangeWriter {
 
   private async events(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id));
+    const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id), this.view.knows);
     const { creates, updates } = this.sort("event", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.EventCreateManyInput }[] = [];
@@ -757,8 +858,16 @@ function recordsAfter(p: StreamKey): Prisma.SyncRecordWhereInput {
   return { OR: [{ at: { gt: t } }, { at: t, id: { gt: BigInt(p.i) } }] };
 }
 
-type Entry = { kind: string; id: string; at: Date };
+type Entry = { kind: SyncKind; id: string; at: Date };
 type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
+
+/** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742) too, if it does. */
+function recordKinds(knows: Knows): Map<string, SyncKind> {
+  const kinds = new Map<string, SyncKind>(SYNC_KINDS.map((kind) => [kind, kind]));
+  if (knows.subtasks) kinds.set("subtask", "task");
+  if (knows.assignees) kinds.set("assignee", "task").set("members", "project");
+  return kinds;
+}
 
 /**
  * The next page after the cursor: the rows of each kind by their updatedAt and the database's records by their
@@ -767,6 +876,8 @@ type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
  */
 async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<string, string>): Promise<Page> {
   const { p } = cursor;
+  const { knows } = view;
+  const kinds = recordKinds(knows);
   const projectIds = [...view.projects];
   const mine = { OR: [{ userId: view.userId }, { projectId: { in: projectIds } }] };
   const take = SYNC_PAGE_ITEMS + 1;
@@ -780,11 +891,11 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
       orderBy: order,
       take,
     }),
-    db.task.findMany({ where: { parentId: null, AND: [mine, rowsAfter(2, p)] }, select, orderBy: order, take }),
+    db.task.findMany({ where: { ...(knows.subtasks ? {} : { parentId: null }), AND: [mine, rowsAfter(2, p)] }, select, orderBy: order, take }),
     db.note.findMany({ where: { AND: [mine, rowsAfter(3, p)] }, select, orderBy: order, take }),
     db.event.findMany({ where: { AND: [mine, rowsAfter(4, p)] }, select, orderBy: order, take }),
     db.syncRecord.findMany({
-      where: { kind: { not: "access" }, at: { gte: new Date(cursor.b) }, AND: [mine, recordsAfter(p)] },
+      where: { kind: { in: [...kinds.keys()] }, at: { gte: new Date(cursor.b) }, AND: [mine, recordsAfter(p)] },
       select: { id: true, kind: true, itemId: true, at: true },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       take,
@@ -799,14 +910,16 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
       rowEntries("task", tasks),
       rowEntries("note", notes),
       rowEntries("event", events),
-      records.map((record) => ({ key: { t: record.at.getTime(), k: RECORDS, i: record.id.toString() }, value: { kind: record.kind, id: record.itemId, at: record.at } })),
+      records.map((record) => ({
+        key: { t: record.at.getTime(), k: RECORDS, i: record.id.toString() },
+        value: { kind: kinds.get(record.kind)!, id: record.itemId, at: record.at },
+      })),
     ],
     SYNC_PAGE_ITEMS,
   );
 
-  const known = (kind: string): kind is SyncKind => (SYNC_KINDS as readonly string[]).includes(kind);
   const loaded = await Promise.all(
-    SYNC_KINDS.map((kind) => loadRows(db, kind, entries.filter((entry) => entry.value.kind === kind).map((entry) => entry.value.id))),
+    SYNC_KINDS.map((kind) => loadRows(db, kind, entries.filter((entry) => entry.value.kind === kind).map((entry) => entry.value.id), knows)),
   );
   const rows = new Map(SYNC_KINDS.map((kind, index) => [kind, loaded[index] as Map<string, AnyRow>]));
 
@@ -816,22 +929,20 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
   let cut = false;
   for (const entry of entries) {
     const { kind, id, at } = entry.value;
-    if (known(kind)) {
-      const key = `${kind}:${id}`;
-      const item = items.get(key);
-      if (item) {
-        // Changed again later in the page, such as its labels: the phone compares changes by this time.
-        if (at.getTime() > Date.parse(item.updatedAt)) item.updatedAt = at.toISOString();
-      } else {
-        const next = itemOf(kind, id, rows.get(kind)?.get(id), view, at);
-        const size = itemSize(next);
-        if (items.size > 0 && bytes + size > SYNC_PAGE_BYTES) {
-          cut = true;
-          break;
-        }
-        bytes += size;
-        items.set(key, next);
+    const key = `${kind}:${id}`;
+    const item = items.get(key);
+    if (item) {
+      // Changed again later in the page, such as its labels: the phone compares changes by this time.
+      if (at.getTime() > Date.parse(item.updatedAt)) item.updatedAt = at.toISOString();
+    } else {
+      const next = itemOf(kind, id, rows.get(kind)?.get(id), view, at);
+      const size = itemSize(next);
+      if (items.size > 0 && bytes + size > SYNC_PAGE_BYTES) {
+        cut = true;
+        break;
       }
+      bytes += size;
+      items.set(key, next);
     }
     last = entry.key;
   }
@@ -842,7 +953,8 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
       return version === undefined || (item.fields ? item.version !== version : version !== DELETED_VERSION);
     })
     .map(([, item]) => item)
-    .sort((a, b) => SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind));
+    // A page's subtasks come after its other tasks, so a parent on the same page is always there first.
+    .sort((a, b) => SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind) || Number(Boolean(a.fields?.parentId)) - Number(Boolean(b.fields?.parentId)));
   return { items: answer, last, more: more || cut };
 }
 
@@ -851,8 +963,9 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
 
 export type SyncScope = { userIds: string[]; projectIds: string[] };
 
+/** `assigned`: the tasks the phone gave to someone, for `notifyAssigned`. */
 export type SyncOutcome =
-  | { ok: true; answer: SyncAnswer; feeds: SyncScope; live: SyncScope }
+  | { ok: true; answer: SyncAnswer; feeds: SyncScope; live: SyncScope; assigned: string[] }
   | { ok: false; status: 409; error: "other_account" }
   | { ok: false; status: 410; error: "cursor_expired" };
 
@@ -860,8 +973,9 @@ const EXPIRED = { ok: false, status: 410, error: "cursor_expired" } as const;
 
 /**
  * One sync: the phone's changes, then the next page of what changed since its cursor. Answers 409 when the phone
- * synced another account before, and 410 when the cursor can't say what changed since: it's too old, or what the
- * person can open changed (they joined or left a project, or one was deleted), so the phone reads everything again.
+ * synced another account before, and 410 when the cursor can't say what changed since: it's too old, what the person
+ * can open changed (they joined or left a project, or one was deleted), or the app knows more than when it got the
+ * cursor (#742), so the phone reads everything again.
  */
 export async function runSync({
   db = prisma,
@@ -879,7 +993,7 @@ export async function runSync({
 
   let cursor: SyncCursor | null = null;
   if (request.cursor !== null) {
-    cursor = decodeCursor(request.cursor);
+    cursor = decodeCursor(request.cursor, request.knows);
     if (!cursor || isCursorExpired(cursor, now.getTime())) return EXPIRED;
   }
   // Read before the projects: a change of access that the list below doesn't show yet makes the next request a 410.
@@ -890,7 +1004,7 @@ export async function runSync({
   const from = cursor ?? startCursor(now.getTime(), accessTimes.length);
 
   const projects = await db.project.findMany({ where: projectAccessWhere(userId), select: { id: true } });
-  const view: View = { userId, projects: new Set(projects.map((project) => project.id)) };
+  const view: View = { userId, projects: new Set(projects.map((project) => project.id)), knows: request.knows };
 
   const writer = new ChangeWriter(db, caller, view, now, request.changes.length);
   if (request.changes.length) await writer.apply(request.changes);
@@ -905,11 +1019,21 @@ export async function runSync({
       time: now.toISOString(),
       results: writer.results,
       items: page.items,
-      cursor: encodeCursor(cursorAfter),
+      cursor: encodeCursor(cursorAfter, request.knows),
       more: page.more,
       push,
     },
     feeds: { userIds: [...writer.feeds.userIds], projectIds: [...writer.feeds.projectIds] },
     live: { userIds: [...writer.live.userIds], projectIds: [...writer.live.projectIds] },
+    assigned: writer.assigned,
   };
+}
+
+/** Tells the people a sync gave tasks to, in their inbox, as when they're assigned on the web (SMART-08). */
+export async function notifyAssigned(taskIds: readonly string[], actor: MobileCaller["actor"], db: Db = prisma) {
+  const tasks = await db.task.findMany({
+    where: { id: { in: [...taskIds] }, deletedAt: null },
+    select: { id: true, title: true, assigneeId: true, project: { select: { name: true } } },
+  });
+  await notifyTasksAssigned({ tasks, actor });
 }
