@@ -52,3 +52,12 @@ export function isMobileAppConnection(app: { name: string; address: string | nul
   const named = app.name === MOBILE_APP_NAME || FORMER_MOBILE_APP_NAMES.includes(app.name);
   return named && app.address !== null && MOBILE_APP_IDS.includes(app.address);
 }
+
+/**
+ * The grants `isMobileAppConnection` recognizes, as a filter on McpGrant: whether someone has the app
+ * connected, so their open pages listen for what it changes (#744). Never for what a request may do.
+ */
+export const MOBILE_APP_GRANTS = {
+  clientName: { in: [MOBILE_APP_NAME, ...FORMER_MOBILE_APP_NAMES] },
+  clientAddress: { in: [...MOBILE_APP_IDS] },
+};

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { hasTeammates, liveAudienceWhere, liveNotifyUrl, liveSocketUrl, mergeLiveScopes, notifyGroups, realtimeSettings } from "./realtime-core";
+import { hearsLive, liveAudienceWhere, liveNotifyUrl, liveSocketUrl, mergeLiveScopes, notifyGroups, realtimeSettings } from "./realtime-core";
 import { NOTIFY_MAX_PEOPLE } from "./realtime-protocol";
 
 const SECRET = "e2e-realtime-secret-not-a-real-secret-0123";
@@ -46,11 +46,14 @@ test("changes made together are told once", () => {
   assert.deepEqual(mergeLiveScopes([]), { userIds: [], projectIds: [] });
 });
 
-test("a change that concerns only one person isn't sent; bigger audiences are split", () => {
+test("a change that concerns only one person is sent only from their phone; bigger audiences are split", () => {
   assert.deepEqual(notifyGroups([]), []);
-  assert.deepEqual(notifyGroups(["u1"]), []);
+  assert.deepEqual(notifyGroups(["u1"]), [], "made on a page, which shows it already");
   assert.deepEqual(notifyGroups(["u1", "u1"]), []);
+  assert.deepEqual(notifyGroups(["u1", "u1"], { fromPhone: true }), [["u1"]], "no page of theirs shows it yet");
+  assert.deepEqual(notifyGroups([], { fromPhone: true }), []);
   assert.deepEqual(notifyGroups(["u1", "u2"]), [["u1", "u2"]]);
+  assert.deepEqual(notifyGroups(["u1", "u2"], { fromPhone: true }), [["u1", "u2"]], "a shared project, as from a page");
   const many = Array.from({ length: NOTIFY_MAX_PEOPLE * 2 + 1 }, (_, index) => `u${index}`);
   assert.deepEqual(
     notifyGroups(many).map((group) => group.length),
@@ -58,12 +61,15 @@ test("a change that concerns only one person isn't sent; bigger audiences are sp
   );
 });
 
-test("someone has teammates when they share a project with anyone", () => {
-  assert.equal(hasTeammates("me", []), false);
-  assert.equal(hasTeammates("me", [{ userId: "me", members: [] }]), false, "a project of their own");
-  assert.equal(hasTeammates("me", [{ userId: "me", members: [{ userId: "me" }, { userId: null }] }]), false, "a member row of their own, and an invitation");
-  assert.equal(hasTeammates("me", [{ userId: "me", members: [{ userId: "me" }, { userId: "you" }] }]), true);
-  assert.equal(hasTeammates("me", [{ userId: "owner", members: [{ userId: "me" }] }]), true, "someone else's project");
+test("someone's tabs connect when they share a project with anyone, or have the Android app connected", () => {
+  const withoutPhone = (projects: Parameters<typeof hearsLive>[1]["projects"]) => hearsLive("me", { projects, hasPhone: false });
+  assert.equal(withoutPhone([]), false);
+  assert.equal(withoutPhone([{ userId: "me", members: [] }]), false, "a project of their own");
+  assert.equal(withoutPhone([{ userId: "me", members: [{ userId: "me" }, { userId: null }] }]), false, "a member row of their own, and an invitation");
+  assert.equal(withoutPhone([{ userId: "me", members: [{ userId: "me" }, { userId: "you" }] }]), true);
+  assert.equal(withoutPhone([{ userId: "owner", members: [{ userId: "me" }] }]), true, "someone else's project");
+  assert.equal(hearsLive("me", { projects: [], hasPhone: true }), true, "nobody else, but a phone");
+  assert.equal(hearsLive("me", { projects: [{ userId: "owner", members: [{ userId: "me" }] }], hasPhone: true }), true);
 });
 
 // Every API route that changes what a teammate can see sends a live hint (notifyLive, or the follow-ups of the
@@ -91,4 +97,19 @@ test("every API route that changes what teammates see sends a live hint", () => 
   }
   assert.deepEqual(missing, [], "Call notifyLive after the change (or runFollowUps with the write's follow-up), or list the route in NO_LIVE_HINTS with the reason.");
   for (const route of Object.keys(NO_LIVE_HINTS)) assert.ok(existsSync(path.join(root, route)), `${route} no longer exists`);
+});
+
+test("every route of the Android app that sends a live hint says that the change came from a phone", () => {
+  const root = path.join(process.cwd(), "src/app/api/mobile");
+  const hints: string[] = [];
+  const missing: string[] = [];
+  for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith("route.ts")) continue;
+    const source = readFileSync(path.join(root, file), "utf8");
+    if (!/\b(?:notifyLive|runFollowUps|appliedProposal)\(/.test(source)) continue;
+    hints.push(file.replaceAll("\\", "/"));
+    if (!/\b(?:phone|fromPhone): /.test(source)) missing.push(file.replaceAll("\\", "/"));
+  }
+  assert.deepEqual(hints.sort(), ["agent/proposals/[id]/apply/route.ts", "sync/route.ts"]);
+  assert.deepEqual(missing, [], "Without it, a change that only the person sees never reaches their own open pages (#744).");
 });

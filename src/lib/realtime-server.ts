@@ -33,11 +33,11 @@ async function requestTab() {
   }
 }
 
-async function send(people: string[], hint: LiveHint) {
+async function send(people: string[], hint: LiveHint, fromPhone: boolean) {
   const settings = realtimeSettings(process.env);
   if (!settings) return;
   await Promise.all(
-    notifyGroups(people).map(async (to) => {
+    notifyGroups(people, { fromPhone }).map(async (to) => {
       const body = JSON.stringify({ to, hint });
       try {
         const response = await fetch(liveNotifyUrl(settings.url), {
@@ -59,8 +59,11 @@ async function send(people: string[], hint: LiveHint) {
  * people named, and the owner and members of the projects named, as they are then), except the tab that made it,
  * so they refetch what they show. A "change" also tells their Android phones to sync (#689), except the one that
  * made it (`phone`, its connection), so name the person whose item changed even when nobody else sees it. Tabs
- * hear nothing while live updates are off, or when the change concerns one person only; phones nothing while push
- * messages are off. For route handlers and server actions.
+ * hear nothing while live updates are off, phones nothing while push messages are off. For route handlers and
+ * server actions.
+ *
+ * A change that concerns one person only reaches their tabs when they made it on their phone (#744): one it synced
+ * (`phone`), or one that AI Multi made for them there and the phone has yet to sync itself (`fromPhone`).
  *
  * A change the request only set off, as a sync with GitHub does (#283), isn't on the tab that sent it either:
  * `everyTab` tells that one too. `phones: false` is for a change phones don't show.
@@ -69,7 +72,12 @@ export function notifyLive(
   scope: LiveScope,
   kind: LiveHint["kind"] = "change",
   details: Pick<LiveHint, "projectId" | "users"> = {},
-  { phone, everyTab = false, phones: tellPhones = true }: { phone?: string; everyTab?: boolean; phones?: boolean } = {},
+  {
+    phone,
+    fromPhone = phone !== undefined,
+    everyTab = false,
+    phones: tellPhones = true,
+  }: { phone?: string; fromPhone?: boolean; everyTab?: boolean; phones?: boolean } = {},
 ) {
   const tabs = realtimeSettings(process.env) !== null;
   // Phones sync what pages show, not chats.
@@ -82,7 +90,7 @@ export function notifyLive(
       const people = (await prisma.user.findMany({ where, select: { id: true } })).map(({ id }) => id);
       if (tabs) {
         const hint = readHint({ kind, ...details, from: everyTab ? undefined : await requestTab() }) ?? readHint({ kind, ...details });
-        if (hint) await send(people, hint);
+        if (hint) await send(people, hint, fromPhone);
       }
       if (phones) await notifyPhones(people, { except: phone });
     } catch (error) {

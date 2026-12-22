@@ -241,7 +241,8 @@ export default function PrivacyPage() {
             the app and counts visits (Web Analytics); Neon holds the database; Cloudflare R2 stores the files in project chats, those on notes and tasks while they wait for
             people&apos;s browsers, the calendar copies behind calendar links, and database backups;
             Cloudflare Workers keeps a connection to your open pages so they show a teammate&apos;s changes within seconds,
-            passing on only which kind of thing changed and the IDs of the project and people concerned, never its content; Google sends email
+            and those you make on your phone, passing on only which kind of thing changed and the IDs of the project and people
+            concerned, never its content; Google sends email
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
             repositories that projects link or connect (AI Multi tells it only which one); and your browser&apos;s push service delivers
             the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI Multi for

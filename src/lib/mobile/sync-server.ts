@@ -376,6 +376,8 @@ class ChangeWriter {
           continue;
         }
         this.view.projects.add(row.id);
+        // Nobody else is in it yet: only the person's own open pages (#744) and other phones show it.
+        this.touch([userId], [], false);
         this.savedAs(entry, row);
       }
     }

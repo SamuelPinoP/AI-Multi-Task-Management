@@ -1320,7 +1320,7 @@ export function AppShell({
   // One question first, the counts with their stamp: while nothing changed, that small answer is all a return
   // costs, rather than drawing the page again and every refetch, many times a day for a tab left open (#685).
   // The pages that show every account's data always refresh, which the reader's stamp can't tell.
-  // A live hint (#496) asks the same question, as soon as a teammate changes something.
+  // A live hint (#496) asks the same question, as soon as a teammate changes something, or the reader does on their phone.
   const pageStale = useRef(false);
   const askedAt = useRef(0);
   const refreshIfChanged = useCallback(
@@ -1360,8 +1360,9 @@ export function AppShell({
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
   // (what kind of thing changed, never its text), and the tabs it reaches ask the question above. A message in a
   // chat updates only the counts on pages that show no chat; the page itself refreshes when it's come back to.
+  // With the Android app connected, what the reader changes on their phone shows here the same way (#744).
   const userId = currentUser?.id ?? null;
-  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hasTeammates);
+  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hearsLive);
   useEffect(() => {
     if (!liveOn || !userId) return;
     return startLiveUpdates(userId);

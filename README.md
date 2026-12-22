@@ -1039,20 +1039,22 @@ tests, stores the copies in the system's temporary folder.
 
 When someone changes a task, a message or anything else in a shared project,
 the other members with the app open see it within a few seconds, without
-reloading, and a quiet open tab makes no requests (#496). The server pushes a
-small hint through a Cloudflare Worker (`realtime/`), and the pages it reaches
-ask the app what changed.
+reloading, and a quiet open tab makes no requests (#496). What someone changes
+on their phone shows on their own open pages the same way, even when nobody
+else can see it (#744). The server pushes a small hint through a Cloudflare
+Worker (`realtime/`), and the pages it reaches ask the app what changed.
 
 - **After a change**, the route calls `notifyLive` (`src/lib/realtime-server.ts`),
   most through the write's follow-up (`runFollowUps`). After the response
   (`after()`), it names the people concerned (a project's owner and members, or
   a direct chat's two people) and sends the Worker one `POST /notify`, signed
   with `REALTIME_SECRET` (an HMAC of the body and the time). It's skipped when
-  fewer than two people are concerned. A `change` also tells the people's
-  Android phones to sync ("The Android app", push messages). The hint says only what kind of thing
-  changed (`change`, `chat` or `direct`) and the project's or people's IDs,
-  never a title or text. A unit test checks that every route that changes
-  shared data sends one.
+  only one person is concerned, unless the change came from their phone, which
+  none of their pages shows yet. A `change` also tells the people's Android
+  phones to sync ("The Android app", push messages). The hint says only what
+  kind of thing changed (`change`, `chat` or `direct`) and the project's or
+  people's IDs, never a title or text. A unit test checks that every route that
+  changes shared data sends one.
 - **The Worker** (`realtime/src/index.ts`) checks the signature and passes the
   hint to one Durable Object per person, which holds that person's open
   sockets through the Hibernation API, so a quiet socket costs nothing, and
@@ -1073,7 +1075,8 @@ ask the app what changed.
   refresh it again.
 - **Guarding the free plan's 100,000 requests a day**, which everyone shares
   (`src/lib/live-updates-core.ts`): only someone who shares a project with
-  another member connects. A tab waits 1, 2, 4, 8 seconds and so on, up to 5
+  another member, or has the Android app connected, connects (`hearsLive` in
+  `src/lib/realtime-core.ts`). A tab waits 1, 2, 4, 8 seconds and so on, up to 5
   minutes and with up to a quarter more at random, before each new attempt,
   and after 10 failed attempts in an hour it stops until the tab is shown
   again or reloaded. A hidden tab lets the socket go after a minute. When the

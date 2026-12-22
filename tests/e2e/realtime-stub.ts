@@ -23,6 +23,7 @@ import {
  * - POST /test/refuse?user=<id>&on=1 refuses that person's sockets as a Worker that's down would, closing any
  *   open one; on=0 lets them connect again.
  * - GET /test/attempts?user=<id> counts their attempts to connect, and GET /test/sockets?user=<id> their open sockets.
+ * - GET /test/notified?user=<id> counts the hints the app sent for them, whether or not they had a socket open.
  */
 export const REALTIME_E2E_SECRET = "e2e-realtime-secret-not-a-real-secret-0123";
 
@@ -86,6 +87,7 @@ function readFrames(buffer: Buffer) {
 export default async function globalSetup() {
   const sockets = new Map<string, Set<Duplex>>();
   const attempts = new Map<string, number>();
+  const notified = new Map<string, number>();
   const refused = new Set<string>();
 
   const openSockets = (userId: string) => sockets.get(userId) ?? new Set<Duplex>();
@@ -116,6 +118,7 @@ export default async function globalSetup() {
         const message = textFrame(hintMessage(call.hint));
         let sent = 0;
         for (const userId of call.to) {
+          notified.set(userId, (notified.get(userId) ?? 0) + 1);
           for (const socket of openSockets(userId)) socket.write(message);
           sent += 1;
         }
@@ -131,6 +134,7 @@ export default async function globalSetup() {
         return json(200, { refused: refused.has(user) });
       }
       if (url.pathname === "/test/attempts") return json(200, { attempts: attempts.get(user) ?? 0 });
+      if (url.pathname === "/test/notified") return json(200, { hints: notified.get(user) ?? 0 });
       if (url.pathname === "/test/sockets") return json(200, { open: openSockets(user).size });
       return json(404, { error: "Not found" });
     })().catch(() => {

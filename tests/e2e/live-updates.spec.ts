@@ -1,10 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { connectPhone, type Phone } from "./phone";
 import { realtimeStubPort } from "./realtime-stub";
 
-// Live updates (#496), through the stand-in for the Worker (tests/e2e/realtime-stub.ts): a teammate's change
-// reaches open pages within seconds, a quiet page asks the app nothing, and with the Worker down a tab backs off
-// and the chat checks on its own, as before.
+// Live updates (#496), through the stand-in for the Worker (tests/e2e/realtime-stub.ts): a teammate's change, and
+// one's own from the Android app (#744), reach open pages within seconds, a quiet page asks the app nothing, and
+// with the Worker down a tab backs off and the chat checks on its own, as before.
 
 async function stub<T>(path: string, method = "GET") {
   const response = await fetch(`http://127.0.0.1:${realtimeStubPort()}${path}`, { method });
@@ -14,6 +16,8 @@ async function stub<T>(path: string, method = "GET") {
 const openSockets = async (userId: string) => (await stub<{ open: number }>(`/test/sockets?user=${userId}`)).open;
 const attempts = async (userId: string) => (await stub<{ attempts: number }>(`/test/attempts?user=${userId}`)).attempts;
 const refuseSockets = (userId: string) => stub(`/test/refuse?user=${userId}&on=1`, "POST");
+/** How many hints the server has sent someone, whether or not a tab of theirs was there to get them. */
+const hintsSentTo = async (userId: string) => (await stub<{ hints: number }>(`/test/notified?user=${userId}`)).hints;
 
 /** The teammates' browsers, closed after each test. */
 const teammateContexts: BrowserContext[] = [];
@@ -197,7 +201,54 @@ test("with the Worker down, a tab tries 6 times in the minute after its first at
   expect(await openSockets(teammateId)).toBe(0);
 });
 
-test("someone who shares no project never connects", async ({ page }) => {
+/** What someone changed on their phone, as the Android app syncs it (#688): the version of each item, in order. */
+async function syncFrom(phone: Phone, changes: { kind: string; id: string; version?: string; fields: Record<string, unknown> }[]) {
+  const response = await phone.request.post("/api/mobile/sync", {
+    headers: { authorization: `Bearer ${phone.token}` },
+    data: { account: phone.userId, cursor: null, changes: changes.map((change) => ({ version: null, deletedAt: null, ...change })) },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  const { results } = (await response.json()) as { results: { status: string; version: string }[] };
+  expect(results.map((result) => result.status)).toEqual(changes.map(() => "saved"));
+  return results.map((result) => result.version);
+}
+
+test("what someone changes on their phone shows in their open page within 3 seconds, without a reload, though nobody else sees it", async ({ page, request }) => {
+  await signUpAndLogIn(page, "E2E live phone");
+  const phone = await connectPhone(page, request);
+  await page.goto("/tasks");
+  await expect.poll(() => openSockets(phone.userId)).toBe(1);
+  await page.evaluate(() => Object.assign(window, { e2eSamePage: true }));
+
+  const task = { kind: "task", id: randomUUID() };
+  const title = uniqueName("Only mine");
+  const markDone = page.getByRole("button", { name: `Mark done: ${title}` });
+  const [version] = await syncFrom(phone, [{ ...task, fields: { title } }]);
+  await expect(markDone).toBeVisible({ timeout: 3_000 });
+  await syncFrom(phone, [{ ...task, version, fields: { status: "DONE" } }]);
+  await expect(markDone).toHaveCount(0, { timeout: 3_000 });
+  expect(await page.evaluate(() => "e2eSamePage" in window), "it never reloaded").toBe(true);
+  expect(await hintsSentTo(phone.userId), "one for each sync that changed something").toBe(2);
+
+  // What they change on a page is there already, and a sync that only reads changes nothing: neither sends a hint.
+  const onThePage = uniqueName("On the page");
+  expect((await fromTab(page, "/api/tasks", "POST", { title: onThePage })).status).toBe(201);
+  await syncFrom(phone, []);
+  // Everything else a phone syncs does, one hint for each sync.
+  const others = [
+    { kind: "project", id: randomUUID(), fields: { name: uniqueName("E2E alone"), color: "#0f9488" } },
+    { kind: "label", id: randomUUID(), fields: { name: "Errands", color: "#0f9488", projectId: null } },
+    { kind: "note", id: randomUUID(), fields: { title: "Shopping", content: "Milk" } },
+    { kind: "event", id: randomUUID(), fields: { title: "Dentist", date: "2027-01-12" } },
+  ];
+  for (const [index, change] of others.entries()) {
+    await syncFrom(phone, [change]);
+    await expect.poll(() => hintsSentTo(phone.userId), change.kind).toBe(3 + index);
+  }
+  await expect(page.getByRole("button", { name: `Mark done: ${onThePage}` }), "the hints refreshed the page").toBeVisible({ timeout: 3_000 });
+});
+
+test("someone who shares no project and has no phone connected never connects, and their changes send no hint", async ({ page, request }) => {
   await signUpAndLogIn(page, "E2E live alone");
   const userId = await sessionUserId(page.context());
   const tickets: string[] = [];
@@ -209,4 +260,21 @@ test("someone who shares no project never connects", async ({ page }) => {
   await page.waitForLoadState("networkidle");
   expect(tickets).toEqual([]);
   expect(await attempts(userId)).toBe(0);
+
+  expect((await fromTab(page, "/api/tasks", "POST", { title: uniqueName("Alone") })).status).toBe(201);
+  const phone = await connectPhone(page, request);
+  expect(await hintsSentTo(userId)).toBe(0);
+  // From a phone, a change does, and one for the change before it would have come by now.
+  await syncFrom(phone, [{ kind: "task", id: randomUUID(), fields: { title: uniqueName("On the phone") } }]);
+  await expect.poll(() => hintsSentTo(userId)).toBe(1);
+
+  // Their pages connect while the phone is, and no longer once they disconnect it.
+  await page.reload();
+  await expect.poll(() => openSockets(userId)).toBe(1);
+  expect((await page.request.delete(`/api/connected-apps/${phone.grantId}`)).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(await openSockets(userId)).toBe(0);
+  expect(await attempts(userId), "only the one from before").toBe(1);
 });
