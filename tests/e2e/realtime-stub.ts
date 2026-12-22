@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import type { Duplex } from "node:stream";
 import {
-  HELLO_MESSAGE,
+  helloMessage,
   hintMessage,
   NOTIFY_SIGNATURE_HEADER,
+  passOn,
   PING,
   PONG,
   readNotifyCall,
@@ -15,7 +16,8 @@ import {
 /**
  * Playwright global setup: a stand-in for the live-updates Worker (#496, `realtime/`), so no test reaches
  * Cloudflare. It speaks the same protocol, from the same module (src/lib/realtime-protocol.ts): tokens on
- * /connect, signed calls on /notify, hello, hints, and "pong" for each "ping". The app reaches it through
+ * /connect, signed calls on /notify, hello, hints, signals between a person's devices, and "pong" for each "ping".
+ * Its hello names no STUN server, so the browsers find each other on this machine alone. The app reaches it through
  * REALTIME_URL, set by scripts/run-playwright-e2e.mjs and playwright.config.ts to http://127.0.0.1:<E2E port + 1002>,
  * with REALTIME_SECRET set to REALTIME_E2E_SECRET.
  *
@@ -156,12 +158,14 @@ export default async function globalSetup() {
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
       const own = openSockets(userId);
       sockets.set(userId, own.add(socket));
-      socket.write(textFrame(HELLO_MESSAGE));
+      socket.write(textFrame(helloMessage([])));
       let pending = Buffer.alloc(0);
       socket.on("data", (chunk: Buffer) => {
         const { frames, rest } = readFrames(Buffer.concat([pending, chunk]));
         pending = Buffer.from(rest);
         for (const { opcode, payload } of frames) {
+          const signal = opcode === 0x1 ? passOn(payload.toString("utf8")) : null;
+          if (signal) for (const other of own) if (other !== socket) other.write(textFrame(signal));
           if (opcode === 0x1 && payload.toString("utf8") === PING) socket.write(textFrame(PONG));
           else if (opcode === 0x9) socket.write(frame(0xa, payload));
           else if (opcode === 0x8) socket.end(frame(0x8, payload.subarray(0, 2)));

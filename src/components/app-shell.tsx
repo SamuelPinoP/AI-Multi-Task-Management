@@ -74,7 +74,7 @@ import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
-import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
+import { markLiveUpdatesOff, onLiveHints, startLiveUpdates, useLiveUpdatesNeeded } from "@/lib/live-updates";
 import { pageShowsChats } from "@/lib/live-updates-core";
 import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
@@ -1334,12 +1334,16 @@ export function AppShell({
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
   // (what kind of thing changed, never its text), and the tabs it reaches ask the question above. A message in a
   // chat updates only the counts on pages that show no chat; the page itself refreshes when it's come back to.
+  // Someone who works alone is connected too while this browser holds attached files, or wants one: their devices
+  // find each other through the same Worker (#743).
   const userId = currentUser?.id ?? null;
-  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hasTeammates);
+  const liveNeeded = useLiveUpdatesNeeded();
+  const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && (nav?.hasTeammates || liveNeeded));
   useEffect(() => {
+    if (!liveUpdates) markLiveUpdatesOff();
     if (!liveOn || !userId) return;
     return startLiveUpdates(userId);
-  }, [liveOn, userId]);
+  }, [liveOn, liveUpdates, userId]);
   useEffect(() => {
     if (!liveOn) return;
     return onLiveHints(({ hints, newestAt }) => {

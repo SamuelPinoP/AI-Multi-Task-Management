@@ -2,19 +2,22 @@
 // browsers through the Hibernation API, so a quiet socket costs nothing. The app's server calls
 // /notify, signed, after each change, naming the people it concerns and a hint (a kind and IDs);
 // each named person's object passes the hint to their sockets, and their tabs refetch from the app.
+// A tab can also send its person's other devices a signal (#743): two devices use a few to connect to
+// each other directly and pass a file, which never comes through here.
 // What it shares with the app (tokens, signatures, hints) is in src/lib/realtime-protocol.ts.
 import {
-  HELLO_MESSAGE,
+  helloMessage,
   hintMessage,
   MIN_REALTIME_SECRET_LENGTH,
   NOTIFY_SIGNATURE_HEADER,
+  passOn,
   PING,
   PONG,
   readNotifyCall,
   verifyLiveToken,
   verifyNotify,
 } from "../../src/lib/realtime-protocol";
-import { MAX_NOTIFY_BYTES, MAX_SOCKETS } from "./limits";
+import { MAX_NOTIFY_BYTES, MAX_SIGNALS_PER_MINUTE, MAX_SOCKETS } from "./limits";
 
 // The runtime reads every export of this module as an entry point (the handler and the Durable Object class),
 // and refuses to start on anything else: constants live in limits.ts, and types are erased.
@@ -78,6 +81,9 @@ export default worker;
  * waking it, so a tab can check its socket still works for free.
  */
 export class PersonChannel {
+  /** How many signals each socket sent in the minute from `since`. Sleeping forgets it, and a socket sending many never lets it sleep. */
+  private readonly signals = new WeakMap<WebSocket, { since: number; count: number }>();
+
   constructor(private readonly state: PersonState) {
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
@@ -97,15 +103,16 @@ export class PersonChannel {
   accept() {
     const { 0: client, 1: server } = new WebSocketPair();
     this.state.acceptWebSocket(server);
-    server.send(HELLO_MESSAGE);
+    server.send(helloMessage());
     const sockets = this.state.getWebSockets();
     for (const socket of sockets.slice(0, Math.max(sockets.length - MAX_SOCKETS, 0))) socket.close(1008, "Too many connections");
     return client;
   }
 
-  /** Passes a message to every open socket; one that's closing doesn't stop the rest. */
-  send(message: string) {
+  /** Passes a message to every open socket but `except`; one that's closing doesn't stop the rest. */
+  send(message: string, except?: WebSocket) {
     for (const socket of this.state.getWebSockets()) {
+      if (socket === except) continue;
       try {
         socket.send(message);
       } catch {
@@ -114,8 +121,17 @@ export class PersonChannel {
     }
   }
 
-  /** Tabs send only "ping", which the runtime answers; anything else is ignored. */
-  webSocketMessage() {}
+  /** Passes a tab's signal to the same person's other sockets. Tabs send only those and "ping", which the runtime answers. */
+  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    const signal = typeof message === "string" ? passOn(message) : null;
+    if (!signal) return;
+    const now = Date.now();
+    const sent = this.signals.get(socket);
+    const count = sent && now - sent.since < 60_000 ? sent.count + 1 : 1;
+    this.signals.set(socket, count === 1 ? { since: now, count } : { since: sent!.since, count });
+    if (count > MAX_SIGNALS_PER_MINUTE) socket.close(1008, "Too many messages");
+    else this.send(signal, socket);
+  }
 
   /** Finishes the closing handshake a tab started. */
   webSocketClose(socket: WebSocket, code: number, reason: string) {

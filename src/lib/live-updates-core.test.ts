@@ -17,7 +17,7 @@ import {
   type LiveStatus,
   type LiveTicket,
 } from "./live-updates-core";
-import { HELLO_MESSAGE, hintMessage, PING, PONG, type LiveHint } from "./realtime-protocol";
+import { helloMessage, hintMessage, ICE_SERVERS, PING, PONG, signalMessage, type LiveHint, type LiveSignal } from "./realtime-protocol";
 
 /** Timers on a clock that moves only when a test moves it. */
 function fakeClock(start = Date.parse("2026-12-15T12:00:00.000Z")) {
@@ -59,11 +59,12 @@ async function settle() {
 type Behavior = "refuse" | "accept" | "silent";
 
 /** A Worker stand-in: each attempt is refused, accepted with a hello, or left without an answer. */
-function setUp({ behavior = "accept" as Behavior, random = 0, ticket = true } = {}) {
+function setUp({ behavior = "accept" as Behavior, random = 0, ticket = true, hello = helloMessage() } = {}) {
   const clock = fakeClock();
   const attempts: number[] = [];
   const statuses: LiveStatus[] = [];
   const hints: LiveHint[] = [];
+  const signals: LiveSignal[] = [];
   const sent: string[] = [];
   let resyncs = 0;
   let tickets = 0;
@@ -84,7 +85,7 @@ function setUp({ behavior = "accept" as Behavior, random = 0, ticket = true } = 
       const socket = { handlers, closed: false };
       sockets.push(socket);
       if (stand.behavior === "refuse") clock.setTimeout(() => !socket.closed && handlers.close(), 5);
-      if (stand.behavior === "accept") clock.setTimeout(() => !socket.closed && handlers.message(HELLO_MESSAGE), 5);
+      if (stand.behavior === "accept") clock.setTimeout(() => !socket.closed && handlers.message(hello), 5);
       return {
         send: (text) => sent.push(text),
         close: () => {
@@ -94,6 +95,7 @@ function setUp({ behavior = "accept" as Behavior, random = 0, ticket = true } = 
     },
     onStatus: (status) => statuses.push(status),
     onHint: (hint) => hints.push(hint),
+    onSignal: (signal) => signals.push(signal),
     onResync: () => {
       resyncs += 1;
     },
@@ -105,6 +107,7 @@ function setUp({ behavior = "accept" as Behavior, random = 0, ticket = true } = 
     attempts,
     statuses,
     hints,
+    signals,
     sent,
     resyncs: () => resyncs,
     tickets: () => tickets,
@@ -206,6 +209,38 @@ test("connected, a tab passes hints on and checks its socket every minute", asyn
   }
   assert.equal(live.connection.status(), "live");
   assert.equal(live.attempts.length, 1);
+});
+
+test("connected, a tab exchanges signals with the person's other devices (#743)", async () => {
+  const live = setUp();
+  const want = { from: "tab-1", data: { kind: "want", file: "f1" } };
+  live.connection.signal(want);
+  live.connection.start();
+  live.connection.signal(want);
+  await live.clock.advance(100);
+  assert.deepEqual(live.sent, [], "nothing goes out before the hello");
+  assert.deepEqual(live.connection.ice(), ICE_SERVERS);
+
+  live.connection.signal(want);
+  assert.deepEqual(live.sent, [signalMessage(want)]);
+  const have = { from: "tab-2", to: "tab-1", data: { kind: "have", file: "f1" } };
+  live.socket().handlers.message(signalMessage(have));
+  assert.deepEqual(live.signals, [have]);
+  assert.deepEqual(live.hints, []);
+
+  live.connection.stop();
+  live.connection.signal(want);
+  assert.equal(live.sent.length, 1);
+});
+
+test("a Worker from before signals gets none, and the tab knows (#743)", async () => {
+  const live = setUp({ hello: JSON.stringify({ type: "hello" }) });
+  live.connection.start();
+  await live.clock.advance(100);
+  assert.equal(live.connection.status(), "live");
+  assert.equal(live.connection.ice(), null);
+  live.connection.signal({ from: "tab-1", data: { kind: "want" } });
+  assert.deepEqual(live.sent, []);
 });
 
 test("a socket that stops answering pings is replaced, and the pages catch up once it's back", async () => {
