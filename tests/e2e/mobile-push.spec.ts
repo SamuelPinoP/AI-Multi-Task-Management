@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { fcmStubUrl } from "./fcm-stub";
-import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { connectPhone, type Phone } from "./phone";
 
 // Push messages to the Android app (#689): the address each phone sends with its sync (SamuelPinoP/Multi,
@@ -16,7 +16,7 @@ async function json<T = { id: string }>(response: APIResponse): Promise<T> {
   return (await response.json()) as T;
 }
 
-function post(phone: Phone, body: { push?: unknown; changes?: unknown[] }) {
+function post(phone: Phone, body: { push?: unknown; changes?: unknown[]; knows?: string[] }) {
   return phone.request.post("/api/mobile/sync", {
     headers: { authorization: `Bearer ${phone.token}` },
     data: { account: phone.userId, cursor: null, changes: [], ...body },
@@ -24,7 +24,7 @@ function post(phone: Phone, body: { push?: unknown; changes?: unknown[] }) {
 }
 
 /** A sync from the start, as the phone sends it, with its address for push messages or without. */
-async function sync(phone: Phone, body: { push?: string; changes?: unknown[] } = {}) {
+async function sync(phone: Phone, body: { push?: string; changes?: unknown[]; knows?: string[] } = {}) {
   const response = await post(phone, body);
   expect(response.status(), await response.text()).toBe(200);
   return (await response.json()) as Answer;
@@ -145,5 +145,31 @@ test("a teammate's change in a shared project reaches a member's phone", async (
     await expect.poll(() => messagesFor(request, address)).toHaveLength(1);
   } finally {
     await memberContext.close();
+  }
+});
+
+test("a member's phone hears of a person added to the project by name, and of a subtask given to them on someone's phone", async ({ page, browser, request }) => {
+  await signUpAndLogIn(page, "Push planner");
+  const project = await json(await page.request.post("/api/projects", { data: { name: uniqueName("Street party") } }));
+  const member = await addEditor(browser, page, project.id, "Push helper");
+  try {
+    const phone = await connectPhone(member, request);
+    const address = newAddress();
+    expect((await sync(phone, { push: address })).push).toBe(true);
+    // The phone lists the project's people (#742), those without an account too.
+    await json(await page.request.post(`/api/projects/${project.id}/members`, { data: { name: "Kim", role: "EDITOR" } }));
+    await expect.poll(() => messagesFor(request, address)).toHaveLength(1);
+
+    // Another phone of theirs, whose half minute hasn't begun.
+    const [tablet, tabletAddress] = [await connectPhone(member, request), newAddress()];
+    expect((await sync(tablet, { push: tabletAddress })).push).toBe(true);
+    const { members } = await json<{ members: { id: string; name: string }[] }>(await page.request.get(`/api/projects/${project.id}`));
+    const parent = { kind: "task", id: randomUUID(), version: null, deletedAt: null, fields: { title: "Close the street", projectId: project.id } };
+    const subtask = { ...parent, id: randomUUID(), fields: { title: "Ask the council", parentId: parent.id, assigneeId: members.find((row) => row.name !== "Kim")!.id } };
+    const owner = await connectPhone(page, request);
+    expect((await sync(owner, { knows: ["subtasks", "assignees"], changes: [parent, subtask] })).results.map((result) => result.status)).toEqual(["saved", "saved"]);
+    await expect.poll(() => messagesFor(request, tabletAddress)).toHaveLength(1);
+  } finally {
+    await member.context().close();
   }
 });

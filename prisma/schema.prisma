@@ -1138,12 +1138,15 @@ model RateLimit {
 }
 
 /// What the Android app's sync (#688) can't tell from a row's updatedAt: an item deleted for good, moved out of a
-/// project or given other labels, and someone's access to a project changing. Database triggers write the rows
-/// (prisma/migrations/20261220120000_add_sync_records), so every way a change happens is caught, cascades too;
-/// the app only reads them (src/lib/mobile/sync-server.ts) and deletes them after SYNC_RECORD_DAYS (daily-cleanup.ts).
+/// project or given other labels, a task whose assignee was removed from its project, and a change to who is in a
+/// project. Database triggers write the rows (prisma/migrations/20261220120000_add_sync_records and
+/// 20261222140000_sync_subtasks_and_assignees), so every way a change happens is caught, cascades too; the app only
+/// reads them (src/lib/mobile/sync-server.ts) and deletes them after SYNC_RECORD_DAYS (daily-cleanup.ts).
 model SyncRecord {
   id        BigInt   @id @default(autoincrement())
   /// "project", "label", "task", "note" or "event"; "access" when the access of `userId` to project `itemId` changed.
+  /// Read only for an app that knows them (#742): "subtask"; "assignee", a task that lost its own; and "members", when
+  /// the people in project `itemId`, or a name among them, changed.
   kind      String
   itemId    String
   /// The person it concerns: the item's owner, or whose access changed.

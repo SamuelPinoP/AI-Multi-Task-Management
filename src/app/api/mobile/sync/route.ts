@@ -1,10 +1,11 @@
 // The Android app's sync (#688): one request sends the phone's changes and reads the next page of what changed on
 // AI Multi. The contract is the app's (SamuelPinoP/Multi, ARCHITECTURE.md "The API"); the work is in
 // src/lib/mobile/sync-server.ts.
+import { after } from "next/server";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { authorizeMobileRequest } from "@/lib/mobile/access";
 import { SYNC_MAX_BODY_BYTES, parseSyncRequest } from "@/lib/mobile/sync-core";
-import { runSync } from "@/lib/mobile/sync-server";
+import { notifyAssigned, runSync } from "@/lib/mobile/sync-server";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
@@ -49,6 +50,7 @@ export async function POST(request: Request) {
     refreshCalendarFeeds(outcome.feeds);
     // The person's other phones sync too (#689); this one has what it sent.
     notifyLive(outcome.live, "change", {}, { phone: caller.grantId });
+    if (outcome.assigned.length) after(() => notifyAssigned(outcome.assigned, caller.actor));
     return Response.json(outcome.answer, { headers: NO_STORE });
   } catch (error) {
     console.error("mobile_sync_failed", { error: error instanceof Error ? error.name : "UnknownError" });
