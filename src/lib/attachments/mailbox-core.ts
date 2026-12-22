@@ -16,12 +16,12 @@ export const OWN_DEVICES_FIRST_MS = 20_000;
 /** When a device with a file there's no room for asks again, in seconds. */
 export const NO_ROOM_AGAIN_SECONDS = 5 * 60;
 
-/** A note or task, with everyone who can see it. */
-export type SeenItem = { userId: string; project: { userId: string; members: { userId: string | null }[] } | null };
+/** A note or task, with who made it and its project's people. */
+export type SharedItem = { userId: string; project: { userId: string; members: { userId: string | null }[] } | null };
 
-/** Everyone who can see a note or task: who made it, and its project's owner and members (`visibleNoteWhere`). */
-export function peopleWhoSee({ userId, project }: SeenItem) {
-  const people = [userId, project?.userId, ...(project?.members.map((member) => member.userId) ?? [])];
+/** Everyone whose devices get a note's or task's files: its project's owner and members, or who made it when it's in none. */
+export function peopleWhoGet({ userId, project }: SharedItem) {
+  const people = project ? [project.userId, ...project.members.map((member) => member.userId)] : [userId];
   return [...new Set(people.filter((id): id is string => Boolean(id)))];
 }
 

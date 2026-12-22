@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isStillNeeded, OWN_DEVICES_FIRST_MS, peopleWhoSee, reconcile, sendsIn, soonest, WAITING_CLEANUP_MS, WAITING_DAYS } from "./mailbox-core";
+import { isStillNeeded, OWN_DEVICES_FIRST_MS, peopleWhoGet, reconcile, sendsIn, soonest, WAITING_CLEANUP_MS, WAITING_DAYS } from "./mailbox-core";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 const NOW = new Date("2026-12-22T10:00:00Z");
 
-test("a file goes to everyone who can see its note or task", () => {
-  assert.deepEqual(peopleWhoSee({ userId: "ana", project: null }), ["ana"]);
-  // Someone who made it and left the project since still sees it, and an invitation nobody accepted has no user.
+test("a file goes to everyone in its note's or task's project, or to who made it when it's in none", () => {
+  assert.deepEqual(peopleWhoGet({ userId: "ana", project: null }), ["ana"]);
+  // Ana made it and has left the project since. An invitation nobody accepted has no user.
   const project = { userId: "olga", members: [{ userId: "ben" }, { userId: "olga" }, { userId: null }] };
-  assert.deepEqual(peopleWhoSee({ userId: "ana", project }), ["ana", "olga", "ben"]);
+  assert.deepEqual(peopleWhoGet({ userId: "ana", project }), ["olga", "ben"]);
 });
 
 test("it's needed while any of them is signed in somewhere without it", () => {

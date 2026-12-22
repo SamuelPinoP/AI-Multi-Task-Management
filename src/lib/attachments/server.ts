@@ -3,70 +3,49 @@ import "server-only";
 // Attachments in the database (#743): attaching a file to a note or a task, and deleting it. How the file gets to
 // everyone's devices is in mailbox.ts. The rules a request is read with are in core.ts, which the browser shares.
 import type { Prisma } from "@prisma/client";
-import type { AttachAnswer, AttachmentParentKind, NewAttachment } from "@/lib/attachments/core";
+import type { AttachAnswer, NewAttachment } from "@/lib/attachments/core";
 import { attachmentRefusal } from "@/lib/attachments/core";
-import { type Device, makeRoom, SEEN_ITEM, stillNeeded, takeOut } from "@/lib/attachments/mailbox";
-import { visibleNoteWhere } from "@/lib/note-access";
+import { type AttachedTo, ITEM_KINDS, itemOf, ON_ITEM, openAttachmentWhere, visibleAttachmentWhere } from "@/lib/attachments/items";
+import { type Device, makeRoom, stillNeeded, takeOut } from "@/lib/attachments/mailbox";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { attachmentContentType, STANDARD_FILE_SIZE_LIMIT } from "@/lib/project-chat-attachment-validation";
 import { sniffProjectPhotoType } from "@/lib/project-photo";
-import { visibleTaskWhere } from "@/lib/task-include";
 import { type FollowUp, refuse, type WriteActor, type WriteResult } from "@/lib/writes";
 
-const PARENT = { id: true, ...SEEN_ITEM } as const;
-type Parent = Prisma.NoteGetPayload<{ select: typeof PARENT }>;
+/** An attachment as an `AttachmentView`. */
+const VIEW = { id: true, name: true, type: true, size: true, checksum: true, previewType: true, user: { select: { id: true, name: true } } } as const;
 
-type ParentRules = {
-  column: "noteId" | "taskId";
-  /** The item, if the person can see it. */
-  find(id: string, userId: string): Promise<Parent | null>;
-  /** Marks the item changed, which makes the pages that show it, on this device and others, refresh. */
-  touch(id: string): Prisma.PrismaPromise<unknown>;
-};
-
-/** Each kind of item a file can be attached to. */
-const PARENTS: Record<AttachmentParentKind, ParentRules> = {
-  note: {
-    column: "noteId",
-    find: (id, userId) => prisma.note.findFirst({ where: { id, ...visibleNoteWhere(userId) }, select: PARENT }),
-    touch: (id) => prisma.note.updateMany({ where: { id }, data: { updatedAt: new Date() } }),
-  },
-  task: {
-    column: "taskId",
-    find: (id, userId) => prisma.task.findFirst({ where: { id, ...visibleTaskWhere(userId) }, select: PARENT }),
-    touch: (id) => prisma.task.updateMany({ where: { id }, data: { updatedAt: new Date() } }),
-  },
-};
-
-/** An item's attachments, as `AttachmentView`s, for any query that brings a note or a task. */
-export const ITEM_ATTACHMENTS = {
-  orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  select: { id: true, name: true, type: true, size: true, checksum: true, previewType: true, user: { select: { id: true, name: true } } },
-} satisfies Prisma.Note$attachmentsArgs & Prisma.Task$attachmentsArgs;
+/** The attachments this person gets with an item, as `AttachmentView`s, for any query that brings a note or a task. */
+export function attachmentsFor(userId: string) {
+  return {
+    where: visibleAttachmentWhere(userId),
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: VIEW,
+  } satisfies Prisma.Note$attachmentsArgs & Prisma.Task$attachmentsArgs;
+}
 
 /** Whose open pages and phones hear that an item's attachments changed. */
-function followUp(actor: WriteActor, parent: Parent): FollowUp {
+function followUp(actor: WriteActor, parent: AttachedTo): FollowUp {
   return { live: { userIds: [actor.id, parent.userId], projectIds: [parent.projectId] } };
 }
 
-async function mayEdit(actor: WriteActor, parent: Parent) {
+async function mayEdit(actor: WriteActor, parent: AttachedTo) {
   return !parent.projectId || canEditProjectContent(await getProjectAccess(parent.projectId, actor.id));
 }
 
 /** Attaches a file that `device` already keeps. Asking again for the same one, as after a lost answer, answers the same. */
 export async function addAttachment(actor: WriteActor, device: Device, input: NewAttachment, now = new Date()): Promise<WriteResult<AttachAnswer>> {
-  const { column, find, touch } = PARENTS[input.parent.kind];
+  const { column, find, touch } = ITEM_KINDS[input.parent.kind];
   const parent = await find(input.parent.id, actor.id);
   if (!parent) return refuse(404, `This ${input.parent.kind} isn't there any more.`);
   if (!(await mayEdit(actor, parent))) return refuse(403, unauthorizedProjectResponse("attach files").error);
 
-  const { select } = ITEM_ATTACHMENTS;
-  const earlier = await prisma.attachment.findUnique({ where: { id: input.id }, select: { ...select, noteId: true, taskId: true, askedAt: true } });
+  const earlier = await prisma.attachment.findUnique({ where: { id: input.id }, select: { userId: true, askedAt: true, ...ON_ITEM } });
   if (earlier) {
-    const { noteId, taskId, askedAt, ...attachment } = earlier;
-    if (attachment.user.id !== actor.id || (noteId ?? taskId) !== parent.id) return refuse(409, "That file is attached somewhere else already.");
-    const { send, noRoom } = await makeRoom(device, askedAt ? [attachment] : [], now);
+    if (earlier.userId !== actor.id || itemOf(earlier).id !== parent.id) return refuse(409, "That file is attached somewhere else already.");
+    const attachment = await prisma.attachment.findUniqueOrThrow({ where: { id: input.id }, select: VIEW });
+    const { send, noRoom } = await makeRoom(device, earlier.askedAt ? [attachment] : [], now);
     return { ok: true, value: { attachment, send: send[0] ?? null, noRoom: noRoom.length > 0 }, followUp: {} };
   }
 
@@ -93,7 +72,7 @@ export async function addAttachment(actor: WriteActor, device: Device, input: Ne
         askedAt: needed.length ? now : null,
         copies: { create: { deviceId: device.id } },
       },
-      select,
+      select: VIEW,
     }),
     touch(parent.id),
   ]);
@@ -106,25 +85,18 @@ export async function addAttachment(actor: WriteActor, device: Device, input: Ne
 
 /** Deletes an attachment for everyone: each device drops its copy the next time it checks in. Whoever can edit the item may. */
 export async function deleteAttachment(actor: WriteActor, id: string): Promise<WriteResult<{ id: string }>> {
-  const attachment = await prisma.attachment.findFirst({
-    where: { id, OR: [{ note: visibleNoteWhere(actor.id) }, { task: visibleTaskWhere(actor.id) }] },
-    select: { note: { select: PARENT }, task: { select: PARENT }, waiting: { select: { key: true } } },
-  });
-  const parent = attachment?.note ?? attachment?.task;
-  if (!attachment || !parent) return refuse(404, "That file isn't attached any more.");
+  const attachment = await prisma.attachment.findFirst({ where: { AND: [{ id }, openAttachmentWhere(actor.id)] }, select: { ...ON_ITEM, waiting: { select: { key: true } } } });
+  if (!attachment) return refuse(404, "That file isn't attached any more.");
+  const parent = itemOf(attachment);
   if (!(await mayEdit(actor, parent))) return refuse(403, unauthorizedProjectResponse("delete files").error);
 
-  const { touch } = PARENTS[attachment.note ? "note" : "task"];
-  await prisma.$transaction([prisma.attachment.deleteMany({ where: { id } }), touch(parent.id)]);
+  await prisma.$transaction([prisma.attachment.deleteMany({ where: { id } }), ITEM_KINDS[parent.kind].touch(parent.id)]);
   if (attachment.waiting) await takeOut([attachment.waiting.key]);
   return { ok: true, value: { id }, followUp: followUp(actor, parent) };
 }
 
-/** An attachment's preview, for someone who can see the item it's on. */
+/** An attachment's preview, for someone who gets the item's files. */
 export async function attachmentPreview(userId: string, id: string) {
-  const attachment = await prisma.attachment.findFirst({
-    where: { id, OR: [{ note: visibleNoteWhere(userId) }, { task: visibleTaskWhere(userId) }] },
-    select: { previewType: true, preview: true },
-  });
+  const attachment = await prisma.attachment.findFirst({ where: { AND: [{ id }, openAttachmentWhere(userId)] }, select: { previewType: true, preview: true } });
   return attachment?.preview && attachment.previewType ? { type: attachment.previewType, bytes: attachment.preview } : null;
 }

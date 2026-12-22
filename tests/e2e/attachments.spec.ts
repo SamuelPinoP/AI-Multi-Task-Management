@@ -197,17 +197,34 @@ test("someone who joins gets the project's earlier files, and someone removed lo
   await expect.poll(() => kept(member)).toEqual(files);
   await file(member, "Open", "sample-tasks.csv").click();
   await expect(member.getByRole("dialog", { name: "sample-tasks.csv" }).getByRole("table")).toBeVisible();
+  // They add a note of their own to the project, with a photo.
+  const theirs = await addNote(member, { projectId });
+  await member.goto(theirs);
+  await pick(member, "sample-photo.png");
+  await expect.poll(async () => Object.keys(await kept(page)).length).toBe(2);
+  const both = await kept(page);
 
   const { members } = (await (await page.request.get(`/api/projects/${projectId}`)).json()) as { members: { id: string; userId: string | null }[] };
   const membership = members.find((item) => item.userId && item.id)!;
   expect((await page.request.delete(`/api/projects/${projectId}/members/${membership.id}`)).ok()).toBe(true);
   await member.goto("/");
   await expect.poll(() => kept(member)).toEqual({});
-  for (const address of [`/api/attachments/${id}/file`, `/api/attachments/${id}/preview`]) expect((await member.request.get(address)).status()).toBe(404);
-  // Asking for it by name gets nothing either.
-  const answer = await member.request.post("/api/attachments/device", { data: { held: [], wanted: [id] } });
+  for (const each of Object.keys(both)) {
+    for (const what of ["file", "preview"]) expect((await member.request.get(`/api/attachments/${each}/${what}`)).status()).toBe(404);
+  }
+  // Asking for them by name gets nothing either.
+  const answer = await member.request.post("/api/attachments/device", { data: { held: [], wanted: Object.keys(both) } });
   expect(await answer.json()).toMatchObject({ get: [], send: [], gone: [] });
-  expect(await kept(page)).toEqual(files);
+
+  // The note they made still shows to them, without its photo. What's attached to it now stays with the project's people too.
+  await member.goto(theirs);
+  await expect(attachments(member).getByRole("button", { name: "Add files" })).toBeVisible();
+  await expect(attachments(member).getByText("sample-photo.png")).toHaveCount(0);
+  await page.goto(theirs);
+  const attached = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/attachments");
+  await pick(page, "sample-tasks.csv");
+  expect(await (await attached).json(), "no other device needs it").toMatchObject({ send: null, noRoom: false });
+  expect(await kept(page)).toMatchObject(both);
 });
 
 test("files can be picked, dropped or pasted on a task, of the kinds the chat takes", async ({ page, isMobile }) => {

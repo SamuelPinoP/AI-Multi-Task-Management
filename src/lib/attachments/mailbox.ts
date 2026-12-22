@@ -6,13 +6,14 @@ import "server-only";
 // record. The rules are in mailbox-core.ts, and the bucket is in waiting-files.ts.
 import type { Prisma } from "@prisma/client";
 import type { CheckIn, CheckInAnswer, SendLink } from "@/lib/attachments/core";
+import { itemOf, ON_ITEM, visibleAttachmentsSql, visibleAttachmentWhere } from "@/lib/attachments/items";
 import {
   isStillNeeded,
   NO_ROOM_AGAIN_SECONDS,
-  peopleWhoSee,
+  peopleWhoGet,
   reconcile,
-  type SeenItem,
   sendsIn,
+  type SharedItem,
   soonest,
   WAITING_CLEANUP_MS,
   WAITING_DAYS,
@@ -21,7 +22,6 @@ import { waitingFileKey, waitingFileStore } from "@/lib/attachments/waiting-file
 import { currentSessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { EXPIRED_UPLOAD_CLEANUP_GRACE_MS, lockProjectChatQuota, projectChatQuotaConfig, projectChatQuotaRejection, waitingFilesUsage } from "@/lib/project-chat-quota";
-import { projectAccessWhere } from "@/lib/project-access-core";
 import type { LiveScope } from "@/lib/realtime-core";
 
 /** The most files a device is given to download, or to send, at a time: it asks for the next ones once it's done. */
@@ -31,24 +31,8 @@ const SEND_MAX = 5;
 /** A device that keeps files: a browser, for as long as it's signed in. */
 export type Device = { id: string; userId: string; sessionId: string | null };
 
-/** What says who can see a note or task. */
-export const SEEN_ITEM = {
-  userId: true,
-  projectId: true,
-  project: { select: { userId: true, members: { select: { userId: true } } } },
-} as const;
-
 /** An attachment's file, with what says who still needs it: the item it's on, and the sign-ins that have it or had it removed. */
-type FileInUse = { item: SeenItem; served: (string | null)[] };
-
-/**
- * Attachments on the notes and tasks a person can see (`visibleNoteWhere`, `visibleTaskWhere`), those in the trash too:
- * what's put back still has its files.
- */
-export function visibleAttachmentWhere(userId: string) {
-  const seen = { OR: [{ userId }, { project: projectAccessWhere(userId) }] };
-  return { OR: [{ note: seen }, { task: seen }] } satisfies Prisma.AttachmentWhereInput;
-}
+type FileInUse = { item: SharedItem; served: (string | null)[] };
 
 /** This browser, as a device that keeps files: it's one for as long as it's signed in. Null without a session. */
 export async function thisDevice(userId: string): Promise<Device | null> {
@@ -71,27 +55,15 @@ export async function thisDevice(userId: string): Promise<Device | null> {
 export async function filesVersion(userId: string): Promise<string> {
   const token = await currentSessionToken();
   const [row] = await prisma.$queryRaw<Array<{ files: string | null; device: string | null }>>`
-    WITH my_projects AS (
-      SELECT "id" FROM "Project" WHERE "userId" = ${userId}
-      UNION
-      SELECT "projectId" FROM "ProjectMember" WHERE "userId" = ${userId}
-    ),
-    my_files AS (
-      SELECT a."id", a."changedAt" FROM "Attachment" a JOIN "Note" n ON n."id" = a."noteId"
-      WHERE n."userId" = ${userId} OR n."projectId" IN (SELECT "id" FROM my_projects)
-      UNION ALL
-      SELECT a."id", a."changedAt" FROM "Attachment" a JOIN "Task" t ON t."id" = a."taskId"
-      WHERE t."userId" = ${userId} OR t."projectId" IN (SELECT "id" FROM my_projects)
-    )
     SELECT
-      (SELECT md5(string_agg("id" || extract(epoch FROM "changedAt"), ',' ORDER BY "id")) FROM my_files) AS "files",
+      (SELECT md5(string_agg("id" || extract(epoch FROM "changedAt"), ',' ORDER BY "id")) FROM (${visibleAttachmentsSql(userId)}) AS theirs) AS "files",
       (SELECT d."id" FROM "Device" d JOIN "Session" s ON s."id" = d."sessionId" WHERE s."token" = ${token}) AS "device"`;
   return row?.files || row?.device ? `${row.device ?? ""}.${row.files ?? ""}` : "";
 }
 
-/** Those of these files that a device still needs: one where someone who can see the item is signed in, without the file. */
+/** Those of these files that a device still needs: one where someone who gets the item's files is signed in, without the file. */
 export async function stillNeeded<File extends FileInUse>(files: File[]): Promise<File[]> {
-  const people = files.map((file) => peopleWhoSee(file.item));
+  const people = files.map((file) => peopleWhoGet(file.item));
   const signIns = await prisma.session.findMany({
     where: { userId: { in: [...new Set(people.flat())] }, expiresAt: { gt: new Date() } },
     select: { id: true, userId: true },
@@ -113,15 +85,11 @@ export async function takeOut(keys: string[]) {
 async function takeOutDelivered(where: Prisma.WaitingFileWhereInput) {
   const stored = await prisma.waitingFile.findMany({
     where: { ...where, storedAt: { not: null } },
-    select: {
-      key: true,
-      attachment: { select: { note: { select: SEEN_ITEM }, task: { select: SEEN_ITEM }, copies: { select: { device: { select: { sessionId: true } } } } } },
-    },
+    select: { key: true, attachment: { select: { ...ON_ITEM, copies: { select: { device: { select: { sessionId: true } } } } } } },
   });
-  const files = stored.flatMap(({ key, attachment }) => {
-    const item = attachment?.note ?? attachment?.task;
-    return attachment && item ? [{ key, item, served: attachment.copies.map((copy) => copy.device.sessionId) }] : [];
-  });
+  const files = stored.flatMap(({ key, attachment }) =>
+    attachment ? [{ key, item: itemOf(attachment), served: attachment.copies.map((copy) => copy.device.sessionId) }] : [],
+  );
   if (!files.length) return 0;
   const needed = new Set((await stillNeeded(files)).map((file) => file.key));
   return takeOut(files.map((file) => file.key).filter((key) => !needed.has(key)));
@@ -214,7 +182,7 @@ async function recordSent(device: Device, ids: string[], now: Date): Promise<Liv
   if (!store || !ids.length) return [];
   const sent = await prisma.waitingFile.findMany({
     where: { attachmentId: { in: ids }, deviceId: device.id, storedAt: null },
-    select: { key: true, size: true, attachment: { select: { id: true, note: { select: SEEN_ITEM }, task: { select: SEEN_ITEM } } } },
+    select: { key: true, size: true, attachment: { select: { id: true, ...ON_ITEM } } },
   });
   const checked = await Promise.all(sent.map(async ({ key, size, attachment }) => (attachment && (await store.hasArrived({ key, size, attachmentId: attachment.id })) ? { key, attachment } : null)));
   const arrived = checked.filter((file) => file !== null);
@@ -224,8 +192,8 @@ async function recordSent(device: Device, ids: string[], now: Date): Promise<Liv
     prisma.attachment.updateMany({ where: { id: { in: arrived.map((file) => file.attachment.id) } }, data: { askedAt: null, askedById: null, changedAt: now } }),
   ]);
   return arrived.map(({ attachment }) => {
-    const item = (attachment.note ?? attachment.task)!;
-    return { userIds: [item.userId], projectIds: [item.projectId] };
+    const { userId, projectId } = itemOf(attachment);
+    return { userIds: [userId], projectIds: [projectId] };
   });
 }
 
@@ -295,14 +263,13 @@ async function filesToSend(device: Device, now: Date) {
       askedAt: true,
       askedById: true,
       waiting: { select: { deviceId: true, sendBy: true } },
-      note: { select: SEEN_ITEM },
-      task: { select: SEEN_ITEM },
+      ...ON_ITEM,
       copies: { select: { deviceId: true, removedAt: true, device: { select: { userId: true, sessionId: true } } } },
     },
   });
   if (!rows.length) return { send: [], noRoom: [], delays: [] };
 
-  const asked = rows.map((file) => ({ ...file, item: (file.note ?? file.task)!, served: file.copies.map((copy) => copy.device.sessionId) }));
+  const asked = rows.map((file) => ({ ...file, item: itemOf(file), served: file.copies.map((copy) => copy.device.sessionId) }));
   const needed = await stillNeeded(asked);
   const forNobody = asked.filter((file) => !needed.includes(file)).map((file) => file.id);
   if (forNobody.length) await prisma.attachment.updateMany({ where: { id: { in: forNobody } }, data: { askedAt: null, askedById: null } });

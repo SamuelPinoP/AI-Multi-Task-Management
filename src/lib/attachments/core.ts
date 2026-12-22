@@ -16,10 +16,7 @@ export const HELD_MAX = 20_000;
 /** The most files a check-in says anything else about. */
 export const NEWS_MAX = 100;
 
-/**
- * The kinds of item a file can be attached to. A new kind, such as an event or a comment, needs its name here, its
- * column in the schema and its entry in `PARENTS` (src/lib/attachments/server.ts); everything else is the same.
- */
+/** The kinds of item files can be attached to. src/lib/attachments/items.ts says what another one needs. */
 export const ATTACHMENT_PARENTS = ["note", "task"] as const;
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENTS)[number];
 export type AttachmentParent = { kind: AttachmentParentKind; id: string };

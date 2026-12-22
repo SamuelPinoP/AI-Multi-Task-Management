@@ -2,8 +2,8 @@
 
 /**
  * The files attached to something, such as a note or a task, and every way to add more: picking them, or dropping or
- * pasting them anywhere on the page (#743). Anything else that takes attachments shows them with this too: what to pass
- * is its `parent`, and what the server knows about its files (`ITEM_ATTACHMENTS` in src/lib/attachments/server.ts).
+ * pasting them anywhere on the page (#743). Anything else that takes attachments shows them with this too:
+ * src/lib/attachments/items.ts says what another kind of item needs.
  */
 
 import { Download, MonitorX, MoreHorizontal, Paperclip, Trash2 } from "lucide-react";

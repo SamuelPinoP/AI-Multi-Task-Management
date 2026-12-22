@@ -4,7 +4,7 @@ import Link from "next/link";
 import { TaskPageView } from "@/components/tasks/task-page-view";
 import type { Task } from "@/components/tasks/types";
 import { estimateButtonFor } from "@/lib/ai/estimate-server";
-import { ITEM_ATTACHMENTS } from "@/lib/attachments/server";
+import { attachmentsFor } from "@/lib/attachments/server";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
@@ -37,7 +37,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
 
   const found = await prisma.task.findFirst({
     where: { id, ...visibleTaskWhere(user.id) },
-    include: { ...taskInclude(user.id), attachments: ITEM_ATTACHMENTS },
+    include: { ...taskInclude(user.id), attachments: attachmentsFor(user.id) },
   });
   if (!found) {
     return (
@@ -53,7 +53,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
 
   // The attached files (#743) go apart from the task, whose later copies from the API come without them.
   const { attachments, ...task } = found;
-  // Someone who left the project still sees the tasks they made there, but not its repository.
+  // Someone who left the project still sees the tasks they made there, but not its repository, nor its files.
   const access = task.projectId ? await getProjectAccess(task.projectId, user.id) : null;
   const canEdit = !task.projectId || canEditProjectContent(access);
   const [parent, github, estimate] = await Promise.all([

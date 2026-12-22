@@ -1045,8 +1045,8 @@ model Device {
 
 /// A file on a note or a task (#743): what it is, and a small preview. The file itself is on the devices of everyone who
 /// can see the item, and only passes through the cloud (the README's "Attachments").
-/// Exactly one of `noteId` and `taskId` is set, which the database checks. To attach files to another kind of item, add its
-/// column here and to that check, and its entry in `PARENTS` (src/lib/attachments/server.ts).
+/// Exactly one of `noteId` and `taskId` is set, which the database checks. src/lib/attachments/items.ts says what it takes to
+/// attach files to another kind of item.
 model Attachment {
   /// Made by the device that adds it (a UUID), so it can keep the file under it first.
   id          String    @id

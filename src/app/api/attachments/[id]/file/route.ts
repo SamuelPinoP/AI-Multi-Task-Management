@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { thisDevice, visibleAttachmentWhere } from "@/lib/attachments/mailbox";
+import { visibleAttachmentWhere } from "@/lib/attachments/items";
+import { thisDevice } from "@/lib/attachments/mailbox";
 import { localWaitingFiles, waitsInFolder } from "@/lib/attachments/waiting-files";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -25,7 +26,7 @@ export async function PUT(req: Request, context: RouteContext) {
   return new Response(null, { status: 200 });
 }
 
-/** Gives a waiting file's bytes to someone who can see what it's attached to. */
+/** Gives a waiting file's bytes to someone who gets the files of what it's attached to. */
 export async function GET(_req: Request, context: RouteContext) {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
