@@ -14,13 +14,25 @@ S3 video uploads remain private and use collision-resistant keys under `project-
 
 Some S3-compatible providers, such as Cloudflare R2, have no spending cap, so the application limits what it stores with `aws-s3` itself:
 
-- `PROJECT_CHAT_S3_QUOTA_BYTES` caps all users together (default 8 GB, under R2's 10 GB free tier).
-- `PROJECT_CHAT_USER_QUOTA_BYTES` caps each user (default 500 MB).
+- `PROJECT_CHAT_S3_QUOTA_BYTES` caps all users together (default 8 GB, under R2's 10 GB free tier). Files on notes and tasks count while they wait in the bucket (#743).
+- `PROJECT_CHAT_USER_QUOTA_BYTES` caps each user (default 500 MB): their chat files, and apart from those, their files waiting in the bucket.
 - `PROJECT_CHAT_GUEST_UPLOADS_ENABLED` must be `"true"` for guest users to upload anything (default `"false"`).
 
 Usage is the sum of `fileSize` for saved `AWS_S3` attachments plus every pending direct upload row. The check runs before an upload URL is issued and before a multipart request stores files, and refuses with HTTP 413 when the new files would pass either limit. Upload URLs are issued under a Postgres advisory lock, so parallel requests can't each claim the same free space. Each presigned PUT signs `content-length`, so the browser can only upload the number of bytes that were counted.
 
 Pending upload rows keep counting after they expire, because the browser may already have put the object. One hour after expiry, the next upload request deletes the object and then the row. If the delete fails, the row stays and keeps counting until a later request removes it.
+
+## Attached files on their way
+
+Files on notes and tasks (#743) only pass through the bucket, under `waiting-files/`, on their way to people's devices; the README's "Attachments" describes the system. They use the same bucket, credentials, CORS rules and link lifetime as above, and each is stored as plain bytes (`application/octet-stream`) under its attachment's ID. AI Multi deletes each one once every device has it, or after 7 days.
+
+A lifecycle rule on the bucket does the same without AI Multi, in case a bug ever leaves a file behind. Add it once. In Cloudflare's dashboard, open R2, the bucket, **Settings**, then **Object lifecycle rules**: a rule for the prefix `waiting-files/` that deletes objects 7 days after they're uploaded. Or from a terminal:
+
+```bash
+npx wrangler r2 bucket lifecycle add YOUR_BUCKET_NAME waiting-files waiting-files/ --expire-days 7
+```
+
+The prefix matters: a rule for the whole bucket would also delete chat files, backups and calendar feeds.
 
 ## Existing attachment migration
 
@@ -62,7 +74,7 @@ Do these steps manually; the repository does not create or deploy AWS resources.
 ]
 ```
 
-4. Add a lifecycle expiration rule only if the product's retention policy permits automatic deletion. Direct uploads that complete in S3 but are never attached to a comment are deleted by the application about an hour after their upload URL expires (see Storage cap).
+4. Add the lifecycle rule for `waiting-files/` ([above](#attached-files-on-their-way)), and no other expiration rule: chat files are kept until someone deletes them. Direct uploads that complete in S3 but are never attached to a comment are deleted by the application about an hour after their upload URL expires (see Storage cap).
 5. Create an IAM role/user dedicated to this application. Replace both placeholders below and attach only this object policy:
 
 ```json
@@ -70,10 +82,13 @@ Do these steps manually; the repository does not create or deploy AWS resources.
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ProjectChatObjectsOnly",
+      "Sid": "AttachmentObjectsOnly",
       "Effect": "Allow",
       "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME/YOUR_PROJECT_CHAT_PREFIX/*"
+      "Resource": [
+        "arn:aws:s3:::YOUR_BUCKET_NAME/YOUR_PROJECT_CHAT_PREFIX/*",
+        "arn:aws:s3:::YOUR_BUCKET_NAME/waiting-files/*"
+      ]
     }
   ]
 }

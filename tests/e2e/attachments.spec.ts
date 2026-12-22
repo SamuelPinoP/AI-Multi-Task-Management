@@ -16,6 +16,12 @@ test.afterEach(async () => {
   await Promise.all(others.splice(0).map((context) => context.close()));
 });
 
+/**
+ * For a page that waits for a file and that no live update may tell: its person's own devices get none on their own (#744),
+ * and a page that has just opened may not be connected yet. It looks again by itself after 10 seconds, then 20 more.
+ */
+const LOOKING_AGAIN = { timeout: 40_000 };
+
 type Person = { email: string; password: string };
 
 async function newDevice(browser: Browser) {
@@ -173,7 +179,7 @@ test("after 7 days a file leaves the cloud, and a device that was off gets it fr
 
   // The owner opens any page, and the member's note shows the photo itself.
   await page.goto("/");
-  await expect.poll(() => kept(member), { timeout: 20_000 }).toEqual(files);
+  await expect.poll(() => kept(member), LOOKING_AGAIN).toEqual(files);
   await expect(file(member, "Open", "sample-photo.png")).toBeEnabled();
   await expect.poll(() => pictureWidth(member, "blob:")).toBeGreaterThan(240);
 });
@@ -194,7 +200,7 @@ test("someone who joins gets the project's earlier files, and someone removed lo
   const { page: member } = await join(browser, page, projectId);
   await listen(page, "/goals");
   await member.goto(address);
-  await expect.poll(() => kept(member)).toEqual(files);
+  await expect.poll(() => kept(member), LOOKING_AGAIN).toEqual(files);
   await file(member, "Open", "sample-tasks.csv").click();
   await expect(member.getByRole("dialog", { name: "sample-tasks.csv" }).getByRole("table")).toBeVisible();
   // They add a note of their own to the project, with a photo.
@@ -302,7 +308,7 @@ test("a file removed from one device stays on the others, and one anyone deletes
   await expect(attachments(page).getByText("Removed from this device. Tap to get it again")).toBeVisible();
   expect(await kept(page)).toEqual({});
   await file(page, "Get", "sample-tasks.csv").click();
-  await expect.poll(() => kept(page)).toEqual(files);
+  await expect.poll(() => kept(page), LOOKING_AGAIN).toEqual(files);
 
   // The member didn't add it, and can delete it for everyone.
   await choose(member, "sample-tasks.csv", "Delete");
@@ -341,7 +347,7 @@ test("logging out takes the files out of the browser, and asks first when they'r
   await laptop.goto(address);
   await expect(attachments(laptop).getByText("Waiting for a device that has this file")).toBeVisible();
   await page.goto("/");
-  await expect.poll(() => kept(laptop), { timeout: 20_000 }).toEqual(files);
+  await expect.poll(() => kept(laptop), LOOKING_AGAIN).toEqual(files);
 
   // With a copy there, nothing is lost and nothing is asked. The browser's other tab lets go of the file too.
   const tab = await page.context().newPage();
@@ -362,7 +368,7 @@ test("logging out takes the files out of the browser, and asks first when they'r
   await attachments(tab).getByRole("heading", { name: "Attachments" }).click();
   await expect(attachments(tab).getByText("Waiting for a device that has this file")).toBeVisible();
   await laptop.goto("/");
-  await expect.poll(() => kept(page)).toEqual(files);
+  await expect.poll(() => kept(page), LOOKING_AGAIN).toEqual(files);
 });
 
 test("a file there's no room for stays on its device, which sends it once there is", async ({ page, browser }) => {
