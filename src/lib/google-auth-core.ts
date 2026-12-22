@@ -13,6 +13,8 @@ export type GoogleSignInConfig = {
   clientSecret: string;
   authorizeUrl: string;
   tokenUrl: string;
+  /** Google's public keys, for ID tokens that don't come straight from its token endpoint (the Android app's, #725). */
+  certsUrl: string;
 };
 
 /**
@@ -30,6 +32,7 @@ export function googleSignInConfig(env: Record<string, string | undefined>): Goo
     clientSecret,
     authorizeUrl: `${standIn || "https://accounts.google.com"}/o/oauth2/v2/auth`,
     tokenUrl: standIn ? `${standIn}/token` : "https://oauth2.googleapis.com/token",
+    certsUrl: `${standIn || "https://www.googleapis.com"}/oauth2/v3/certs`,
   };
 }
 

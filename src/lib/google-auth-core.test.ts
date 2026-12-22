@@ -45,11 +45,13 @@ test("Google sign-in is on only with both halves of the OAuth client", () => {
     clientSecret: "secret",
     authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenUrl: "https://oauth2.googleapis.com/token",
+    certsUrl: "https://www.googleapis.com/oauth2/v3/certs",
   });
   // The tests' stand-in answers under Google's own paths.
   const standIn = googleSignInConfig({ GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: "s", GOOGLE_OAUTH_URL: "http://127.0.0.1:4100/" });
   assert.equal(standIn?.authorizeUrl, "http://127.0.0.1:4100/o/oauth2/v2/auth");
   assert.equal(standIn?.tokenUrl, "http://127.0.0.1:4100/token");
+  assert.equal(standIn?.certsUrl, "http://127.0.0.1:4100/oauth2/v3/certs");
 });
 
 test("PKCE uses S256 (RFC 7636, appendix B)", () => {

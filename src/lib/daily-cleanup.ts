@@ -57,6 +57,7 @@ type CleanupDb = Pick<
   | "mcpRefreshToken"
   | "mcpClient"
   | "mcpGrant"
+  | "googleSignInNonce"
   | "syncRecord"
   | "githubRepositoryList"
 >;
@@ -86,6 +87,8 @@ export type DailyCleanupResult = {
   mcpClients: number;
   /** Grants disconnected more than MCP_REVOKED_GRANT_DAYS ago. */
   mcpGrants: number;
+  /** Nonces for the Android app's Google sign-in (#725) that expired unused. */
+  googleSignInNonces: number;
   /** The Android app's records of what changed (#688), a day after no cursor can need them. */
   syncRecords: number;
   /** Expired lists of the GitHub repositories someone could connect (#487), an hour after they came back from GitHub. */
@@ -104,7 +107,8 @@ export type DailyCleanupResult = {
  *   assistant runs older than AGENT_RUN_DAYS, AI chats nobody opened for AGENT_CHAT_DAYS, AI
  *   proposals whose answer was never stored, after UNLINKED_PROPOSAL_DAYS, AI apps' MCP tool
  *   calls older than MCP_TOOL_CALL_DAYS, and sign-in's leftovers for AI apps: old consent codes,
- *   expired refresh tokens, registrations nobody connected with, and grants long disconnected;
+ *   expired refresh tokens, registrations nobody connected with, grants long disconnected, and the
+ *   Android app's Google sign-in nonces that expired unused;
  * - the Android app's records of what changed, older than any cursor that still works (SYNC_RECORD_DAYS);
  * - expired lists of the GitHub repositories someone could connect to a project;
  * - guest workspaces older than INACTIVE_GUEST_DAYS without a valid session (a guest has no
@@ -200,7 +204,9 @@ async function cleanUpAppSignIns(db: CleanupDb, now: Date) {
   const clients = await db.mcpClient.deleteMany({
     where: { createdAt: { lt: daysAgo(MCP_UNUSED_CLIENT_DAYS) }, id: { notIn: inUse.map(({ clientId }) => clientId) } },
   });
-  return { mcpCodes: codes.count, mcpRefreshTokens: refreshTokens.count, mcpClients: clients.count, mcpGrants: grants.count };
+  // A nonce goes when it's used; one that expired unused can't be used any more.
+  const nonces = await db.googleSignInNonce.deleteMany({ where: { expiresAt: { lt: now } } });
+  return { mcpCodes: codes.count, mcpRefreshTokens: refreshTokens.count, mcpClients: clients.count, mcpGrants: grants.count, googleSignInNonces: nonces.count };
 }
 
 async function deleteInactiveGuests({

@@ -192,6 +192,11 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       );
     }
 
+    // The Android app's Google sign-in nonces (#725): one that expired goes, one still valid stays.
+    for (const [name, expiresInMinutes] of [["expired-nonce", -1], ["live-nonce", 4]] as const) {
+      await sql(`INSERT INTO "GoogleSignInNonce" ("nonceHash", "expiresAt") VALUES ($1, ${UTC_NOW} + make_interval(mins => $2))`, [id(name), expiresInMinutes]);
+    }
+
     // The GitHub repositories someone could connect (#487) last an hour: an expired list goes, a live one stays.
     await addUser("picking-member", false, 1);
     for (const [user, expiresInMinutes] of [["member", -1], ["picking-member", 30]] as const) {
@@ -226,6 +231,9 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     expect(result.mcpCodes).toBeGreaterThanOrEqual(1);
     expect(await exists("McpAuthorizationCode", "id", id("old-code"))).toBe(false);
     expect(await exists("McpAuthorizationCode", "id", id("recent-code"))).toBe(true);
+    expect(result.googleSignInNonces).toBeGreaterThanOrEqual(1);
+    expect(await exists("GoogleSignInNonce", "nonceHash", id("expired-nonce"))).toBe(false);
+    expect(await exists("GoogleSignInNonce", "nonceHash", id("live-nonce"))).toBe(true);
     expect(result.mcpRefreshTokens).toBeGreaterThanOrEqual(1);
     expect(await exists("McpRefreshToken", "id", id("expired-refresh-token"))).toBe(false);
     expect(await exists("McpRefreshToken", "id", id("live-refresh-token"))).toBe(true);

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import http from "node:http";
 
 /**
@@ -15,15 +15,36 @@ import http from "node:http";
  *   the way Google does, then returns an ID token for that account. The
  *   account's claims can override any other (nonce, aud, iss, exp,
  *   email_verified), to test the app's own checks.
+ * - /oauth2/v3/certs serves the public half of a key made for this run, as
+ *   Google serves its keys, and every ID token is signed with it (RS256), so
+ *   the Android app's Google sign-in (#725) checks real signatures.
+ * - POST /test/id-token stands in for Android's account sheet: it signs an ID
+ *   token as Google gives the app, for the server's client with the app's
+ *   Android client as `azp`, with the JSON body's `claims` overriding any.
+ *   `"key": "stranger"` signs with another key under the run key's ID, as a
+ *   forgery would.
  */
 export const GOOGLE_STUB_CLIENT_ID = "e2e-client.apps.googleusercontent.com";
 export const GOOGLE_STUB_CLIENT_SECRET = "e2e-client-secret";
+/** The app's Android client in the stand-in's Google Cloud project: GOOGLE_ANDROID_CLIENT_IDS on the e2e server. */
+export const GOOGLE_STUB_ANDROID_CLIENT_ID = "e2e-android.apps.googleusercontent.com";
 
 export function googleStubUrl() {
   return `http://127.0.0.1:${Number(process.env.E2E_PORT || "3100") + 1001}`;
 }
 
 const base64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+/** Signs ID tokens with this run's key, or another key under its ID. Null claims are left out. */
+type Signer = (claims: Record<string, unknown>, key?: "google" | "stranger") => string;
+
+function makeSigner(kid: string, google: KeyObject, stranger: KeyObject): Signer {
+  return (claims, key = "google") => {
+    const present = Object.fromEntries(Object.entries(claims).filter(([, value]) => value !== null));
+    const signed = `${base64url({ alg: "RS256", kid, typ: "JWT" })}.${base64url(present)}`;
+    return `${signed}.${sign("RSA-SHA256", Buffer.from(signed), key === "stranger" ? stranger : google).toString("base64url")}`;
+  };
+}
 
 function cookie(request: http.IncomingMessage, name: string) {
   for (const part of (request.headers.cookie ?? "").split(";")) {
@@ -60,7 +81,7 @@ function authorize(request: http.IncomingMessage, url: URL, response: http.Serve
   response.writeHead(302, { Location: back.toString() }).end();
 }
 
-function token(body: string, response: http.ServerResponse) {
+function token(body: string, response: http.ServerResponse, signIdToken: Signer) {
   const form = new URLSearchParams(body);
   const json = (status: number, value: unknown) =>
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
@@ -99,22 +120,54 @@ function token(body: string, response: http.ServerResponse) {
     expires_in: 3599,
     token_type: "Bearer",
     scope: "openid email profile",
-    id_token: `${base64url({ alg: "RS256", typ: "JWT" })}.${base64url(claims)}.stub-signature`,
+    id_token: signIdToken(claims),
   });
 }
 
+/** An ID token as Android's account sheet gives the app (#725): for the server's client, named for the app's Android client. */
+function appIdToken(body: string, response: http.ServerResponse, signIdToken: Signer) {
+  let asked: { claims?: Record<string, unknown>; key?: "google" | "stranger" };
+  try {
+    asked = JSON.parse(body) as typeof asked;
+  } catch {
+    response.writeHead(400).end("Send JSON");
+    return;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    iss: "https://accounts.google.com",
+    aud: GOOGLE_STUB_CLIENT_ID,
+    azp: GOOGLE_STUB_ANDROID_CLIENT_ID,
+    iat: now,
+    exp: now + 3600,
+    email_verified: true,
+    ...asked.claims,
+  };
+  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ id_token: signIdToken(claims, asked.key) }));
+}
+
 export default async function globalSetup() {
+  // A key for this run, named anew each run so a server that kept the last run's keys looks again.
+  const kid = `e2e-${randomBytes(4).toString("hex")}`;
+  const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const signIdToken = makeSigner(kid, google.privateKey, generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey);
+  const certs = JSON.stringify({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" }] });
+
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://stub");
     if (request.method === "GET" && url.pathname === "/o/oauth2/v2/auth") {
       authorize(request, url, response);
       return;
     }
-    if (request.method === "POST" && url.pathname === "/token") {
+    if (request.method === "GET" && url.pathname === "/oauth2/v3/certs") {
+      response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600" }).end(certs);
+      return;
+    }
+    if (request.method === "POST" && (url.pathname === "/token" || url.pathname === "/test/id-token")) {
       let body = "";
       request.setEncoding("utf8");
       request.on("data", (chunk: string) => (body += chunk));
-      request.on("end", () => token(body, response));
+      request.on("end", () => (url.pathname === "/token" ? token(body, response, signIdToken) : appIdToken(body, response, signIdToken)));
       return;
     }
     response.writeHead(404).end();

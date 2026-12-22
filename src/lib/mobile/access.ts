@@ -6,7 +6,7 @@
 // the clock passed in, so tests need no server.
 import { mcpTokenSecret, verifyAccessToken } from "@/lib/mcp/access-token";
 import { checkGrant, type GrantCheckDb } from "@/lib/mcp/grants";
-import { mobileResource, oauthOrigin } from "@/lib/mcp/oauth";
+import { mobileResource, signInOrigin } from "@/lib/mcp/oauth";
 import { isMobileAppEnabled } from "@/lib/mobile/app";
 import type { WriteActor } from "@/lib/writes";
 
@@ -75,7 +75,7 @@ export async function authorizeMobileRequest(
 
   const token = bearerToken(request);
   if (!token) return { ok: false, response: unauthorized(null) };
-  const resource = mobileResource(oauthOrigin(env, request.headers, request.url));
+  const resource = mobileResource(signInOrigin(env, request.headers, request.url));
   const check = verifyAccessToken(token, { secret, resource, now });
   if (!check.ok) {
     return { ok: false, response: unauthorized(check.reason === "expired" ? "The access token expired." : "The access token isn't for this API.") };

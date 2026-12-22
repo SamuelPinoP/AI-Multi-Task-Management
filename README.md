@@ -350,6 +350,41 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
   `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
   at `/api/mobile`.
+- **Continue with Google** (#725): the app can also sign in in one tap with
+  Android's own account sheet (Credential Manager), with no browser and no
+  Allow step. The contract is SamuelPinoP/Multi#850's; the code is in
+  `src/lib/mobile/google-sign-in.ts`.
+  - The sign-in metadata (`/.well-known/oauth-authorization-server`) has a
+    `google_sign_in` object only while it's on: `server_client_id` (the
+    client the app asks Google for an ID token for, `GOOGLE_CLIENT_ID`), and
+    the `nonce_endpoint` and `token_endpoint` below. It's on once
+    `MOBILE_APP_ENABLED`, Google sign-in and `GOOGLE_ANDROID_CLIENT_IDS` (the
+    app's Android clients in the same Google Cloud project, one per build) are
+    all set; until then both endpoints answer 404.
+  - `POST /api/mobile/google/nonce` answers `{"nonce", "expires_in": 300}`: a
+    random value for one sign-in, kept as its SHA-256 (`GoogleSignInNonce`).
+  - The app registers as it does for the browser sign-in, asks Google for an ID
+    token with that nonce, and posts a form to `POST /api/mobile/google` with
+    `client_id`, `id_token` and `scope` (`read write offline_access`). The
+    token's RS256 signature is checked against Google's keys, kept as long as
+    Google's `Cache-Control` allows (`src/lib/google-id-token.ts`), then its
+    claims as web sign-in checks them (`checkIdToken`), then that Google gave
+    it to the app (its `azp` is one of `GOOGLE_ANDROID_CLIENT_IDS`), and the
+    nonce is used up. The account is found, linked or made as web sign-in
+    does it (`planGoogleSignIn`), and the answer is the token endpoint's, in
+    the grant the consent page would join: refreshing works unchanged.
+  - Refusals are 400 with an OAuth `error` and words the app can show:
+    `invalid_grant` (not a valid Google token: signature, audience, issuer,
+    expired), `unauthorized_client` (Google gave it to another app),
+    `invalid_nonce` (unknown, expired or used), `unverified_email`,
+    `account_exists` (an account has the address and Google doesn't vouch for
+    it: sign in with the password), `signup_disabled`; a client that isn't
+    the app's own registration gets 401 `invalid_client`, too many tries 429
+    with `Retry-After` (counted per network as logging in is, then per
+    account as Allow is), and Google's keys out of reach 503.
+  - **Create account:** the app's consent link may add `prompt=create`
+    (OpenID Connect), which sends someone signed out to sign-up instead of
+    log-in, and back to the consent page afterwards.
 - **Connected apps:** a grant keeps the name it was made under, so a phone
   connected before SamuelPinoP/Multi#745 shows as "Multi for Android", still
   as the app.
