@@ -125,11 +125,11 @@ export async function noticeAgreement(request: Request, userId: string) {
  * chosen without the new project or task it goes in (400, still pending), someone else's or a missing
  * proposal (404), or one already applied, cancelled or expired, or a change the app's rules refused (409).
  */
-export async function appliedProposal(request: Request, person: WriteActor, proposalId: string) {
+export async function appliedProposal(request: Request, person: WriteActor, proposalId: string, { phone = false }: { phone?: boolean } = {}) {
   const choice = parseApplyRequest(await request.text().catch(() => ""));
   if (!choice.ok) return NextResponse.json({ error: choice.error }, { status: 400 });
   try {
-    const result = await applyProposal(person, proposalId, choice.steps, changeOrigin(request));
+    const result = await applyProposal(person, proposalId, choice.steps, { ...changeOrigin(request), phone });
     if (!result.ok) return NextResponse.json({ error: result.error, proposal: result.proposal }, { status: result.status });
     return NextResponse.json({ proposal: result.proposal });
   } catch (error) {

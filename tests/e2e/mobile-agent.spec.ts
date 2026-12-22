@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type APIResponse, type Browser, t
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
 import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { connectPhone, phoneToken, serverOrigin, type Phone } from "./phone";
+import { realtimeStubPort } from "./realtime-stub";
 
 // The assistant for the Android app (#715): the requests the phone sends (SamuelPinoP/Multi, AssistantServer.kt)
 // to /api/mobile/agent, with a token this test mints as sign-in stores them (./phone.ts). The server's fake model
@@ -40,6 +41,12 @@ function call(phone: Phone, method: "GET" | "POST" | "DELETE", path: string, dat
     headers: { authorization: `Bearer ${phone.token}` },
     ...(data === undefined ? {} : { data }),
   });
+}
+
+/** How many of the person's browsers hear of changes at once (#496), from the live-updates Worker's stand-in (./realtime-stub.ts). */
+async function openSockets(userId: string) {
+  const response = await fetch(`http://127.0.0.1:${realtimeStubPort()}/test/sockets?user=${userId}`);
+  return ((await response.json()) as { open: number }).open;
 }
 
 async function json<T>(response: APIResponse, status = 200): Promise<T> {
@@ -212,8 +219,12 @@ test("Apply needs a phone that may make changes: what it applies is the person's
   const before = await queryDatabase(`SELECT 1 FROM "Task" WHERE "userId" = $1 AND title = $2`, [phone.userId, title]);
   expect(before.rowCount).toBe(0);
 
+  await page.goto("/tasks");
+  await expect.poll(() => openSockets(phone.userId)).toBe(1);
   const applied = await json<{ proposal: Proposal }>(await call(phone, "POST", `/proposals/${proposal.id}/apply`, { steps: [0] }));
   expect(applied.proposal).toMatchObject({ id: proposal.id, state: "applied", applied: [0] });
+  // It shows on the person's open page at once, though nobody else sees it (#744).
+  await expect(page.getByRole("button", { name: `Mark done: ${title}` })).toBeVisible({ timeout: 3_000 });
   // Too late: it answers with the proposal, which says what became of it.
   expect(await json(await call(phone, "POST", `/proposals/${proposal.id}/apply`, { steps: [0] }), 409)).toMatchObject({ proposal: { state: "applied" } });
 

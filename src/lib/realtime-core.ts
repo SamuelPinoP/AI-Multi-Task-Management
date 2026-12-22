@@ -67,21 +67,27 @@ export function liveAudienceWhere(scope: LiveScope): Prisma.UserWhereInput | nul
 }
 
 /**
- * The notify calls for a change, each naming at most NOTIFY_MAX_PEOPLE. None when it concerns only one person:
- * people who work alone never connect, and their own other tabs refresh when they come back to them, as before.
+ * The notify calls for a change, each naming at most NOTIFY_MAX_PEOPLE. One that concerns only one person goes out
+ * only when it came from their phone (#744), since no open page of theirs shows it yet. What they change on a page
+ * is there already, and their other tabs refresh when they come back to them, as before.
  */
-export function notifyGroups(people: readonly string[]) {
+export function notifyGroups(people: readonly string[], { fromPhone = false }: { fromPhone?: boolean } = {}) {
   const unique = [...new Set(people)];
-  if (unique.length < 2) return [];
+  if (unique.length < 2 && !fromPhone) return [];
   const groups: string[][] = [];
   for (let start = 0; start < unique.length; start += NOTIFY_MAX_PEOPLE) groups.push(unique.slice(start, start + NOTIFY_MAX_PEOPLE));
   return groups;
 }
 
 /**
- * Whether someone shares one of these projects with anyone: only then can a change of someone else's reach
- * them, so only then do their tabs connect. `projects` are the ones they can open, with up to two members each.
+ * Whether someone's tabs connect: only when a change made somewhere else can reach them. That's a teammate's, for
+ * someone who shares one of these projects with anyone, or one from their own phone, while the Android app is
+ * connected (`hasPhone`, #744). `projects` are the ones they can open, with up to two members each.
  */
-export function hasTeammates(userId: string, projects: readonly { userId: string; members: readonly { userId: string | null }[] }[]) {
+export function hearsLive(
+  userId: string,
+  { projects, hasPhone }: { projects: readonly { userId: string; members: readonly { userId: string | null }[] }[]; hasPhone: boolean },
+) {
+  if (hasPhone) return true;
   return projects.some((project) => project.userId !== userId || project.members.some((member) => member.userId !== null && member.userId !== userId));
 }

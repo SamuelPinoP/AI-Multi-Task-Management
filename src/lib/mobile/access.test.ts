@@ -5,7 +5,7 @@ import test from "node:test";
 import { mintAccessToken } from "../mcp/access-token";
 import type { GrantCheckDb } from "../mcp/grants";
 import { authorizeMobileRequest, READ_ONLY_MESSAGE } from "./access";
-import { isMobileAppConnection, isMobileAppEnabled, isMobileAppRedirect, MOBILE_API_PATH } from "./app";
+import { isMobileAppConnection, isMobileAppEnabled, isMobileAppRedirect, MOBILE_API_PATH, MOBILE_APP_GRANTS } from "./app";
 
 const SECRET = "test-secret-that-is-long-enough-0123456789";
 const ORIGIN = "https://ai-multi.example";
@@ -175,4 +175,9 @@ test("the app is the one whose addresses are its own scheme, and Connected apps 
   assert.equal(isMobileAppConnection({ name: "Multi for Android", address: "claude.ai" }), false);
   assert.equal(isMobileAppConnection({ name: "Claude", address: "io.github.samuelpinop.aimulti" }), false);
   assert.equal(isMobileAppConnection({ name: "AI Multi for Android", address: null }), false);
+  // The filter that finds someone's phones, whose changes their open pages hear of (#744), takes the same ones.
+  assert.deepEqual(MOBILE_APP_GRANTS, {
+    clientName: { in: ["AI Multi for Android", "Multi for Android"] },
+    clientAddress: { in: ["io.github.samuelpinop.aimulti", "io.github.samuelpinop.aimulti.debug", "com.example.multi"] },
+  });
 });

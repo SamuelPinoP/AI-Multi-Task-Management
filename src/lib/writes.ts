@@ -48,10 +48,11 @@ export function refuse(status: WriteRefusal["status"], error: string): WriteRefu
 }
 
 /**
- * Where a change was made from, for the follow-ups that send something to the AI: the person's
- * country (Vercel's `x-vercel-ip-country`), which decides whether the free tier may serve them.
+ * Where a change was made from. `country` is the person's (Vercel's `x-vercel-ip-country`), for the
+ * follow-ups that send something to the AI: it decides whether the free tier may serve them. `phone`
+ * says that they made it in the Android app, so their own open pages hear of it too (#744).
  */
-export type ChangeOrigin = { country: string | null };
+export type ChangeOrigin = { country: string | null; phone?: boolean };
 
 /** A route's request as a change's origin. Vercel sets the header, so a client can't choose it. */
 export function changeOrigin(request: Request): ChangeOrigin {
@@ -73,7 +74,7 @@ export function runFollowUps(actor: WriteActor, followUps: FollowUp[], origin?: 
     if (commented) after(() => notifyTaskComment(commented));
   }
   // Changes made together, such as an AI proposal's steps, are one hint.
-  if (shared.length) notifyLive(mergeLiveScopes(shared));
+  if (shared.length) notifyLive(mergeLiveScopes(shared), "change", {}, { fromPhone: origin?.phone });
   if (!origin) return;
   for (const estimate of mergeFollowUps(followUps.flatMap((followUp) => (followUp.estimate ? [followUp.estimate] : [])))) {
     after(() => estimateSubtasks(actor.id, estimate, origin.country));

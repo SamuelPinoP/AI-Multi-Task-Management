@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { mintAccessToken } from "../../src/lib/mcp/access-token";
-import { MOBILE_APP_NAME } from "../../src/lib/mobile/app";
+import { MOBILE_APP_IDS, MOBILE_APP_NAME } from "../../src/lib/mobile/app";
 import { queryDatabase, sessionUserId } from "./helpers";
 
 // A phone connected to an account, for the Android app's API (#688, #715): a token the test mints and a grant put
@@ -32,8 +32,8 @@ export async function connectPhone(page: Page, request: APIRequestContext, scope
   const grantId = `e2e-phone-${randomUUID().slice(0, 8)}`;
   const clientId = `e2e-phone-client-${randomUUID().slice(0, 8)}`;
   await queryDatabase(
-    `INSERT INTO "McpGrant" (id, "userId", "clientId", "clientName", scopes, "createdAt") VALUES ($1, $2, $3, $4, $5::text[], (now() AT TIME ZONE 'utc'))`,
-    [grantId, userId, clientId, MOBILE_APP_NAME, scopes],
+    `INSERT INTO "McpGrant" (id, "userId", "clientId", "clientName", "clientAddress", scopes, "createdAt") VALUES ($1, $2, $3, $4, $5, $6::text[], (now() AT TIME ZONE 'utc'))`,
+    [grantId, userId, clientId, MOBILE_APP_NAME, MOBILE_APP_IDS[0], scopes],
   );
   const resource = `${await serverOrigin(request)}/api/mobile`;
   return { userId, grantId, clientId, request, token: phoneToken({ userId, grantId, clientId, scopes, resource }) };

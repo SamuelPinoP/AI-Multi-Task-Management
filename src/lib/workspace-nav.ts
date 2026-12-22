@@ -7,7 +7,8 @@ import { getDirectUnreadCounts } from "@/lib/direct-chats";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { githubSyncUnderWay } from "@/lib/github-sync-core";
 import { chatProjectsWhere, getChatUnreadCounts } from "@/lib/project-chat-unread";
-import { hasTeammates } from "@/lib/realtime-core";
+import { isMobileAppEnabled, MOBILE_APP_GRANTS } from "@/lib/mobile/app";
+import { hearsLive } from "@/lib/realtime-core";
 import { countTrash } from "@/lib/trash";
 import { getGuestUsage } from "@/lib/guest-limits";
 import type { GuestUsage } from "@/lib/guest-limits-core";
@@ -40,8 +41,8 @@ export type WorkspaceNav = {
   trashItems: number;
   /** What a guest has made, for the guest profile's meters (#458); null for accounts. */
   guest: GuestUsage | null;
-  /** Whether the reader shares a project with anyone, so a teammate's change can reach them live (#496). */
-  hasTeammates: boolean;
+  /** Whether a change made elsewhere can reach the reader's open pages live (#496): a teammate's, or their own phone's (#744). */
+  hearsLive: boolean;
   /** Whether a sync with GitHub was due or under way when these were counted (#283): a page that shows tasks then looks again. */
   githubSyncing: boolean;
   /** The workspace stamp these counts go with (`getWorkspaceStamp()`): sent back, it lets the route say only that nothing changed. */
@@ -113,9 +114,10 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     countTrash(user.id),
     getGuestUsage(user),
   ]);
-  const [unreadChat, unreadDirect] = await Promise.all([
+  const [unreadChat, unreadDirect, phones] = await Promise.all([
     getChatUnreadCounts(user.id, chatProjects.map((project) => project.id)),
     getDirectUnreadCounts(user.id),
+    isMobileAppEnabled(process.env) ? prisma.mcpGrant.count({ where: { userId: user.id, revokedAt: null, ...MOBILE_APP_GRANTS } }) : 0,
   ]);
 
   const now = new Date();
@@ -133,7 +135,7 @@ async function countWorkspaceNav(user: NavUser): Promise<Omit<WorkspaceNav, "sta
     unreadNotifications,
     trashItems,
     guest,
-    hasTeammates: hasTeammates(user.id, chatProjects),
+    hearsLive: hearsLive(user.id, { projects: chatProjects, hasPhone: phones > 0 }),
     githubSyncing: getGithubApp() !== null && chatProjects.some((project) => githubConnection(project) !== null && githubSyncUnderWay(project.githubSyncStartedAt, now)),
   };
 }
