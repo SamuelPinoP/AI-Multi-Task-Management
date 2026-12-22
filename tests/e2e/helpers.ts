@@ -62,15 +62,21 @@ export async function leaveAiBox(page: Page) {
 }
 
 /**
- * Opens search with Ctrl K, pressed again until the page has hydrated and listens: a page that just loaded
- * shows before it listens, and a key pressed in between is lost. Only while search is closed, as Ctrl K closes it too.
+ * Presses a key that opens something, again until it shows: a page that just loaded shows before it has hydrated and
+ * listens, and a key pressed in between is lost (#736). Only while it's closed, as some keys close it too.
  */
+export async function pressToOpen(page: Page, key: string, opened: Locator) {
+  await expect(async () => {
+    if (!(await opened.isVisible())) await page.keyboard.press(key);
+    await expect(opened).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
+/** Opens search with Ctrl K, as soon as the page listens. */
 export async function openSearchWithShortcut(page: Page) {
   const field = page.getByPlaceholder("Search or run a command...");
-  await expect(async () => {
-    if (!(await field.isVisible())) await page.keyboard.press("Control+K");
-    await expect(field).toBeFocused({ timeout: 1_000 });
-  }).toPass({ timeout: 15_000 });
+  await pressToOpen(page, "Control+K", field);
+  await expect(field).toBeFocused();
 }
 
 /** Whether a request calls a server action, such as the start page's guest workspace (#628): Next.js names the action in a header. */
@@ -329,6 +335,8 @@ export async function addEditor(browser: Browser, owner: Page, projectId: string
 
 /** The page has nothing WCAG A or AA forbids, as far as axe can tell, and fits the screen's width. `state` names it in a failure. */
 export async function expectAccessible(page: Page, state: string) {
+  // A refresh puts in the page's title anew, and when that comes after the rest, the page has none for a third of a second.
+  await expect(page, `${state} has a title`).toHaveTitle(/\S/);
   // Animations change colors, so let the dialogs' finish first.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

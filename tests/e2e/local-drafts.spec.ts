@@ -182,11 +182,13 @@ test("the New task pop-up keeps what was written when the tab closes or it's clo
 
 test("the AI's message box keeps a message that wasn't sent when the tab closes", async ({ page, context, isMobile }) => {
   await signUpAndLogIn(page, "E2E kept prompt");
+  // The one that shows: while the page still arrives, React can hold a hidden copy of it (#740).
+  const box = (tab: Page) => tab.getByLabel("Message the AI").filter({ visible: true });
   await page.goto("/ai");
-  await page.getByLabel("Message the AI").fill("Plan my week around the launch");
+  await box(page).fill("Plan my week around the launch");
 
   const next = await reopenTab(page, context, "/ai");
-  await expect(next.getByLabel("Message the AI")).toHaveValue("Plan my week around the launch");
+  await expect(box(next)).toHaveValue("Plan my week around the launch");
 
   // The AI bar on the other pages holds the same message.
   await next.goto("/notes");

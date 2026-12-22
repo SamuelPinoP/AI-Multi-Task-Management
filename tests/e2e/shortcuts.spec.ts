@@ -1,13 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { continueAsGuest } from "./helpers";
+import { continueAsGuest, pressToOpen } from "./helpers";
 
 test("keyboard shortcuts open dialogs and move between pages", async ({ page, isMobile }) => {
   test.skip(isMobile, "Shortcuts are for keyboards.");
   await continueAsGuest(page);
 
-  await page.keyboard.press("?");
   const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-  await expect(help).toBeVisible();
+  await pressToOpen(page, "?", help);
   // The Calendar's two tabs keep the keys of the old Events and Calendar items (DES-13).
   await expect(help.locator("li", { hasText: "Calendar: Agenda" }).locator("kbd")).toHaveText(["G", "E"]);
   await expect(help.locator("li", { hasText: "Calendar: Month" }).locator("kbd")).toHaveText(["G", "C"]);
