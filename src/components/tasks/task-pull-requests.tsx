@@ -37,7 +37,8 @@ function LinkList({ links, removable, removing, onRemove }: { links: ShownGithub
               <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium wrap-anywhere hover:text-accent hover:underline">
                 {title} <span className="font-normal text-muted">#{number}</span>
                 <span className="sr-only">
-                  , {state.toLowerCase()} {isPull ? "pull request" : "issue"} (opens GitHub in a new tab)
+                  {" "}
+                  ({state.toLowerCase()} {isPull ? "pull request" : "issue"}, opens GitHub in a new tab)
                 </span>
               </a>
               <p className="mt-0.5 text-xs text-muted">

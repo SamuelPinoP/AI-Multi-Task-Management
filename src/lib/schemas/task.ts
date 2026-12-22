@@ -79,9 +79,9 @@ export const taskCreateSchema = z.object({
 });
 
 /**
- * A task's new state: every field, as the task's edit form sends it. A form that saves something else also sends the
- * status it shows as `statusSeen`: the task then keeps the status it has by now, which a merged pull request may have
- * changed (#283).
+ * A task's new state: every field, as the task's edit form sends it. A save that changes something else says which
+ * status it started from in `statusSeen`: the task then keeps the status it has by now, which a merged pull request may
+ * have changed (#283).
  */
 export const taskUpdateSchema = z.object({
   title,

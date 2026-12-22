@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { Pool } from "pg";
 import { loginToGithub } from "./github-app-stub";
 import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
@@ -92,7 +93,7 @@ test("a pull request starts the task it names and finishes it once it merges", a
   await page.goto(`/tasks/${task.id}`);
   await expect(pullRequests(page).getByRole("heading")).toContainText("0");
   const row = pullRequests(page).getByRole("listitem");
-  await expect(row.getByRole("link")).toHaveAccessibleName("Dark colors for every page #21 , open pull request (opens GitHub in a new tab)");
+  await expect(row.getByRole("link")).toHaveAccessibleName("Dark colors for every page #21 (open pull request, opens GitHub in a new tab)");
   await expect(row.getByRole("link")).toHaveAttribute("href", `https://github.com/${github.full("plans")}/pull/21`);
   await expect(row).toContainText("hubot · Closes this task · updated today at");
   await expect(row.getByText("Open", { exact: true })).toBeVisible();
@@ -240,7 +241,7 @@ test("a pasted address links a pull request or an issue of the project's reposit
   // An issue shows on its own, and moves nothing.
   await field.fill(address("plans", "issues/1#issuecomment-2"));
   await link.click();
-  await expect(rows.filter({ hasText: "Pick a date" }).getByRole("link")).toHaveAccessibleName("Pick a date #1 , open issue (opens GitHub in a new tab)");
+  await expect(rows.filter({ hasText: "Pick a date" }).getByRole("link")).toHaveAccessibleName("Pick a date #1 (open issue, opens GitHub in a new tab)");
   await expect(rows).toHaveCount(2);
   await expectAccessible(page, "a task with pasted links");
   await github.issue("plans", { number: 1, close: true });
@@ -371,4 +372,35 @@ test("a page open since before a pull request merged takes in the merge, and nev
   await comeBack(page);
   await expect(card.getByRole("button", { name: "Move to To Do" })).toBeVisible();
   await expect(card.getByRole("button", { name: "Move to Done" })).toHaveCount(0);
+});
+
+test("a save under way while a pull request merges leaves the task done", async ({ page }) => {
+  await signUpAndLogIn(page, "GitHub sync race");
+  const projectId = await newProject(page);
+  const task = await addTask(page, projectId, "Dark mode");
+  // A sync's part of it, in SQL: it holds the task while the save, which has read the old status, waits to write.
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const merging = await pool.connect();
+  try {
+    await merging.query("BEGIN");
+    const { rows } = await merging.query(`SELECT pg_backend_pid() AS pid FROM "Task" WHERE id = $1 FOR NO KEY UPDATE`, [task.id]);
+    const saving = page.request.patch(`/api/tasks/${task.id}`, {
+      data: { title: task.title, status: "TODO", statusSeen: "TODO", priority: "HIGH", recurrence: "NONE", projectId },
+    });
+    const waiting = () => queryDatabase(`SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, [rows[0].pid]);
+    await expect.poll(async () => (await waiting()).rowCount, { message: "the save waits for the task" }).toBe(1);
+    await merging.query(`UPDATE "Task" SET status = 'DONE', "completedAt" = now() AT TIME ZONE 'utc' WHERE id = $1`, [task.id]);
+    await merging.query("COMMIT");
+    expect((await saving).ok()).toBe(true);
+  } finally {
+    merging.release();
+    await pool.end();
+  }
+
+  expect(await readTask(page, task.id)).toMatchObject({ status: "DONE", completedAt: expect.any(String), priority: "HIGH" });
+  // The history doesn't say that whoever changed the priority finished the task.
+  const { events } = (await (await page.request.get(`/api/tasks/${task.id}/activity`)).json()) as { events: { kind: string }[] };
+  expect(events.map(({ kind }) => kind).sort()).toEqual(["CREATED", "PRIORITY"]);
+  const { rowCount } = await queryDatabase(`SELECT 1 FROM "Activity" WHERE "entityId" = $1 AND action = 'COMPLETED_TASK'`, [task.id]);
+  expect(rowCount).toBe(0);
 });

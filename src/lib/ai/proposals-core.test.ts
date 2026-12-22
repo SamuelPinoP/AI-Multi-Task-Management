@@ -144,7 +144,8 @@ test("a change to a task keeps every field it doesn't name, and a move drops the
   };
   const created = new Map([["new-1", "proj-whitewall"]]);
   const idOf = (item: ItemRef | null) => (item ? (isExisting(item) ? item.id : (created.get(item.ref) ?? null)) : null);
-  const unchanged = { ...current, description: "" };
+  // Saying the status it started from, so the task keeps the one it has by the time this is saved (#283).
+  const unchanged = { ...current, description: "", statusSeen: "IN_PROGRESS" };
   const change = (changes: Extract<ProposalStep, { kind: "update_task" }>["changes"]) => taskUpdateInput(current, { kind: "update_task", task: releaseNotes, changes }, idOf);
 
   assert.deepEqual(taskUpdateInput(current, { kind: "complete_task", task: releaseNotes }, idOf), { ...unchanged, status: "DONE" });

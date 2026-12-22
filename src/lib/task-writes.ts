@@ -163,7 +163,8 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     select: { id: true, status: true, title: true, userId: true, projectId: true, assigneeId: true, description: true, parentId: true, sectionId: true },
   });
   if (!existingTask) return refuse(404, "Task not found");
-  const status = input.status === input.statusSeen ? existingTask.status : input.status;
+  // A save that leaves the status alone doesn't write it: a pull request can merge while the save is under way (#283).
+  const keepsStatus = input.status === input.statusSeen;
 
   if (existingTask.projectId) {
     const existingAccess = await getProjectAccess(existingTask.projectId, actor.id, db);
@@ -190,10 +191,9 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     data: {
       title: input.title,
       description: input.description || null,
-      status,
+      ...(keepsStatus ? {} : { status: input.status, completedAt: nextCompletedAt(existingTask.status, input.status) }),
       priority: input.priority,
       dueDate: input.dueDate,
-      completedAt: nextCompletedAt(existingTask.status, status),
       recurrence: input.recurrence,
       projectId,
       assigneeId,
@@ -213,11 +213,11 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     await db.task.updateMany({ where: { parentId: id }, data: { sectionId } });
   }
   if (labels.ids) await setTaskLabels(id, labels.ids, db === prisma ? undefined : db);
-  await recordTaskChanges(before, actor, db);
+  await recordTaskChanges(before, actor, db, { except: keepsStatus ? "STATUS" : undefined });
 
   const task = await db.task.findUnique({ where: { id }, include: taskInclude(actor.id) });
   if (!task) return refuse(404, "Task not found");
-  const completed = existingTask.status !== "DONE" && task.status === "DONE";
+  const completed = !keepsStatus && existingTask.status !== "DONE" && task.status === "DONE";
   // Edits in the app show in the task's history only; the AI assistant's show in Activity too (#310).
   if (completed || actor.via) {
     await createActivity(

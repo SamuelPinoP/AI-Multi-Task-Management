@@ -4,7 +4,7 @@ import type { Db } from "@/lib/db-client";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess } from "@/lib/project-access";
 import { formatTaskDueDateInput } from "@/lib/task-date-buckets";
-import { diffTaskHistory, mayCommentOnTask, type TaskHistoryState } from "@/lib/task-history";
+import { diffTaskHistory, mayCommentOnTask, type TaskEventKind, type TaskHistoryState } from "@/lib/task-history";
 
 /** What a task's history compares (#279). */
 export const HISTORY_SELECT = {
@@ -48,12 +48,16 @@ export async function loadHistoryStates(ids: string[], db: Db = prisma) {
  */
 export type HistoryActor = { id: string | null; via?: string };
 
-/** Records what changed on each task between `before` and now. */
-export async function recordTaskChanges(before: Map<string, TaskHistoryState>, actor: HistoryActor, db: Db = prisma) {
+/**
+ * Records what changed on each task between `before` and now. `except` is what this change left alone: when that's
+ * different too, something else changed it meanwhile, and says so itself.
+ */
+export async function recordTaskChanges(before: Map<string, TaskHistoryState>, actor: HistoryActor, db: Db = prisma, { except }: { except?: TaskEventKind } = {}) {
   const after = await loadHistoryStates([...before.keys()], db);
   const data = [...before].flatMap(([taskId, old]) => {
     const now = after.get(taskId);
-    return now ? diffTaskHistory(old, now).map((event) => ({ ...event, taskId, actorId: actor.id, via: actor.via ?? null })) : [];
+    const changes = now ? diffTaskHistory(old, now).filter((event) => event.kind !== except) : [];
+    return changes.map((event) => ({ ...event, taskId, actorId: actor.id, via: actor.via ?? null }));
   });
   if (data.length) await db.taskEvent.createMany({ data });
 }

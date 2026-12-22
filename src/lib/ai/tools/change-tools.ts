@@ -324,6 +324,7 @@ function currentTask(task: TaskRow): TaskUpdateData {
   return {
     title: task.title,
     status: task.status,
+    statusSeen: task.status,
     priority: task.priority,
     recurrence: task.recurrence,
     dueDate: task.dueDate,
