@@ -7,28 +7,37 @@ type PdfJs = typeof import("pdfjs-dist");
 const MAX_CACHED_DOCUMENTS = 12;
 const MAX_CANVAS_SIDE = 4096;
 
-let pdfjsPromise: Promise<PdfJs> | null = null;
+/** pdf.js, with what fails if its worker's script can't load: pdf.js doesn't notice, and would wait for the worker for ever. */
+type Loaded = { pdfjs: PdfJs; workerLost: Promise<never> };
+
+let loading: Promise<Loaded> | null = null;
 type CachedDocument = { promise: Promise<PDFDocumentProxy>; task?: PDFDocumentLoadingTask };
 const documentCache = new Map<string, CachedDocument>();
 
 function loadPdfJs() {
-  if (!pdfjsPromise) {
-    pdfjsPromise = import("pdfjs-dist")
-      .then((pdfjs) => {
-        if (!pdfjs.GlobalWorkerOptions.workerPort) {
-          pdfjs.GlobalWorkerOptions.workerPort = new Worker(
-            new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url),
-            { type: "module" },
-          );
-        }
-        return pdfjs;
-      })
-      .catch((error) => {
-        pdfjsPromise = null;
-        throw error;
+  loading ??= import("pdfjs-dist")
+    .then((pdfjs) => {
+      const worker = new Worker(new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url), { type: "module" });
+      pdfjs.GlobalWorkerOptions.workerPort = worker;
+      const workerLost = new Promise<never>((_, reject) => {
+        const lost = () => {
+          worker.terminate();
+          // The next PDF tries again, with a new one.
+          loading = null;
+          reject(new Error("The script that draws PDFs couldn't be loaded."));
+        };
+        worker.addEventListener("error", lost);
+        // It says something as soon as it runs.
+        worker.addEventListener("message", () => worker.removeEventListener("error", lost), { once: true });
       });
-  }
-  return pdfjsPromise;
+      workerLost.catch(() => undefined);
+      return { pdfjs, workerLost };
+    })
+    .catch((error) => {
+      loading = null;
+      throw error;
+    });
+  return loading;
 }
 
 /**
@@ -42,12 +51,12 @@ export function loadPdfDocument(url: string) {
 
   const entry = {} as CachedDocument;
   entry.promise = (async () => {
-    const pdfjs = await loadPdfJs();
+    const { pdfjs, workerLost } = await loadPdfJs();
     const response = await fetch(url);
     if (!response.ok) throw new Error(`PDF request failed with ${response.status}`);
     const data = new Uint8Array(await response.arrayBuffer());
     entry.task = pdfjs.getDocument({ data });
-    return entry.task.promise;
+    return Promise.race([entry.task.promise, workerLost]);
   })();
 
   documentCache.set(url, entry);

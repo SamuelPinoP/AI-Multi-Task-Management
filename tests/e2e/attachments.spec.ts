@@ -277,6 +277,32 @@ test("files can be picked, dropped or pasted on a task, of the kinds the chat ta
   await expect(file(page, "Open", "shopping.txt")).toBeEnabled();
 });
 
+test("a PDF that can't be drawn still shows and opens, and is drawn once it can be", async ({ page }) => {
+  await signUpAndLogIn(page, "E2E files");
+  // What draws PDFs runs in a worker, whose script doesn't load at first, as when the connection drops.
+  await page.addInitScript(() => {
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      constructor(script: string | URL, options?: WorkerOptions) {
+        super(document.documentElement.dataset.workersLoad ? script : "/not-there.js", options);
+      }
+    };
+  });
+  await openTask(page, await addTask(page));
+  await pick(page, "sample-brief.pdf");
+  await expect(file(page, "Open", "sample-brief.pdf")).toBeEnabled();
+  await expect(attachments(page).getByText("PDF", { exact: true }), "its kind, beside its name and in place of its first page").toHaveCount(2);
+  await file(page, "Open", "sample-brief.pdf").click();
+  const viewer = page.getByRole("dialog", { name: "sample-brief.pdf" });
+  await expect(viewer.locator("iframe"), "the browser's own viewer").toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+
+  await page.evaluate(() => void (document.documentElement.dataset.workersLoad = "yes"));
+  await file(page, "Open", "sample-brief.pdf").click();
+  await expect(viewer.locator("canvas").first()).toBeVisible();
+});
+
 test("a file removed from one device stays on the others, and one anyone deletes leaves them all", async ({ page, browser }) => {
   test.setTimeout(120_000);
   await signUpAndLogIn(page, "E2E files owner");
