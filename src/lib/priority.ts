@@ -20,7 +20,7 @@ export const priorityLabels: Record<Priority, string> = {
   NONE: "No priority",
 };
 
-/** Short labels for small badges; No priority shows no badge at all. */
+/** Short labels for small badges in lists and on cards; No priority shows no badge at all. */
 export const priorityBadgeLabels: Record<Priority, string> = {
   URGENT: "Urgent",
   HIGH: "High",
