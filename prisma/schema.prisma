@@ -67,6 +67,7 @@ model User {
   projectComments              ProjectComment[]
   projectCommentAttachments    ProjectCommentAttachment[]
   projectChatAttachmentUploads ProjectChatAttachmentUpload[]
+  attachments                  Attachment[]
   treePages                    TreePage[]
   recentShortcut               RecentShortcut?
   projectChatReads             ProjectChatRead[]
@@ -545,6 +546,7 @@ model Note {
   event   Event?  @relation(fields: [eventId], references: [id], onDelete: SetNull)
   /// Tasks made from this note (SMART-05).
   tasks   Task[]
+  attachments Attachment[]
 
   @@index([eventId])
   @@index([deletedById])
@@ -601,6 +603,7 @@ model Task {
   comments  TaskComment[]
   events    TaskEvent[]
   links     TaskLink[]
+  attachments Attachment[]
 
   @@index([parentId])
   @@index([deletedById])
@@ -1018,6 +1021,52 @@ model ProjectChatAttachmentUpload {
 
   @@index([projectId, userId])
   @@index([expiresAt])
+}
+
+/// A file attached to a note or a task (#743): its name, size and checksum, never the file. The file stays on the devices
+/// of the person who attached it, and goes from one of them to another directly (the README's "Attachments").
+/// Exactly one of `noteId` and `taskId` is set, which the database checks. To attach files to another kind of item, add its
+/// column here and to that check, and its entry in `PARENTS` (src/lib/attachments/server.ts).
+model Attachment {
+  /// Made by the device that attached the file (a UUID), so it can store the file under it first.
+  id        String   @id
+  /// Who attached it: the file goes only between their devices, and only they can delete it.
+  userId    String
+  noteId    String?
+  taskId    String?
+  name      String
+  /// The file's own type as the device gave it, such as "image/png". Pages show a file with `shownType()` instead.
+  type      String
+  /// In bytes, up to ATTACHMENT_MAX_BYTES.
+  size      Int
+  /// What the file's contents add up to (src/lib/attachments/checksum.ts), so a device knows it received the same file.
+  checksum  String
+  createdAt DateTime @default(now())
+
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  note   Note?            @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  task   Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  copies AttachmentCopy[]
+
+  @@index([userId])
+  @@index([noteId])
+  @@index([taskId])
+}
+
+/// A device that has an attachment's file (#743): each one says which files it holds, so the others can tell where a file is
+/// and warn before the last copy goes.
+model AttachmentCopy {
+  attachmentId String
+  /// The device's own random ID: one per browser and account.
+  deviceId     String
+  /// Such as "Chrome on Windows".
+  deviceName   String
+  createdAt    DateTime @default(now())
+
+  attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+
+  @@id([attachmentId, deviceId])
+  @@index([deviceId])
 }
 
 /// Request counters for rate limiting (src/lib/rate-limit.ts). The key is a

@@ -62,6 +62,8 @@ export const STAMP_SKIPPED: Record<string, string> = {
     "A log written with each change it records, to a task, note, event, project or message, which moves the stamp itself. It only grows and has no index for a reader, so reading it would mean reading all of it.",
   ProjectCommentAttachment: "Added with its message, which counts.",
   ProjectChatAttachmentUpload: "Uploads still in progress.",
+  Attachment: "Attaching or deleting a file also moves its note's or task's updatedAt (#743).",
+  AttachmentCopy: "Which devices have an attached file (#743): asked of the devices themselves when one opens it.",
   RateLimit: "Never shown.",
   EmailHourlyCount: "Never shown.",
   SignupSummary: "Which weeks' sign-up summaries were emailed to the admins (#699), never shown.",
