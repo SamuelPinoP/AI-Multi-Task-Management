@@ -154,7 +154,8 @@ export function githubInstallations(
    * for a new one says which, so a refused token is replaced, after a second try when it's new.
    *
    * `etag` is what GitHub gave with this answer last time. While nothing in it changed, GitHub says only that, which
-   * doesn't count toward its limits, and `data` is null.
+   * doesn't count toward its limits, and `data` is null. GitHub ties it to the token too: with a new one, all of it comes
+   * again.
    */
   async function get(connection: GithubConnection, path: string, etag: string | null = null): Promise<Answer<{ data: unknown; etag: string | null }>> {
     let waited = false;

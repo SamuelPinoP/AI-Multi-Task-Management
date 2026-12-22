@@ -770,10 +770,13 @@ A sync starts once a page that shows the project's tasks is sent, so no page
 waits for GitHub, when someone comes back to such a page, or with **Sync now**. A
 project syncs at most every 2 minutes, however many people have it open: one SQL
 statement checks the last sync's time and takes the next one. A sync asks for
-the pull requests that changed since the last one, newest first, with the last
-answer's `ETag`, so mostly GitHub answers that nothing changed, in one request.
-Issues are asked for only in a project where someone linked one. The rules are
-in `src/lib/github-sync-core.ts`, and what a task shows is in `TaskLink`.
+the pull requests that changed since the last one, newest first, usually in one
+request. It sends the last answer's `ETag`, so GitHub can answer only that
+nothing changed, which doesn't count toward its limits. GitHub ties an `ETag` to
+the token it came with, so a server with a new token (they last an hour) gets
+the last 30 pull requests again. Issues are asked for only in a project where
+someone linked one. The rules are in `src/lib/github-sync-core.ts`, and what a
+task shows is in `TaskLink`.
 
 What a sync changed shows in the other open tabs at once when live updates are
 on (below), and in the tab that set it off a few seconds later. Coming back to a
