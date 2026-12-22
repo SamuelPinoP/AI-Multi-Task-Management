@@ -3,12 +3,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  KNOWS_NOTHING,
+  NOT_IN_PROJECT,
   RECORDS,
   SYNC_LAG_MS,
   SYNC_MAX_CHANGES,
   SYNC_RECORD_DAYS,
   UNREADABLE,
+  changedWithIt,
   changesOwnerFields,
+  checkParent,
   createdAtFrom,
   decodeCursor,
   encodeCursor,
@@ -17,6 +21,7 @@ import {
   isCursorExpired,
   labelFields,
   labelValues,
+  memberName,
   mergeStreams,
   nextCursor,
   noteFields,
@@ -26,13 +31,16 @@ import {
   projectFields,
   projectValues,
   savedDifferently,
+  sentParent,
   startCursor,
   syncItem,
+  taskAssignee,
   taskFields,
   taskLabelIds,
   taskValues,
   trashedAt,
   versionOf,
+  type Knows,
   type StreamEntry,
   type StreamKey,
   type SyncCursor,
@@ -41,6 +49,8 @@ import {
 const NOW = new Date("2026-12-20T12:00:00.000Z");
 const UUID = "0b7e9a52-3c1d-4f6e-8a9b-1c2d3e4f5a6b";
 const DAY = 86_400_000;
+/** What a version of the app with subtasks and assignees (#742) says it knows. */
+const KNOWS_BOTH: Knows = { subtasks: true, assignees: true };
 
 // ---- The request
 
@@ -74,12 +84,22 @@ test("a request has an account, a cursor and changes, each checked on its own", 
 test("a request that isn't one is refused whole", () => {
   const empty = parseSyncRequest({});
   assert.ok(empty.ok, "everything may be left out");
-  assert.deepEqual(empty.request, { account: null, cursor: null, changes: [], push: null });
-  for (const body of [null, [], "sync", { account: 7 }, { cursor: {} }, { changes: {} }, { changes: [{ id: "x" }] }, { push: true }]) {
+  assert.deepEqual(empty.request, { account: null, cursor: null, changes: [], push: null, knows: KNOWS_NOTHING });
+  for (const body of [null, [], "sync", { account: 7 }, { cursor: {} }, { changes: {} }, { changes: [{ id: "x" }] }, { push: true }, { knows: "subtasks" }, { knows: [1] }]) {
     assert.equal(parseSyncRequest(body).ok, false, JSON.stringify(body));
   }
   const tooMany = Array.from({ length: SYNC_MAX_CHANGES + 1 }, () => ({ kind: "task", id: UUID, version: null, fields: {} }));
   assert.deepEqual(parseSyncRequest({ changes: tooMany }), { ok: false, error: "A request has at most 100 changes." });
+});
+
+test("an app says what it knows, one thing at a time, and AI Multi passes over what it doesn't have itself", () => {
+  const knows = (value: unknown) => {
+    const parsed = parseSyncRequest({ knows: value });
+    return parsed.ok && parsed.request.knows;
+  };
+  for (const value of [undefined, null, [], ["sections"]]) assert.deepEqual(knows(value), KNOWS_NOTHING, JSON.stringify(value));
+  assert.deepEqual(knows(["subtasks", "assignees"]), KNOWS_BOTH);
+  assert.deepEqual(knows(["assignees", "sections"]), { subtasks: false, assignees: true });
 });
 
 test("days are yyyy-MM-dd and real", () => {
@@ -98,6 +118,15 @@ test("a cursor comes back as it went out, and anything else is no cursor", () =>
   const forged = (parts: unknown[]) => `1.${Buffer.from(JSON.stringify(parts)).toString("base64url")}`;
   for (const value of ["", "1.", "2.W10", "1.not-base64!", forged([1, 2, "a", 3, 4]), forged([-1, 2, "a", 3, 4, null]), forged([1, 9, "a", 3, 4, null]), forged([1, RECORDS, "x", 3, 4, null]), "1." + "A".repeat(600)]) {
     assert.equal(decodeCursor(value), null, value);
+  }
+});
+
+test("a cursor goes on only for an app that knows the same: one updated since reads everything again (#742)", () => {
+  const known: Knows[] = [KNOWS_NOTHING, { subtasks: true, assignees: false }, { subtasks: false, assignees: true }, KNOWS_BOTH];
+  for (const [from, had] of known.entries()) {
+    for (const [to, has] of known.entries()) {
+      assert.deepEqual(decodeCursor(encodeCursor(cursor(), had), has), from === to ? cursor() : null, `${JSON.stringify(had)} to ${JSON.stringify(has)}`);
+    }
   }
 });
 
@@ -239,6 +268,62 @@ test("each kind's fields are the phone's names, with days as yyyy-MM-dd and empt
   assert.deepEqual(noteFields({ title: "", content: "Milk", createdAt }), { title: null, content: "Milk", createdAt: "2026-11-01T09:30:00.000Z" });
 });
 
+const PROJECT = { name: "Launch", description: "Spring", color: "#2563eb", status: "ACTIVE", priority: "HIGH", createdAt: new Date("2026-11-01T09:30:00.000Z") };
+const TASK = {
+  title: "Ship it",
+  description: null,
+  status: "DONE",
+  completedAt: new Date("2026-12-01T10:00:00.000Z"),
+  priority: "NONE",
+  dueDate: new Date("2026-12-24T00:00:00.000Z"),
+  projectId: "p1",
+  createdAt: new Date("2026-11-01T09:30:00.000Z"),
+  parentId: "t0",
+  assigneeId: "m1",
+};
+
+test("an app that says nothing gets, to the letter, what it got before subtasks and assignees synced (#742)", () => {
+  // Written down from the code as it was then. Installed versions have these versions and cursors on the phone: a
+  // new field here would make every item they hold look changed.
+  const project = projectFields(PROJECT);
+  assert.equal(JSON.stringify(project), '{"name":"Launch","description":"Spring","color":"#2563eb","status":"ACTIVE","priority":"HIGH","createdAt":"2026-11-01T09:30:00.000Z"}');
+  assert.equal(versionOf(project, null), "talKCzljYieTrJLijN17Bg");
+  assert.equal(
+    JSON.stringify(syncItem("task", "t1", taskFields(TASK, ["l2", "l1"]), NOW, null)),
+    '{"kind":"task","id":"t1","version":"JQx1RwwA7N7QRBrhWBTRM-","updatedAt":"2026-12-20T12:00:00.000Z","deletedAt":null,"fields":{"title":"Ship it","description":null,' +
+      '"status":"DONE","completedAt":"2026-12-01T10:00:00.000Z","priority":"NONE","dueDate":"2026-12-24","projectId":"p1","labelIds":["l1","l2"],"createdAt":"2026-11-01T09:30:00.000Z"}}',
+  );
+  assert.equal(encodeCursor(cursor()), "1.WzE3OTc3Njc5NDAwMDAsMiwidGFzay1hIiwxNzk3NjgxNjAwMDAwLDEsbnVsbF0");
+  assert.deepEqual(decodeCursor("1.WzE3OTc3Njc5NDAwMDAsMiwidGFzay1hIiwxNzk3NjgxNjAwMDAwLDEsbnVsbF0"), cursor());
+});
+
+test("an app that knows them gets a task's parent and assignee, and a project's people", () => {
+  const today = taskFields(TASK, []);
+  assert.deepEqual(taskFields(TASK, [], KNOWS_BOTH), { ...today, parentId: "t0", assigneeId: "m1" });
+  assert.deepEqual(taskFields({ ...TASK, parentId: null, assigneeId: null }, [], KNOWS_BOTH), { ...today, parentId: null, assigneeId: null });
+  assert.deepEqual(taskFields(TASK, [], { subtasks: true, assignees: false }), { ...today, parentId: "t0" });
+  assert.deepEqual(taskFields(TASK, [], { subtasks: false, assignees: true }), { ...today, assigneeId: "m1" });
+
+  // Nothing but an ID and a name goes to the phone, whatever else the row has.
+  const people = [{ id: "m1", name: "Ana Torres", email: "ana@example.com" }, { id: "m2", name: "bea@example.com", role: "EDITOR" }];
+  const project = projectFields(PROJECT, people);
+  assert.deepEqual(project, { ...projectFields(PROJECT), members: [{ id: "m1", name: "Ana Torres" }, { id: "m2", name: "bea" }] });
+  assert.deepEqual(projectFields(PROJECT, []).members, []);
+  assert.notEqual(versionOf(project, null), versionOf(projectFields(PROJECT, people.slice(1)), null), "someone leaving changes the project's version");
+});
+
+test("a member's name never has an email address in it", () => {
+  for (const [name, shown] of [
+    ["Ana Torres", "Ana Torres"],
+    ["ana.torres@example.com", "ana.torres"],
+    ["Ana ana.torres@example.com", "Ana ana.torres"],
+    ["@ana", "@ana"],
+    ["Ana @ Design", "Ana @ Design"],
+  ]) {
+    assert.equal(memberName(name), shown);
+  }
+});
+
 test("an event shows its day, its start time and its last day in wall-clock time", () => {
   const allDay = eventFields({ title: "Trip", description: null, location: null, startTime: new Date("2026-12-24T00:00:00.000Z"), endTime: new Date("2026-12-27T00:00:00.000Z"), hasStartTime: false, recurrence: "NONE" });
   assert.deepEqual(allDay, { title: "Trip", description: null, location: null, date: "2026-12-24", startTime: null, endDate: "2026-12-27", repeats: "NONE" });
@@ -267,6 +352,22 @@ test("saved returns only what AI Multi saved differently, sets compared as sets"
     labelIds: ["l1", "l2"],
     projectId: null,
   });
+});
+
+test("an app that knows more also hears what else a change brought along (#742)", () => {
+  const had = { title: "Book it", labelIds: ["l1"], projectId: "p1", parentId: null, assigneeId: "m1" };
+  // Moved to another project, it left its label and its assignee behind, which the phone didn't say.
+  const moved = { ...had, labelIds: [], projectId: "p2", assigneeId: null };
+  assert.deepEqual(changedWithIt(had, { projectId: "p2" }, moved), { labelIds: [], assigneeId: null });
+  assert.deepEqual(savedDifferently({ projectId: "p2" }, moved), {}, "the first versions hear only of what they sent");
+  assert.deepEqual(changedWithIt(had, { title: "Book it" }, had), {});
+  // A new subtask went where its parent is; what the phone left out of a new item is told too, unless it's empty.
+  assert.deepEqual(changedWithIt(null, { title: "Call", projectId: "p1", parentId: "t0" }, { title: "Call", projectId: "p2", parentId: "t0", assigneeId: null, status: "TODO" }), { projectId: "p2", status: "TODO" });
+
+  const members = [{ id: "m1", name: "Ana" }, { id: "m2", name: "Bea" }];
+  assert.deepEqual(changedWithIt({ name: "Launch", members }, { priority: "HIGH" }, { name: "Launch", priority: "HIGH", members }), {});
+  assert.deepEqual(savedDifferently({ members: [] }, { members }), { members }, "a project's people are only for the phone to read");
+  assert.deepEqual(savedDifferently({ members: [members[0], { id: "m2", name: "Beatriz" }] }, { members }), { members });
 });
 
 test("a new item keeps the phone's time unless it can't be right", () => {
@@ -323,6 +424,40 @@ test("a task's labels are its project's (or the person's own), at most 20", () =
   assert.deepEqual(taskLabelIds(["l1", "other", "l1", 7], ["l9"], scope), ["l1"]);
   assert.deepEqual(taskLabelIds(undefined, ["l9", "old-project"], scope), ["l9"], "left out, it keeps those that still fit");
   assert.equal(taskLabelIds([...scope], [], scope).length, 20);
+});
+
+test("a subtask goes under a task the person sees and can change, one level deep", () => {
+  assert.equal(sentParent({ parentId: "t0" }), "t0");
+  for (const parentId of [undefined, null, "", 7]) assert.equal(sentParent({ parentId }), null);
+
+  const projects = new Set(["p1"]);
+  assert.equal(checkParent({ projectId: "p1", parentId: null }, projects), null);
+  assert.equal(checkParent({ projectId: null, parentId: null }, projects), null, "a task of their own, without a project");
+  assert.deepEqual(checkParent(undefined, projects), { refused: "Its parent task isn't on AI Multi." });
+  assert.deepEqual(checkParent({ projectId: "p1", parentId: "t0" }, projects), { refused: "Subtasks can't have their own subtasks." });
+  assert.deepEqual(checkParent({ projectId: "left", parentId: null }, projects), { refused: NOT_IN_PROJECT });
+});
+
+test("a task's assignee is someone in the project it's in, and stays behind when it moves", () => {
+  const members = new Map([["m1", "p1"], ["m2", "p1"], ["n1", "p2"]]);
+  const current = { projectId: "p1", assigneeId: "m1" };
+  const elsewhere = { refused: "Only someone in the task's project can be assigned to it." };
+
+  assert.deepEqual(taskAssignee({ title: "x" }, current, "p1", members), { assigneeId: "m1" }, "left out, it keeps its own");
+  assert.deepEqual(taskAssignee({ assigneeId: "m2" }, current, "p1", members), { assigneeId: "m2" });
+  for (const nobody of [null, ""]) assert.deepEqual(taskAssignee({ assigneeId: nobody }, current, "p1", members), { assigneeId: null });
+  // Someone of another project, someone removed since, and what isn't an ID.
+  for (const assigneeId of ["n1", "gone", 7]) assert.deepEqual(taskAssignee({ assigneeId }, current, "p1", members), elsewhere);
+
+  assert.deepEqual(taskAssignee({ projectId: "p2" }, current, "p2", members), { assigneeId: null });
+  assert.deepEqual(taskAssignee({ projectId: "p2", assigneeId: "n1" }, current, "p2", members), { assigneeId: "n1" });
+  assert.deepEqual(taskAssignee({ projectId: "p2", assigneeId: "m1" }, current, "p2", members), elsewhere);
+  assert.deepEqual(taskAssignee({ projectId: null, assigneeId: "m1" }, current, null, members), { refused: "Only a task in a project can be assigned to someone." });
+
+  // The phone put it in a project the person can't use: it stays where it was, and so does who has it.
+  assert.deepEqual(taskAssignee({ projectId: "closed", assigneeId: "x1" }, current, "p1", members), { assigneeId: "m1" });
+  assert.deepEqual(taskAssignee({ projectId: "closed", assigneeId: "x1" }, null, null, members), { assigneeId: null });
+  assert.deepEqual(taskAssignee({ projectId: "p1", assigneeId: "m2" }, null, "p1", members), { assigneeId: "m2" });
 });
 
 test("a note needs a title or text", () => {

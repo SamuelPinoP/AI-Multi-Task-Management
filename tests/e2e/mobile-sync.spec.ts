@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIResponse } from "@playwright/test";
-import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { connectPhone, type Phone } from "./phone";
+import { realtimeStubPort } from "./realtime-stub";
 
 // The Android app's sync (#688): the requests the phone sends (SamuelPinoP/Multi, SyncServer.kt) against the
 // local server, with a token this test mints and a grant put in by hand, as sign-in stores them (./phone.ts);
@@ -15,20 +16,24 @@ type Item = { kind: string; id: string; version: string | null; updatedAt: strin
 type Result = { kind: string; id: string; status: string; version?: string; fields?: Fields; item?: Item; reason?: string };
 type Answer = { account: string; time: string; results: Result[]; items: Item[]; cursor: string; more: boolean; push: boolean };
 type Change = { kind: string; id: string; version: string | null; deletedAt: string | null; fields: Fields };
+type Body = { account?: string | null; cursor?: string | null; changes?: Change[]; knows?: string[] };
+
+/** What a version of the app that knows subtasks and assignees (#742) says in every sync. The others say nothing. */
+const KNOWS = ["subtasks", "assignees"];
 
 async function json<T = { id: string }>(response: APIResponse): Promise<T> {
   expect(response.ok(), `${response.url()}: ${await response.text()}`).toBe(true);
   return (await response.json()) as T;
 }
 
-function post(phone: Phone, body: { account?: string | null; cursor?: string | null; changes?: Change[] }) {
+function post(phone: Phone, body: Body) {
   return phone.request.post("/api/mobile/sync", {
     headers: { authorization: `Bearer ${phone.token}` },
     data: { account: phone.userId, cursor: null, changes: [], ...body },
   });
 }
 
-async function sync(phone: Phone, body: { account?: string | null; cursor?: string | null; changes?: Change[] }) {
+async function sync(phone: Phone, body: Body) {
   const response = await post(phone, body);
   expect(response.status(), await response.text()).toBe(200);
   expect(response.headers()["cache-control"]).toBe("no-store");
@@ -36,11 +41,11 @@ async function sync(phone: Phone, body: { account?: string | null; cursor?: stri
 }
 
 /** Reads pages until there are no more, as the phone does: the latest of each item, and the cursor to keep. */
-async function readAll(phone: Phone, cursor: string | null) {
+async function readAll(phone: Phone, cursor: string | null, knows?: string[]) {
   const items = new Map<string, Item>();
   let pages = 0;
   for (;;) {
-    const answer = await sync(phone, { cursor });
+    const answer = await sync(phone, { cursor, knows });
     pages += 1;
     expect(answer.account).toBe(phone.userId);
     // A phone that sent no address gets no push messages (#689, mobile-push.spec.ts).
@@ -54,6 +59,12 @@ async function readAll(phone: Phone, cursor: string | null) {
 }
 
 const change = (kind: string, id: string, version: string | null, fields: Fields, deletedAt: string | null = null): Change => ({ kind, id, version, deletedAt, fields });
+
+/** How many of the person's browsers hear of changes at once (#496), from the live-updates Worker's stand-in (./realtime-stub.ts). */
+async function openSockets(userId: string) {
+  const response = await fetch(`http://127.0.0.1:${realtimeStubPort()}/test/sockets?user=${userId}`);
+  return ((await response.json()) as { open: number }).open;
+}
 
 test("a phone reads everything in pages, then what changed on AI Multi: edits, a deleted label off its task, and items gone for good", async ({ page, request }) => {
   test.setTimeout(120_000);
@@ -84,7 +95,7 @@ test("a phone reads everything in pages, then what changed on AI Multi: edits, a
   expect(first.items.get(`task:${task.id}`)?.fields).toMatchObject({ title: "Pack the car", status: "TODO", dueDate: "2026-12-24", projectId: project.id, labelIds: [label.id] });
   expect(first.items.get(`note:${note.id}`)?.fields).toMatchObject({ title: "Route", content: "Coast road" });
   expect(first.items.get(`event:${event.id}`)?.fields).toEqual({ title: "Ferry", description: null, location: null, date: "2026-12-26", startTime: "08:30", endDate: null, repeats: "NONE" });
-  expect(first.items.has(`task:${subtask.id}`), "subtasks don't sync").toBe(false);
+  expect(first.items.has(`task:${subtask.id}`), "subtasks don't sync with an app that doesn't say it knows them").toBe(false);
   for (const item of first.items.values()) expect(item.version).toMatch(/^[A-Za-z0-9_-]{22}$/);
 
   // On AI Multi: the task is renamed, its label deleted, a note trashed and then deleted for good.
@@ -252,6 +263,166 @@ test("a member's phone syncs a shared project and its tasks but not its name, an
   await memberContext.close();
 });
 
+test("an app that says it knows subtasks and assignees gets them, with each project's people by name; one that doesn't gets what it always got", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Phone planner");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Wedding") } }));
+  const helperPage = await addEditor(browser, page, project.id, "Phone helper");
+  // Someone without an account, added under an email address, which AI Multi shows and the phone never gets.
+  const { member: guest } = await json<{ member: { id: string } }>(await web.post(`/api/projects/${project.id}/members`, { data: { name: "kim@example.test", role: "EDITOR" } }));
+  const { members } = await json<{ members: { id: string; name: string }[] }>(await web.get(`/api/projects/${project.id}`));
+  const helper = members.find((member) => member.id !== guest.id)!;
+  const label = await json(await web.post("/api/labels", { data: { name: "Music", projectId: project.id } }));
+  const task = await json(await web.post("/api/tasks", { data: { title: "Book the band", projectId: project.id, assigneeId: helper.id } }));
+  const subtask = await json(await web.post("/api/tasks", { data: { title: "Ask for a quote", parentId: task.id, assigneeId: guest.id, labelIds: [label.id] } }));
+  const [projectKey, taskKey, subtaskKey] = [`project:${project.id}`, `task:${task.id}`, `task:${subtask.id}`];
+
+  // Released versions of the app say nothing: every field is one they know, and there is no sign of the others.
+  const older = await connectPhone(page, request);
+  const olderFirst = await readAll(older, null);
+  expect(Object.keys(olderFirst.items.get(projectKey)!.fields!)).toEqual(["name", "description", "color", "status", "priority", "createdAt"]);
+  expect(Object.keys(olderFirst.items.get(taskKey)!.fields!)).toEqual(["title", "description", "status", "completedAt", "priority", "dueDate", "projectId", "labelIds", "createdAt"]);
+  expect(olderFirst.items.has(subtaskKey)).toBe(false);
+
+  const newer = await connectPhone(page, request);
+  const first = await readAll(newer, null, KNOWS);
+  expect(first.items.get(projectKey)?.fields?.members).toEqual([
+    { id: helper.id, name: helper.name },
+    { id: guest.id, name: "kim" },
+  ]);
+  expect(first.items.get(taskKey)?.fields).toMatchObject({ title: "Book the band", parentId: null, assigneeId: helper.id });
+  expect(first.items.get(subtaskKey)?.fields).toMatchObject({ title: "Ask for a quote", projectId: project.id, parentId: task.id, assigneeId: guest.id, labelIds: [label.id] });
+  const keys = [...first.items.keys()];
+  expect(keys.indexOf(taskKey), "a parent comes before its subtasks").toBeLessThan(keys.indexOf(subtaskKey));
+  expect(JSON.stringify([...first.items.values()]), "nobody's email address").not.toContain("@");
+
+  // An app that was updated has a cursor from before it knew them, and one that went back to an older version the other
+  // way round: both read everything again.
+  for (const [phone, body] of [
+    [older, { cursor: olderFirst.cursor, knows: KNOWS }],
+    [newer, { cursor: first.cursor }],
+    [newer, { cursor: first.cursor, knows: ["subtasks"] }],
+  ] as const) {
+    const response = await post(phone, body as Body);
+    expect(response.status()).toBe(410);
+    expect(await response.json()).toEqual({ error: "cursor_expired" });
+  }
+
+  // On AI Multi: the subtask's label is deleted, and the helper is removed from the project, so nobody has the task.
+  await json(await web.delete(`/api/labels/${label.id}`));
+  await json(await web.delete(`/api/projects/${project.id}/members/${helper.id}`));
+  const second = await readAll(newer, first.cursor, KNOWS);
+  expect(second.items.get(projectKey)?.fields?.members).toEqual([{ id: guest.id, name: "kim" }]);
+  expect(second.items.get(taskKey)?.fields).toMatchObject({ assigneeId: null });
+  expect(second.items.get(subtaskKey)?.fields).toMatchObject({ assigneeId: guest.id, labelIds: [] });
+  const olderSecond = await readAll(older, olderFirst.cursor);
+  for (const key of [projectKey, taskKey]) {
+    expect(olderSecond.items.get(key)?.version ?? olderFirst.items.get(key)!.version, "nothing it knows changed").toBe(olderFirst.items.get(key)!.version);
+  }
+  expect(olderSecond.items.has(subtaskKey)).toBe(false);
+
+  // The Trash takes the parent alone, as on the web. Deleted for good, it takes its subtasks along.
+  await json(await web.delete(`/api/tasks/${task.id}`));
+  const trashed = await readAll(newer, second.cursor, KNOWS);
+  expect(trashed.items.get(taskKey)?.deletedAt).toBeTruthy();
+  expect(trashed.items.get(subtaskKey) ?? second.items.get(subtaskKey)).toMatchObject({ deletedAt: null, fields: { parentId: task.id } });
+  await json(await web.delete("/api/trash"));
+  const gone = await readAll(newer, trashed.cursor, KNOWS);
+  for (const key of [taskKey, subtaskKey]) expect(gone.items.get(key)).toMatchObject({ version: null, fields: null });
+  const olderGone = await readAll(older, olderSecond.cursor);
+  expect(olderGone.items.get(taskKey)).toMatchObject({ version: null, fields: null });
+  expect(olderGone.items.has(subtaskKey)).toBe(false);
+  await helperPage.context().close();
+});
+
+test("a phone makes, assigns and moves tasks and subtasks by the web's rules, and a refusal says why", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  const owner = await signUpAndLogIn(page, "Phone mover");
+  const web = page.request;
+  const [move, garden] = [await json(await web.post("/api/projects", { data: { name: uniqueName("Move") } })), await json(await web.post("/api/projects", { data: { name: uniqueName("Garden") } }))];
+  const helperPage = await addEditor(browser, page, move.id, "Phone lifter");
+  const theirs = await json(await helperPage.request.post("/api/tasks", { data: { title: "The helper's own task" } }));
+  const { members } = await json<{ members: { id: string }[] }>(await web.get(`/api/projects/${move.id}`));
+  const [helper] = members;
+  const phone = await connectPhone(page, request);
+  const read = await readAll(phone, null, KNOWS);
+
+  // A task and its subtask made in one go, the subtask first: it goes in its parent's project.
+  const ids = { parent: randomUUID(), subtask: randomUUID() };
+  const made = await sync(phone, {
+    knows: KNOWS,
+    cursor: read.cursor,
+    changes: [
+      change("task", ids.subtask, null, { title: "Rent a van", status: "TODO", projectId: garden.id, parentId: ids.parent, assigneeId: null }),
+      change("task", ids.parent, null, { title: "Move house", status: "TODO", projectId: move.id, parentId: null, assigneeId: helper.id }),
+    ],
+  });
+  expect(made.results.map((result) => result.status)).toEqual(["saved", "saved"]);
+  expect(made.results[0].fields).toMatchObject({ projectId: move.id });
+  const { rows } = await queryDatabase<{ title: string; parentId: string | null; assigneeId: string | null; projectId: string; via: string }>(
+    `SELECT t.title, t."parentId", t."assigneeId", t."projectId", (SELECT via FROM "TaskEvent" WHERE "taskId" = t.id AND kind = 'CREATED') AS via FROM "Task" t WHERE t.id = ANY($1) ORDER BY t.title`,
+    [[ids.parent, ids.subtask]],
+  );
+  expect(rows).toEqual([
+    { title: "Move house", parentId: null, assigneeId: helper.id, projectId: move.id, via: "AI Multi for Android" },
+    { title: "Rent a van", parentId: ids.parent, assigneeId: null, projectId: move.id, via: "AI Multi for Android" },
+  ]);
+  // The helper hears of it, as when it's assigned on the web.
+  const inbox = async () => (await json<{ notifications: { title: string; url: string | null }[] }>(await helperPage.request.get("/api/notifications"))).notifications.map(({ title, url }) => ({ title, url }));
+  await expect.poll(inbox).toContainEqual({ title: `${owner.name} assigned you a task`, url: `/tasks?task=${ids.parent}` });
+
+  // What the web refuses too, each with its reason.
+  const refused = await sync(phone, {
+    knows: KNOWS,
+    cursor: made.cursor,
+    changes: [
+      change("task", randomUUID(), null, { title: "Under a subtask", parentId: ids.subtask }),
+      change("task", randomUUID(), null, { title: "Under nothing", parentId: randomUUID() }),
+      change("task", randomUUID(), null, { title: "Under someone else's task", parentId: theirs.id }),
+      change("task", randomUUID(), null, { title: "For someone in another project", projectId: garden.id, assigneeId: helper.id }),
+      change("task", randomUUID(), null, { title: "For someone, in no project", projectId: null, assigneeId: helper.id }),
+      change("task", ids.parent, made.results[1].version!, { title: "For nobody we know", assigneeId: "no-such-member" }),
+    ],
+  });
+  expect(refused.results.map(({ status, reason }) => [status, reason])).toEqual([
+    ["refused", "Subtasks can't have their own subtasks."],
+    ["refused", "Its parent task isn't on AI Multi."],
+    ["refused", "Its parent task isn't on AI Multi."],
+    ["refused", "Only someone in the task's project can be assigned to it."],
+    ["refused", "Only a task in a project can be assigned to someone."],
+    ["refused", "Only someone in the task's project can be assigned to it."],
+  ]);
+
+  // Checked off on the phone, and given to the helper, while the parent's page is open: it shows there without a reload.
+  await page.goto(`/tasks/${ids.parent}`);
+  const subtasks = page.getByRole("region", { name: /^Sub-tasks/ });
+  await expect(subtasks).toContainText("0 of 1 subtasks done");
+  await expect.poll(() => openSockets(phone.userId)).toBe(1);
+  const done = await sync(phone, { knows: KNOWS, cursor: refused.cursor, changes: [change("task", ids.subtask, made.results[0].version!, { status: "DONE", assigneeId: helper.id })] });
+  expect(done.results[0]).toMatchObject({ status: "saved", fields: { completedAt: expect.any(String) } });
+  await expect(subtasks).toContainText("1 of 1 subtasks done");
+
+  // The parent moves to another project: its subtask goes along, and both lose who had them.
+  const moved = await sync(phone, { knows: KNOWS, cursor: done.cursor, changes: [change("task", ids.parent, made.results[1].version!, { projectId: garden.id })] });
+  expect(moved.results[0]).toMatchObject({ status: "saved", fields: { assigneeId: null } });
+  expect(moved.items.find((item) => item.id === ids.subtask)?.fields).toMatchObject({ status: "DONE", projectId: garden.id, parentId: ids.parent, assigneeId: null });
+
+  // A task someone made in a project they've left is only for them to see.
+  const own = await json(await helperPage.request.post("/api/tasks", { data: { title: "Find boxes", projectId: move.id } }));
+  await json(await web.delete(`/api/projects/${move.id}/members/${helper.id}`));
+  const helperPhone = await connectPhone(helperPage, request);
+  const left = await readAll(helperPhone, null, KNOWS);
+  const outside = await sync(helperPhone, {
+    knows: KNOWS,
+    cursor: left.cursor,
+    changes: [change("task", own.id, left.items.get(`task:${own.id}`)!.version, { title: "Find more boxes" }), change("task", randomUUID(), null, { title: "Ask the shop", parentId: own.id })],
+  });
+  const notInProject = ["refused", "You aren't in this task's project, so you can't change it."];
+  expect(outside.results.map(({ status, reason }) => [status, reason])).toEqual([notInProject, notInProject]);
+  await helperPage.context().close();
+});
+
 test("without a token for the app's API, sync answers 401; a request it can't read answers 400", async ({ page, request }) => {
   const unsigned = await request.post("/api/mobile/sync", { data: { cursor: null } });
   expect(unsigned.status()).toBe(401);
@@ -261,12 +432,14 @@ test("without a token for the app's API, sync answers 401; a request it can't re
   expect(bad.status()).toBe(400);
   const tooMany = await post(phone, { changes: Array.from({ length: 101 }, () => change("task", randomUUID(), null, { title: "x" })) });
   expect(tooMany.status()).toBe(400);
+  expect((await post(phone, { knows: "subtasks" as unknown as string[] })).status(), "what it knows is a list").toBe(400);
   expect((await request.get("/api/mobile/sync")).status()).toBe(405);
 });
 
 test("the database records what a row's updatedAt can't show, whatever code makes the change, and nothing for a deleted account's own items", async () => {
-  // The triggers of prisma/migrations/20261220120000_add_sync_records, driven with SQL: a broken one would fail the
-  // app's own writes. {name} is a row's ID; records read back as "kind item person project".
+  // The triggers of prisma/migrations/20261220120000_add_sync_records and 20261222140000_sync_subtasks_and_assignees,
+  // driven with SQL: a broken one would fail the app's own writes. {name} is a row's ID; records read back as "kind item
+  // person project". Only an app that knows them reads those of a subtask, an assignee or a project's members (#742).
   const prefix = `e2e-sync-${randomUUID().slice(0, 8)}-`;
   const sql = (text: string) => queryDatabase(text.replace(/\{(\w+)\}/g, (_, name: string) => `'${prefix}${name}'`));
   const records = async () => {
@@ -297,19 +470,29 @@ test("the database records what a row's updatedAt can't show, whatever code make
   );
   await step(
     `INSERT INTO "ProjectMember" (id, "projectId", "userId", name, "updatedAt") VALUES ({m1}, {P}, {b}, 'b', ${UTC_NOW}), ({m2}, {PC}, {d}, 'd', ${UTC_NOW})`,
-    ["access P b -", "access PC d -"],
+    ["access P b -", "access PC d -", "members P - P", "members PC - PC"],
   );
   await step(
     `INSERT INTO "TaskLabel" ("taskId", "labelId") VALUES ({t1}, {la}), ({t1}, {lp}), ({s1}, {lp}), ({tc}, {lc}), ({tc}, {lpc}), ({sc}, {lc}), ({td}, {lpc})`,
-    ["task t1 a P", "task tc c PC", "task td d PC"],
+    ["subtask s1 a P", "subtask sc c PC", "task t1 a P", "task tc c PC", "task td d PC"],
   );
-  await step(`DELETE FROM "Label" WHERE id = {lp}`, ["label lp - P", "task t1 a P"]);
-  await step(`UPDATE "Task" SET "projectId" = NULL WHERE id IN ({t1}, {s1})`, ["task t1 a P"]);
+  await step(`DELETE FROM "Label" WHERE id = {lp}`, ["label lp - P", "subtask s1 a P", "task t1 a P"]);
+
+  // Who has a task shows in its updatedAt, except when their place in the project is deleted.
+  await step(`UPDATE "Task" SET "assigneeId" = {m1}, "updatedAt" = "updatedAt" + interval '1 second' WHERE id IN ({t1}, {s1}, {t2})`, []);
+  await step(`UPDATE "Task" SET "assigneeId" = NULL, "updatedAt" = "updatedAt" + interval '1 second' WHERE id = {t1}`, []);
+  await step(`UPDATE "ProjectMember" SET name = 'b again', "updatedAt" = ${UTC_NOW} WHERE id = {m1}`, ["members P - P"]);
+  await step(`UPDATE "ProjectMember" SET role = 'ADMIN', "updatedAt" = ${UTC_NOW} WHERE id = {m1}`, []);
+  await step(`DELETE FROM "ProjectMember" WHERE id = {m1}`, ["access P b -", "assignee t2 b P", "members P - P", "subtask s1 a P"]);
+  await step(`INSERT INTO "ProjectMember" (id, "projectId", "userId", name, "updatedAt") VALUES ({m1}, {P}, {b}, 'b', ${UTC_NOW})`, ["access P b -", "members P - P"]);
+  await step(`UPDATE "Task" SET "assigneeId" = {m1}, "updatedAt" = "updatedAt" + interval '1 second' WHERE id = {t2}`, []);
+
+  await step(`UPDATE "Task" SET "projectId" = NULL WHERE id IN ({t1}, {s1})`, ["subtask s1 a P", "task t1 a P"]);
   await step(`UPDATE "Task" SET title = 't1 again', "updatedAt" = ${UTC_NOW} WHERE id = {t1}`, []);
-  await step(`DELETE FROM "Project" WHERE id = {P}`, ["access P a -", "access P b -", "event e1 a P", "note n1 a P", "task t2 b P"]);
+  await step(`DELETE FROM "Project" WHERE id = {P}`, ["access P a -", "access P b -", "assignee t2 b -", "event e1 a P", "note n1 a P", "task t2 b P"]);
   await step(
     `DELETE FROM "Note" WHERE id = {n1}; DELETE FROM "Task" WHERE id = {t1}; DELETE FROM "Event" WHERE id = {e1}; DELETE FROM "Label" WHERE id = {la}`,
-    ["event e1 a -", "label la a -", "note n1 a -", "task t1 a -"],
+    ["event e1 a -", "label la a -", "note n1 a -", "subtask s1 a -", "task t1 a -"],
   );
 
   // An account deleted with a project someone else is in: that person's records, and none for its own items,
@@ -320,7 +503,7 @@ test("the database records what a row's updatedAt can't show, whatever code make
   expect(deleted.filter((record) => !record.startsWith("task td d "))).toEqual(["access PC d -"]);
 
   await step(`UPDATE "Project" SET "userId" = {a} WHERE id = {Q}`, ["access Q a -", "access Q d -"]);
-  await step(`INSERT INTO "ProjectMember" (id, "projectId", name, "updatedAt") VALUES ({m3}, {Q}, 'invited', ${UTC_NOW})`, []);
+  await step(`INSERT INTO "ProjectMember" (id, "projectId", name, "updatedAt") VALUES ({m3}, {Q}, 'invited', ${UTC_NOW})`, ["members Q - Q"]);
   await step(`UPDATE "ProjectMember" SET "userId" = {b} WHERE id = {m3}`, ["access Q b -"]);
   await step(`DELETE FROM "User" WHERE id = {b}`, []);
   await sql(`DELETE FROM "User" WHERE id IN ({a}, {d})`);
