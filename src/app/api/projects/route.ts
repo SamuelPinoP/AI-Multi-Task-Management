@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { connectedRepository } from "@/lib/github-connect";
 import { OMIT_GITHUB_CONNECTION } from "@/lib/github-connect-core";
 import { parseEventTimes, parseRepeatUntil } from "@/lib/event-time";
 import { projectAccessWhere, getProjectAccessForUser } from "@/lib/project-access";
@@ -37,7 +38,8 @@ export async function GET(req: Request) {
           statusFilter ? { status: statusFilter } : {},
         ],
       },
-      omit: OMIT_GITHUB_CONNECTION,
+      // What tells whether it's connected comes along, for `github` below, and goes no further.
+      omit: { ...OMIT_GITHUB_CONNECTION, githubInstallationId: false, githubRepositoryId: false, githubIssuesSince: false },
       include: {
         members: { where: { userId: user.id }, select: { userId: true, role: true } },
         _count: { select: { members: true, tasks: { where: { deletedAt: null, status: { not: "DONE" } } } } },
@@ -50,10 +52,12 @@ export async function GET(req: Request) {
 
     return NextResponse.json(projects.map((project) => {
       const access = getProjectAccessForUser(project, user.id);
-      const { members, _count, photo, ...projectData } = project;
+      const { members, _count, photo, githubInstallationId, githubRepositoryId, githubIssuesSince, ...projectData } = project;
       void members;
       return {
         ...projectData,
+        // The Tasks page offers "Send to GitHub" on the tasks of a project with one (#490).
+        github: connectedRepository({ githubRepo: project.githubRepo, githubInstallationId, githubRepositoryId, githubIssuesSince }),
         photoUpdatedAt: photo?.updatedAt.toISOString() ?? null,
         accessLevel: access?.accessLevel ?? "OWNER",
         memberRole: access?.memberRole ?? "OWNER",

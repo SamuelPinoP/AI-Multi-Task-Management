@@ -23,7 +23,7 @@ More in [Screenshots](#screenshots).
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
-- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, and the issues it already has can be imported
+- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, the issues it already has can be imported, and a task can be sent there as a new issue
 - An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
@@ -853,7 +853,8 @@ requests per account per hour, 10 reset submissions per network per 15
 minutes, 10 guest workspaces per network per hour, 30 invitations per user per
 hour, 60 upload requests per user per 10 minutes, 120 direct messages per user per 10 minutes, 200 files
 attached to notes and tasks and 600 check-ins of a user's devices per 10 minutes, and 20
-returns from GitHub to connect a repository per user per 10 minutes. Forms show "Too many …
+returns from GitHub to connect a repository and 40 links to its pull requests and issues,
+with the tasks sent there, per user per 10 minutes. Forms show "Too many …
 Try again in N minutes"; API routes answer 429 with a `Retry-After` header.
 The client IP is the first `x-forwarded-for` entry, which Vercel overwrites;
 requests without one (local development, CI) skip the per-network limits.
@@ -929,8 +930,9 @@ once. What's stored is their GitHub username, on their account, and the
 installation and repository, on the project, whose answers leave the two IDs
 out. From then on `src/lib/github-app.ts` reads the repository as the app: it
 signs a short JWT with the app's key and gets an installation token, good for
-an hour, for that one repository and for reading only. The server keeps the
-token in memory, never in the database, a cache or an answer to the browser.
+an hour, for that one repository and for reading only. Only sending a task there
+(below) writes, with a token of its own. The server keeps the tokens in memory,
+never in the database, a cache or an answer to the browser.
 What the panel reads isn't stored either: GitHub is asked when someone opens the
 project's page. When the app was uninstalled or suspended there, or lost the
 repository, the page says so and offers Reconnect.
@@ -980,7 +982,7 @@ tab makes the sync first, for up to 3 seconds, so what was just merged is there.
 off from the start, for its owner and admins, with a "?" that explains it. While
 it's on, each issue opened on GitHub becomes a task in the project and follows
 the issue. The ones that were there before can be imported (below), and pull
-requests stay on GitHub. Nothing is written to GitHub.
+requests stay on GitHub. A sync writes nothing to GitHub.
 
 - **What a task takes from its issue:** the title, the description, the labels
   and the assignee. Closing the issue marks the task done, and reopening it moves
@@ -1000,9 +1002,9 @@ requests stay on GitHub. Nothing is written to GitHub.
   GitHub**, and a change to it is refused wherever it's made: on a page, on
   several tasks at once, in an AI app or on a phone.
 - **One task for each issue:** `SyncedIssue` has a row for every issue that
-  became a task, with the issue's number in its key, so no two syncs make it
-  twice, and a task that was deleted for good or moved to another project doesn't
-  come back.
+  became a task, or was made from one (below), with the issue's number in its key,
+  so no two syncs make it twice, and a task that was deleted for good or moved to
+  another project doesn't come back.
 - **Turning it off** keeps the tasks. People can change all of them from then on,
   so they never follow GitHub again, even once it's back on: that would overwrite
   what people wrote. A task that moves to another project stops following too, and
@@ -1039,6 +1041,35 @@ takes up to 2,000 at once.
 GitHub's part is `src/lib/github-import.ts`. The rest is shared by every import
 into a project: `src/lib/import/` and `src/components/import/`.
 
+### Sending a task to GitHub
+
+**Send to GitHub** (#490), in a task's ⋯ menu on its page and on the Tasks page,
+opens an issue from the task in the repository its project is connected to. It's
+there for everyone who can edit the task, as long as the task has no issue, and
+asks first: the issue can't be taken back from here.
+
+- **What the issue gets:** the task's title, its description, which is Markdown
+  already, and a last line, "From AI Multi: AM-142", that links to the task. A
+  title over GitHub's 256 characters is cut, and starts the text in full.
+  - Labels go along when the repository has them, whatever their case. GitHub
+    would make the others.
+  - So does the assignee, if they connected a GitHub account that the
+    repository's issues can be assigned to.
+- **Afterwards** the task links to the issue. While Sync new issues is on, it also
+  follows the issue, like a task a sync made: its labels and its assignee are the
+  issue's, so one that GitHub doesn't have comes off the task. The line that leads
+  back to the task stays out of its description.
+- **One issue for each task:** GitHub is asked while the project is locked, so two
+  people who send a task at once open one issue, and no sync or import makes a
+  second task of it.
+- **When GitHub refuses**, say because the repository's issues are turned off, the
+  question says why and nothing changes. When its answer gets lost, the issue may
+  be there, so nothing asks again by itself: the question says to look first.
+
+That's one request to GitHub, and one more for the labels of a task that has some.
+What the issue says is in `src/lib/github-send-core.ts`, and
+`src/lib/github-send.ts` sends it.
+
 ### Setting up the AI Multi app
 
 The app's name, addresses and permissions are in
@@ -1071,9 +1102,9 @@ connected repositories then show only if they're public.
 
 In tests, `tests/e2e/github-stub.ts` stands in for GitHub (Playwright's global
 setup, on the E2E port + 1000), and `tests/e2e/github-app-stub.ts` for the
-app's part of it, with the pages a person clicks through, and pull requests and
-issues that a test opens, changes and closes. `GITHUB_API_URL` points the app at
-them; it's refused in production.
+app's part of it, with the pages a person clicks through, pull requests and
+issues that a test opens, changes and closes, and the issues that tasks were sent
+as. `GITHUB_API_URL` points the app at them; it's refused in production.
 
 ## Database backups
 

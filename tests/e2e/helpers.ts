@@ -333,13 +333,17 @@ export async function addEditor(browser: Browser, owner: Page, projectId: string
   return page;
 }
 
-/** The page has nothing WCAG A or AA forbids, as far as axe can tell, and fits the screen's width. `state` names it in a failure. */
-export async function expectAccessible(page: Page, state: string) {
+/**
+ * The page has nothing WCAG A or AA forbids, as far as axe can tell, and fits the screen's width. `state` names it in a failure.
+ * An open menu hides the page behind it from assistive tech, so then only `[role="menu"]` is looked at (`within`).
+ */
+export async function expectAccessible(page: Page, state: string, within?: string) {
   // A refresh puts in the page's title anew, and when that comes after the rest, the page has none for a third of a second.
   await expect(page, `${state} has a title`).toHaveTitle(/\S/);
   // Animations change colors, so let the dialogs' finish first.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const axe = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]);
+  const { violations } = await (within ? axe.include(within) : axe).analyze();
   expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.target.join(" ")}`), state).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${state} fits the screen`).toBeLessThanOrEqual(0);
 }

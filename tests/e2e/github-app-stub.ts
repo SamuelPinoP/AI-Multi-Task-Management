@@ -11,7 +11,8 @@ import { E2E_GITHUB_APP } from "../../scripts/e2e-github-app.mjs";
  * secret, the callback address, PKCE, and that a token opens only what it was given for.
  *
  * `loginToGithub` gives a browser its own GitHub account, so tests running at once don't meet. The account says how it
- * went: what each token was asked for, whether the person's was given back, and what the app asked about (#283).
+ * went: what each token was asked for, whether the person's was given back, what the app asked about (#283), and the issues
+ * it opened (#490).
  */
 type Item = {
   number: number;
@@ -31,7 +32,13 @@ type Item = {
 };
 /** What a test opens or changes: a pull request or an issue of its own, or with `number`, one that's there. */
 type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "labels" | "assignees" | "draft" | "created_at">> & { close?: boolean; merge?: boolean; reopen?: boolean };
-type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[] };
+/** Its labels, and the people an issue can be assigned to. */
+type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[]; labels: string[]; assignable: string[] };
+/**
+ * Why GitHub opens no issue for the app: they're turned off, the repository is archived, the app is writing too fast, or its
+ * answer gets lost, though the issue is there.
+ */
+type IssueRefusal = "off" | "archived" | "limit" | "lost";
 type Account = {
   login: string;
   /** Clicked Authorize once; GitHub doesn't ask again. */
@@ -46,9 +53,10 @@ type Account = {
   installationTokens: { repository_ids: number[]; permissions: Record<string, string> }[];
   /** What the app asked for with those tokens, and the answers' statuses. */
   requests: { path: string; status: number }[];
+  refusal: IssueRefusal | null;
 };
 type AccountOptions = {
-  repositories: { name: string; private?: boolean; pulls?: string[]; issues?: string[] }[];
+  repositories: { name: string; private?: boolean; pulls?: string[]; issues?: string[]; labels?: string[]; assignable?: string[] }[];
   /** Repositories the app can open already, by name. */
   installed?: string[];
   authorized?: boolean;
@@ -68,7 +76,7 @@ const onApp = (address: string) => new URL(new URL(address).pathname, appUrl()).
 
 const accounts = new Map<string, Account>();
 const codes = new Map<string, Grant>();
-const installationTokens = new Map<string, { installation: number; repository: number }>();
+const installationTokens = new Map<string, { installation: number; repository: number; permissions: Record<string, string> }>();
 /** The app's requests about an account that wait while a test holds the answers, by login. */
 const held = new Map<string, (() => void)[]>();
 // Not from 1: a server left running from another run may still hold its tokens.
@@ -143,13 +151,15 @@ function changeItem(repository: Repository, kind: "pulls" | "issues", { number, 
   return item;
 }
 
+const apiLabel = (name: string, index: number) => ({ id: index + 1, name, color: "d73a4a", default: false });
+
 const apiItem = (name: string, item: Item, kind: "pull" | "issues") => ({
   number: item.number,
   title: item.title,
   body: item.body,
   html_url: `https://github.com/${name}/${kind}/${item.number}`,
   user: { login: item.author },
-  labels: item.labels.map((label, index) => ({ id: index + 1, name: label, color: "d73a4a", default: false })),
+  labels: item.labels.map(apiLabel),
   assignees: item.assignees.map((login) => ({ login })),
   state: item.state,
   created_at: item.created_at,
@@ -181,6 +191,30 @@ function pageOf<T extends { number: number; state: string; created_at: string; u
   return { page, next };
 }
 
+/** What GitHub answers when it opens no issue for the app. */
+const REFUSALS: Record<Exclude<IssueRefusal, "lost">, { status: number; message: string }> = {
+  off: { status: 410, message: "Issues has been disabled in this repository." },
+  archived: { status: 403, message: "Repository was archived so is read-only." },
+  limit: { status: 403, message: "You have exceeded a secondary rate limit and have been temporarily blocked from content creation." },
+};
+
+/**
+ * Opens an issue as the app, the way GitHub does: with the labels it names, which GitHub makes when the repository hasn't
+ * them, and for the people it names, or not at all when one of them can't have it.
+ */
+function openIssue(repository: Repository, { title, body = "", labels = [], assignees = [] }: { title?: string; body?: string; labels?: string[]; assignees?: string[] }) {
+  const known = (list: string[], name: string) => list.find((existing) => existing.toLowerCase() === name.toLowerCase());
+  if (!title || title.length > 256 || body.length > 65_536 || !assignees.every((login) => known(repository.assignable, login))) return null;
+  for (const label of labels) if (!known(repository.labels, label)) repository.labels.push(label);
+  return changeItem(repository, "issues", {
+    title,
+    body,
+    author: `${E2E_GITHUB_APP.slug}[bot]`,
+    labels: labels.map((label) => known(repository.labels, label)!),
+    assignees: assignees.map((login) => known(repository.assignable, login)!),
+  });
+}
+
 /** Answers the App's part of GitHub; false when the request isn't part of it. */
 export async function answerGithubApp(request: http.IncomingMessage, response: http.ServerResponse, url: URL): Promise<boolean> {
   const chunks: Buffer[] = [];
@@ -210,8 +244,8 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
   if (testLogin) {
     if (request.method === "PUT") {
       const { repositories, installed, authorized = false, needsApproval = false } = JSON.parse(body) as AccountOptions;
-      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [] }) => {
-        const repository: Repository = { id: (lastId += 1), name, private: isPrivate, pulls: [], issues: [] };
+      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [], labels = [], assignable = [] }) => {
+        const repository: Repository = { id: (lastId += 1), name, private: isPrivate, pulls: [], issues: [], labels, assignable };
         addItems(repository, "issues", issues);
         addItems(repository, "pulls", pulls);
         return repository;
@@ -227,12 +261,14 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
         personTokens: [],
         installationTokens: [],
         requests: [],
+        refusal: null,
       });
     }
     const account = accounts.get(testLogin);
     if (!account) return json(404, {});
     if (testAction === "uninstall") account.installation = null;
     if (testAction === "suspend" && account.installation) account.installation.suspended = true;
+    if (testAction === "refuse") account.refusal = (JSON.parse(body) as { refusal: IssueRefusal | null }).refusal;
     if (testAction === "hold") held.set(testLogin, []);
     if (testAction === "release") {
       const waiting = held.get(testLogin) ?? [];
@@ -340,7 +376,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (asked.repository_ids.length !== 1 || !account.installation.repositories.includes(repository) || !allowed) return json(422, { message: "Validation Failed" });
     account.installationTokens.push(asked);
     const token = secret("ghs");
-    installationTokens.set(token, { installation: account.installation.id, repository });
+    installationTokens.set(token, { installation: account.installation.id, repository, permissions: asked.permissions });
     return json(201, { token, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
   }
   if (bearer?.startsWith("ghs_")) {
@@ -350,7 +386,8 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (!grant || !account) return json(401, { message: "Bad credentials" });
     if (account.installation?.suspended) return json(403, { message: "This installation has been suspended" });
     const waiting = held.get(account.login);
-    if (waiting) await new Promise<void>((go) => waiting.push(go));
+    // What opens an issue goes first once the test lets go, so the lists that waited with it have the issue.
+    if (waiting) await new Promise<void>((go) => (request.method === "POST" ? waiting.unshift(go) : waiting.push(go)));
     const repository = account.repositories.find(({ id }) => id === grant.repository);
     const answer = (status: number, value: unknown) => {
       account.requests.push({ path: `${url.pathname}${url.search}`, status });
@@ -368,6 +405,22 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     }
     if (url.pathname === `/repositories/${id}`) return answer(200, apiRepository(repository));
     const base = [`/repositories/${id}`, `/repos/${name}`].find((start) => url.pathname.startsWith(`${start}/`));
+    if (base && request.method === "POST" && url.pathname === `${base}/issues`) {
+      if (grant.permissions.issues !== "write") return answer(403, { message: "Resource not accessible by integration" });
+      const { refusal } = account;
+      if (refusal && refusal !== "lost") return answer(REFUSALS[refusal].status, { message: REFUSALS[refusal].message });
+      const opened = openIssue(repository, JSON.parse(body) as Parameters<typeof openIssue>[1]);
+      if (!opened) return answer(422, { message: "Validation Failed" });
+      if (refusal !== "lost") return answer(201, apiItem(name, opened, "issues"));
+      request.socket.destroy();
+      return true;
+    }
+    if (base && url.pathname === `${base}/labels`) {
+      const size = Number(url.searchParams.get("per_page") ?? 30);
+      const first = (Number(url.searchParams.get("page") ?? 1) - 1) * size;
+      if (first + size < repository.labels.length) response.setHeader("Link", `<https://api.github.com/repositories/${id}/labels?per_page=${size}&page=${first / size + 2}>; rel="next"`);
+      return answer(200, repository.labels.map(apiLabel).slice(first, first + size));
+    }
     const [, kind, number] = /^\/(pulls|issues)(?:\/(\d+))?$/.exec(base ? url.pathname.slice(base.length) : "") ?? [];
     if (!kind) return answer(404, { message: "Not Found" });
     const all = kind === "pulls" ? pulls.map((item) => apiPull(name, item)) : [...pulls.map((item) => apiPullAsIssue(name, item)), ...issues.map((item) => apiItem(name, item, "issues"))];
@@ -415,6 +468,8 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
     /** Opens a pull request, or with `number`, changes, merges, closes or reopens one. */
     pull: (repository: string, fields: ItemChange) => change("pulls", repository, fields),
     issue: (repository: string, fields: ItemChange) => change("issues", repository, fields),
+    /** From now on, GitHub opens no issue for the app, or doesn't say that it did. `null` ends that. */
+    refuse: (refusal: IssueRefusal | null) => ask("/refuse", { method: "POST", body: JSON.stringify({ refusal }) }),
     rename: (repository: string, to: string) => ask("/rename", { method: "POST", body: JSON.stringify({ repository: full(repository), to: full(to) }) }),
   };
 }

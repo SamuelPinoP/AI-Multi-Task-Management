@@ -112,12 +112,15 @@ export function issueTitle({ number, title }: { number: number; title: string })
   return title.replaceAll("\0", "").replace(/\s+/g, " ").trim().slice(0, TASK_TITLE_MAX).trim() || `Issue #${number}`;
 }
 
-/** An issue's labels by the names they have here: as long as a label's can be, each once whatever its case, as many as a task takes. */
+/** The name one of GitHub's labels has here: as long as a label's can be. GitHub allows 50 characters. A cut never leaves half an emoji. */
+export function issueLabelName(label: string) {
+  return label.replaceAll("\0", "").replace(/\s+/g, " ").trim().slice(0, LABEL_NAME_MAX).replace(/[\uD800-\uDBFF]$/, "").trim();
+}
+
+/** An issue's labels by the names they have here, each once whatever its case, as many as a task takes. */
 export function issueLabelNames(labels: readonly string[]) {
   const names = new Map<string, string>();
-  for (const label of labels) {
-    // GitHub allows 50 characters. A cut never leaves half an emoji.
-    const name = label.replaceAll("\0", "").replace(/\s+/g, " ").trim().slice(0, LABEL_NAME_MAX).replace(/[\uD800-\uDBFF]$/, "").trim();
+  for (const name of labels.map(issueLabelName)) {
     if (name && !names.has(labelNameKey(name))) names.set(labelNameKey(name), name);
   }
   return [...names.values()].slice(0, LABELS_PER_TASK_MAX);

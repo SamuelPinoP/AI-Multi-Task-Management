@@ -27,6 +27,9 @@ export function readGithubChoices(value: unknown): GithubRepositoryChoice[] {
   });
 }
 
+/** The repository a project is connected to through the AI Multi app, as pages know it: its name, "owner/name", and whether its new issues become tasks (#488). */
+export type ConnectedRepository = { repo: string; syncIssues: boolean };
+
 /** Left out of a project's answers to the browser: how the server opens its repository and how far its sync got (#283), which no page needs. */
 export const OMIT_GITHUB_CONNECTION = {
   githubInstallationId: true,

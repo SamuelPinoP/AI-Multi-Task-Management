@@ -37,6 +37,7 @@ import { estimateToast, type EstimateButtonState, type EstimateError, type Estim
 import type { AttachmentView } from "@/lib/attachments/core";
 import { cn } from "@/lib/cn";
 import { descriptionWithIntro, parseDescription } from "@/lib/description-sections";
+import type { ConnectedRepository } from "@/lib/github-connect-core";
 import { followedIssue, type ShownGithubLink } from "@/lib/github-links";
 import { labelsOfTask } from "@/lib/labels";
 import { dropDraft, readDraft, useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
@@ -61,6 +62,7 @@ import { loadProjectMembers } from "./load-members";
 import { MemberAvatar } from "./member-avatar";
 import { PriorityBadge } from "./priority-badge";
 import { PropertyPicker } from "./property-picker";
+import { canSendToGithub, SendToGithubDialog, SendToGithubItem } from "./send-to-github";
 import { ProgressRing } from "./task-badges";
 import { TaskActivity } from "./task-activity";
 import { taskCopyActions } from "./task-copy";
@@ -139,8 +141,9 @@ const noopSubscribe = () => () => {};
  * the title. `estimate` is the Estimate button (#540), for someone who may
  * change the task and use the AI; null shows none. `github` is the repository
  * its project is connected to (#283), whose pull requests show under the
- * description. What a task that follows an issue there takes from it (#488)
- * is only for reading, and links to it.
+ * description, and where ⋯ can send the task as an issue (#490). What a task
+ * that follows an issue there takes from it (#488) is only for reading, and
+ * links to it.
  */
 export function TaskPageView({
   initialTask,
@@ -155,7 +158,7 @@ export function TaskPageView({
   parent: RelatedTask | null;
   canEdit: boolean;
   estimate: EstimateButtonState | null;
-  github: { projectId: string; repo: string } | null;
+  github: ({ projectId: string } & ConnectedRepository) | null;
 }) {
   const router = useRouter();
   const [task, setTask] = useState(initialTask);
@@ -168,6 +171,7 @@ export function TaskPageView({
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmSend, setConfirmSend] = useState(false);
   const [editingSection, setEditingSection] = useState(false);
   // The title and description as they were saved before the page put back what a closed tab or an ended
   // session left unsaved (#619), for Discard.
@@ -176,6 +180,8 @@ export function TaskPageView({
   // The issue the task follows (#488), if any, and whether its title and description are people's to change here.
   const issue = followedIssue(task.links);
   const canRewrite = canEdit && !issue;
+  // The page's repository, unless the task just moved to another project, whose own comes with the next answer.
+  const repository = github && github.projectId === task.projectId ? github : null;
 
   // A new task page (the next task, a sub-task) starts from its own data.
   if (initialTask.id !== loaded.id) {
@@ -453,6 +459,13 @@ export function TaskPageView({
     router.push("/tasks");
   }
 
+  /** The task once it's an issue on GitHub too (#490). While it follows the issue, its title and description are the issue's. */
+  function showSent(updated: Task) {
+    setTask(updated);
+    setTitle(updated.title);
+    setRestored(null);
+  }
+
   // Copy ID, Copy link and Copy branch name (#486); the link is the permanent /t/142.
   const copy = taskCopyActions(task);
 
@@ -555,6 +568,7 @@ export function TaskPageView({
               <GitBranch />
               Copy branch name
             </DropdownMenuItem>
+            {canEdit && canSendToGithub(task, repository) ? <SendToGithubItem onSelect={() => setConfirmSend(true)} /> : null}
             {canEdit ? (
               <>
                 <DropdownMenuSeparator />
@@ -608,7 +622,7 @@ export function TaskPageView({
                 <GithubStateIcon kind="ISSUE" state={issue.state} className="h-4 w-4" />
                 <span className="min-w-0 wrap-anywhere">
                   Follows issue #{issue.number}
-                  {github && github.projectId === task.projectId ? ` in ${github.repo}` : " on GitHub"}
+                  {repository ? ` in ${repository.repo}` : " on GitHub"}
                 </span>
               </span>
               <EditInGithub issue={issue} />
@@ -972,11 +986,11 @@ export function TaskPageView({
 
           <Attachments key={`attachments-${task.id}`} parent={{ kind: "task", id: task.id }} attachments={attachments} canAdd={canEdit} />
 
-          {github && github.projectId === task.projectId ? (
+          {repository ? (
             <TaskPullRequests
               key={`pull-requests-${task.id}`}
               task={task}
-              repo={github.repo}
+              repo={repository.repo}
               canEdit={canEdit}
               onChange={(updated) => {
                 setTask(updated);
@@ -1042,6 +1056,10 @@ export function TaskPageView({
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => void deleteTask()}
       />
+
+      {confirmSend && repository ? (
+        <SendToGithubDialog task={task} repository={repository} editing={editingSection} saving={busy} onClose={() => setConfirmSend(false)} onSent={showSent} />
+      ) : null}
     </div>
   );
 }

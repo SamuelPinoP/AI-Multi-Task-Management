@@ -7,7 +7,7 @@ import { estimateButtonFor } from "@/lib/ai/estimate-server";
 import { attachmentsFor } from "@/lib/attachments/reads";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
-import { getGithubApp, githubConnection } from "@/lib/github-connect";
+import { CONNECTED_REPOSITORY_FIELDS, connectedRepository, getGithubApp } from "@/lib/github-connect";
 import { followedIssue } from "@/lib/github-links";
 import { syncGithubAfter } from "@/lib/github-sync";
 import { prisma } from "@/lib/prisma";
@@ -19,13 +19,11 @@ type TaskPageProps = { params: Promise<{ id: string }> };
 export const metadata: Metadata = { title: "Task" };
 
 /** The repository a project is connected to through the AI Multi app, whose pull requests its tasks show (#283). */
-async function connectedRepository(projectId: string) {
+async function repositoryOf(projectId: string) {
   if (!getGithubApp()) return null;
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: { githubRepo: true, githubInstallationId: true, githubRepositoryId: true },
-  });
-  return project?.githubRepo && githubConnection(project) ? { projectId, repo: project.githubRepo } : null;
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: CONNECTED_REPOSITORY_FIELDS });
+  const repository = project && connectedRepository(project);
+  return repository && { projectId, ...repository };
 }
 
 /**
@@ -61,7 +59,7 @@ export default async function TaskPage({ params }: TaskPageProps) {
     task.parentId
       ? prisma.task.findFirst({ where: { id: task.parentId, ...visibleTaskWhere(user.id) }, select: { id: true, title: true, status: true } })
       : null,
-    task.projectId && access ? connectedRepository(task.projectId) : null,
+    task.projectId && access ? repositoryOf(task.projectId) : null,
     // The Estimate button (#540): on a task without an estimate, for someone who may change its description (an issue it
     // follows has that, #488) and use the AI. Vercel's header says where they are, as for the chat.
     canEdit && !user.isGuest && !hasEstimate(task.description) && !followedIssue(task.links) ? estimateButtonFor(user.id, (await headers()).get("x-vercel-ip-country")) : null,

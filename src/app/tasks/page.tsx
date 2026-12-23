@@ -59,6 +59,7 @@ import {
   useSectionActions,
   type TaskDropTarget,
 } from "@/components/tasks/project-sections";
+import { canSendToGithub, SendToGithubDialog } from "@/components/tasks/send-to-github";
 import {
   NO_PROJECT,
   noTaskFilters,
@@ -202,6 +203,8 @@ export default function TasksPage() {
   const [foldedSections, setFoldedSections] = useState<ReadonlySet<string>>(() => new Set());
 
   const [confirmDelete, setConfirmDelete] = useState<Task | null>(null);
+  // The task that "Send to GitHub" (#490) asks about.
+  const [sending, setSending] = useState<Task | null>(null);
   // Selection for bulk changes (#281): ids, plus the last clicked row for Shift+click ranges.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
@@ -384,6 +387,8 @@ export default function TasksPage() {
   for (const task of tasks) {
     if (task.sectionId && !task.parentId && task.status !== "DONE") sectionCounts.set(task.sectionId, (sectionCounts.get(task.sectionId) ?? 0) + 1);
   }
+
+  const sendingTo = sending ? projects.find((project) => project.id === sending.projectId)?.github : null;
 
   // Bulk changes apply to the selected tasks still on screen, in the order shown.
   const shownIds = shownTasks.map((task) => task.id);
@@ -807,6 +812,7 @@ export default function TasksPage() {
                     onToggle={(item) => void toggleTask(item)}
                     onOpen={openTask}
                     onDelete={setConfirmDelete}
+                    onSendToGithub={canSendToGithub(task, group.project?.github) ? setSending : undefined}
                     selected={selected.has(task.id)}
                     selecting={selectedTasks.length > 0}
                     onSelect={selectTask}
@@ -1100,6 +1106,15 @@ export default function TasksPage() {
           if (confirmDelete) void deleteTask(confirmDelete);
         }}
       />
+
+      {sending && sendingTo ? (
+        <SendToGithubDialog
+          task={sending}
+          repository={sendingTo}
+          onClose={() => setSending(null)}
+          onSent={(updated) => setTasks((current) => current.map((item) => (item.id === updated.id ? updated : item)))}
+        />
+      ) : null}
     </div>
   );
 }

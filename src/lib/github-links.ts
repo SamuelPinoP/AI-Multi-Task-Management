@@ -17,7 +17,7 @@ export type TaskGithubLink = {
   state: GithubItemState | null;
   closes: boolean;
   pasted: boolean;
-  /** The task was made from this issue and follows it (#488). */
+  /** The task was made from this issue, or sent to GitHub as it (#490), and follows it (#488). */
   follows: boolean;
   changedAt: Date | string | null;
 };

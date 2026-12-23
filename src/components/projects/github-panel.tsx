@@ -292,7 +292,7 @@ export function GithubPanel({
     setSaving(false);
     if (result && "answer" in result) {
       show(result.answer[name]);
-      // The tasks made from issues are people's to change from now on, here and on their own pages.
+      // The tasks that followed issues are people's to change from now on, here and on their own pages.
       if (name === "syncIssues") router.refresh();
       return;
     }
@@ -533,7 +533,7 @@ export function GithubPanel({
             open={confirming === "disconnect"}
             kind="confirm"
             title={`Disconnect ${repo}?`}
-            message={`Its pull requests and issues stop showing in this project and on its tasks.${followers > 0 ? " Tasks made from its issues stay, and stop following them." : ""} Nothing changes on GitHub, where AI Multi stays installed.`}
+            message={`Its pull requests and issues stop showing in this project and on its tasks.${followers > 0 ? " Tasks that follow its issues stay, and stop following them." : ""} Nothing changes on GitHub, where AI Multi stays installed.`}
             confirmLabel="Disconnect"
             loading={saving}
             onConfirm={() => void remove()}
@@ -543,7 +543,7 @@ export function GithubPanel({
             open={confirming === "stop-issues"}
             kind="confirm"
             title="Stop syncing new issues?"
-            message={`${followers === 1 ? "The task made from an issue stays, and people can change it here. It stops" : `The ${followers} tasks made from issues stay, and people can change them here. They stop`} following GitHub for good, also if you turn this on again.`}
+            message={`${followers === 1 ? "The task that follows an issue stays, and people can change it here. It stops" : `The ${followers} tasks that follow issues stay, and people can change them here. They stop`} following GitHub for good, also if you turn this on again.`}
             confirmLabel="Stop syncing"
             onConfirm={() => {
               setConfirming(null);

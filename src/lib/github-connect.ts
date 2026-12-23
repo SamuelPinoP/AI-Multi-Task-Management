@@ -10,9 +10,11 @@ import {
   type GithubConnection,
   type GithubInstallations,
 } from "@/lib/github-app";
-import { GITHUB_CONNECT_MINUTES, readGithubChoices, type GithubArrival, type GithubTrip } from "@/lib/github-connect-core";
+import { GITHUB_CONNECT_MINUTES, readGithubChoices, type ConnectedRepository, type GithubArrival, type GithubTrip } from "@/lib/github-connect-core";
 import { randomUrlSafe } from "@/lib/google-auth-core";
 import { prisma } from "@/lib/prisma";
+import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
+import { visibleTaskWhere } from "@/lib/task-include";
 
 // Connecting a project to a repository through the "AI Multi" GitHub App (#487). One trip to GitHub and back:
 //
@@ -42,6 +44,42 @@ export function getGithubInstallations(): GithubInstallations | null {
 export function githubConnection(project: { githubInstallationId: string | null; githubRepositoryId: string | null }): GithubConnection | null {
   const { githubInstallationId: installationId, githubRepositoryId: repositoryId } = project;
   return installationId && repositoryId ? { installationId, repositoryId } : null;
+}
+
+/** What a project's `connectedRepository` is read from. */
+export const CONNECTED_REPOSITORY_FIELDS = { githubRepo: true, githubInstallationId: true, githubRepositoryId: true, githubIssuesSince: true } as const;
+
+/** The repository a project is connected to, for its pages: null when it has none or links a public one by its name, and while the app isn't set up here. */
+export function connectedRepository(project: {
+  githubRepo: string | null;
+  githubInstallationId: string | null;
+  githubRepositoryId: string | null;
+  githubIssuesSince: Date | null;
+}): ConnectedRepository | null {
+  if (!project.githubRepo || !githubConnection(project) || !getGithubApp()) return null;
+  return { repo: project.githubRepo, syncIssues: project.githubIssuesSince !== null };
+}
+
+/**
+ * For a request that asks GitHub something about one task: the repository its project is connected to, when `userId` may edit
+ * the task, or the answer that says why not.
+ */
+export async function connectedTask(id: string, userId: string) {
+  const task = await prisma.task.findFirst({
+    where: { id, ...visibleTaskWhere(userId) },
+    select: { projectId: true, project: { select: { githubRepo: true, githubInstallationId: true, githubRepositoryId: true } } },
+  });
+  if (!task) return { refused: NextResponse.json({ error: "Task not found" }, { status: 404 }) };
+  const { projectId, project } = task;
+  if (projectId && !canEditProjectContent(await getProjectAccess(projectId, userId))) {
+    return { refused: NextResponse.json(unauthorizedProjectResponse("edit tasks"), { status: 403 }) };
+  }
+  const github = getGithubInstallations();
+  const connection = project && githubConnection(project);
+  if (!projectId || !project?.githubRepo || !connection || !github) {
+    return { refused: NextResponse.json({ error: "Connect the task's project to GitHub first." }, { status: 409 }) };
+  }
+  return { projectId, repo: project.githubRepo, connection, github };
 }
 
 /** Holds the trip between leaving for GitHub and coming back. */

@@ -56,7 +56,7 @@ export type GithubRecord = {
   changedAt: Date;
   updatedAt: Date;
   mergedAt: Date | null;
-  /** The tasks a pull request names, by number. An issue names none: only a pasted address links one, or the task made from it. */
+  /** The tasks a pull request names, by number. An issue names none: only a pasted address links one, or the task it was made from or that was made from it. */
   names: ReadonlyMap<number, TaskMention>;
   /** What a task made from an issue takes from it (#488). Never on a pull request. */
   issue?: GithubIssue;

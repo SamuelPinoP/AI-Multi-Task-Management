@@ -1,5 +1,21 @@
 import { expect, test, type APIResponse, type Locator, type Page } from "@playwright/test";
-import { activity, addTask, connect, connectedProject, dueAgain, newProject, panel, pullRequests, settled, status, sync, synced } from "./github-projects";
+import {
+  activity,
+  addTask,
+  connect,
+  connectAccount,
+  connectedProject,
+  dueAgain,
+  expectOpensOnGithub,
+  newProject,
+  panel,
+  pullRequests,
+  setIssueSync,
+  settled,
+  status,
+  sync,
+  synced,
+} from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, longPress, middayTimeZone, queryDatabase, uniqueName } from "./helpers";
 
 // #488: while a project syncs its repository's new issues, each one becomes a task that follows it, and what the task takes
@@ -44,19 +60,6 @@ async function flip(page: Page, on: boolean, click = () => syncIssues(page).clic
   expect((await saved).ok()).toBe(true);
   await page.reload();
   await expect(syncIssues(page)).toBeChecked({ checked: on });
-}
-
-/** Turns the switch on or off through the API, as the panel does. */
-async function setIssueSync(page: Page, projectId: string, on: boolean) {
-  const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
-  expect(response.ok(), await response.text()).toBe(true);
-  expect(await response.json()).toMatchObject({ syncIssues: on });
-}
-
-/** Gives someone the GitHub username they'd have after connecting GitHub (#487). */
-async function connectAccount(userId: string, username: string) {
-  const { rowCount } = await queryDatabase(`UPDATE "User" SET "githubUsername" = $2 WHERE id = $1`, [userId, username]);
-  expect(rowCount).toBe(1);
 }
 
 test("with the switch on, a new issue becomes a task that follows it", async ({ page, context, browser }) => {
@@ -288,9 +291,7 @@ test("what a task takes from its issue is changed on GitHub only, wherever someo
   await page.getByRole("button", { name: "Mark done: Too bright" }).click();
   const toast = page.getByRole("listitem").filter({ hasText: "on GitHub" });
   await expect(toast).toContainText(refusal);
-  const [github1] = await Promise.all([context.waitForEvent("page"), toast.getByRole("button", { name: "Edit in GitHub" }).click()]);
-  expect(github1.url()).toBe(`https://github.com/${github.full("plans")}/issues/1`);
-  await github1.close();
+  await expectOpensOnGithub(context, toast.getByRole("button", { name: "Edit in GitHub" }), `https://github.com/${github.full("plans")}/issues/1`);
   // On a phone, holding a task selects it, and gives the others their boxes.
   if (isMobile) await longPress(page.getByRole("button", { name: "Too bright", exact: true }));
   else await page.getByRole("checkbox", { name: "Select Too bright" }).click();
@@ -327,7 +328,7 @@ test("turned off, the tasks stay, are people's to change, and never follow again
   await page.reload();
   await syncIssues(page).click();
   const dialog = page.getByRole("dialog", { name: "Stop syncing new issues?" });
-  await expect(dialog).toContainText("The task made from an issue stays, and people can change it here. It stops following GitHub for good, also if you turn this on again.");
+  await expect(dialog).toContainText("The task that follows an issue stays, and people can change it here. It stops following GitHub for good, also if you turn this on again.");
   await expectAccessible(page, "the question before it's turned off");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
@@ -383,7 +384,7 @@ test("moving a task out of the project, or disconnecting it, ends the following 
   await page.goto(`/projects/${projectId}`);
   await panel(page).getByRole("button", { name: "Disconnect" }).click();
   const dialog = page.getByRole("dialog", { name: `Disconnect ${github.full("plans")}?` });
-  await expect(dialog).toContainText("Tasks made from its issues stay, and stop following them.");
+  await expect(dialog).toContainText("Tasks that follow its issues stay, and stop following them.");
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("Repository disconnected")).toBeVisible();
   expect((await tasksOf(page, projectId)).get("Too slow")).toMatchObject({ status: "TODO", links: [] });

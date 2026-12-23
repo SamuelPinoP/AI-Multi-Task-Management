@@ -52,8 +52,9 @@ export default function PrivacyPage() {
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
             issues, and the pull requests that name the project&apos;s tasks. AI Multi keeps the repository&apos;s name, your
-            GitHub username, and what the tasks show of their pull requests. If you choose, its issues become tasks in the
-            project too. You can disconnect it at any time.
+            GitHub username, and what the tasks show of their pull requests. If you choose, its issues become tasks in
+            the project too, and a task you send there becomes an issue that everyone who can see the repository can
+            read. You can disconnect it at any time.
           </li>
           <li>You can ask to see, export or delete your data at any time.</li>
           <li>AI Multi is for people {MINIMUM_AGE} and older.</li>
@@ -148,9 +149,10 @@ export default function PrivacyPage() {
         <p>
           <strong>GitHub.</strong> If you connect a project to a GitHub repository, AI Multi keeps your GitHub username and
           the repository&apos;s name, and reads the repository&apos;s open pull requests and issues to show them in the
-          project. With the project&apos;s tasks it keeps the pull requests that name them, and the pull requests and issues
-          someone links to them: their titles, states and authors&apos; GitHub usernames, among others. If its owner or an
-          admin turns on Sync new issues, each new issue becomes a task, with the issue&apos;s description too, and so does
+          project. With the project&apos;s tasks it keeps the pull requests that name them, the issues made from them,
+          and the pull requests and issues someone links to them: their titles, states and authors&apos; GitHub
+          usernames, among others. If its owner or an admin turns on Sync new issues, each new issue becomes a task,
+          with the issue&apos;s description too, and so does
           each issue they import. See{" "}
           <a href="#github" className={legalLinkClass}>
             GitHub repositories
@@ -197,8 +199,8 @@ export default function PrivacyPage() {
             your project chats, if you connect it.
           </li>
           <li>
-            To show a project&apos;s members the pull requests and issues of its GitHub repository, and to keep the
-            project&apos;s tasks in step with them.
+            To show a project&apos;s members the pull requests and issues of its GitHub repository, to keep the
+            project&apos;s tasks in step with them, and to open an issue there from a task that someone sends.
           </li>
           <li>To recover from problems: a daily backup of the database.</li>
         </ul>
@@ -242,6 +244,15 @@ export default function PrivacyPage() {
             apps to fetch, and is deleted when you replace the link or turn it off.
           </li>
           <li>
+            <strong>People who can see a GitHub repository.</strong> If someone in a project sends one of its tasks to
+            GitHub, everyone who can open the repository there can read what the task says, which is anyone when the
+            repository is public.{" "}
+            <a href="#github" className={legalLinkClass}>
+              GitHub repositories
+            </a>{" "}
+            says what goes along.
+          </li>
+          <li>
             <strong>Samuel, who runs AI Multi.</strong> On a page only he can open, he sees each account&apos;s name,
             username and email address, its sign-in history, when it was last active, and how many items it has, never their
             content. Once a week he gets an email with how many people created an account, not who they are. He looks at
@@ -254,11 +265,12 @@ export default function PrivacyPage() {
             Cloudflare Workers keeps a connection to your open pages so they show a teammate&apos;s changes within seconds,
             and those you make on your phone, passing on only which kind of thing changed and the IDs of the project and people
             concerned, never its content; Google sends email
-            (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
-            repositories that projects link or connect (AI Multi tells it only which one); and your browser&apos;s push service delivers
-            the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI Multi for
-            Android that something changed, which carry nothing else, or that a project chat has a new message, which
-            carry only the project&apos;s ID.
+            (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates
+            (the Gemini API); GitHub supplies the details of the repositories that projects link or connect (AI Multi
+            tells it only which one) and takes the tasks people send there; and your browser&apos;s push service
+            delivers the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI
+            Multi for Android that something changed, which carry nothing else, or that a project chat has a new
+            message, which carry only the project&apos;s ID.
           </li>
           <li>
             <strong>AI apps you connect</strong>, and the companies that run them, get what those apps look up, as{" "}
@@ -302,8 +314,9 @@ export default function PrivacyPage() {
           <li>
             A project&apos;s GitHub repository: until someone disconnects or unlinks it, or deletes the project. The pull
             requests and issues on a task: until then too, or until they no longer belong to it, the task moves to another
-            project or it&apos;s deleted for good. A task made from an issue stays, as long as any other task. Your GitHub
-            username: until your account is deleted, or you ask for it to be removed.
+            project or it&apos;s deleted for good. A task made from an issue stays, as long as any other task, and an
+            issue made from a task stays on GitHub. Your GitHub username: until your account is deleted, or you ask for
+            it to be removed.
           </li>
           <li>Database backups: the 30 most recent daily backups, so deleted data leaves the backups within 30 days.</li>
         </ul>
@@ -498,8 +511,9 @@ export default function PrivacyPage() {
           they install there on the repositories they choose. A connected repository&apos;s pull requests also show on the
           project&apos;s tasks they name, and can change the status of those tasks. Its owner and admins can also turn on Sync
           new issues, which is off at first: each issue opened from then on becomes a task in the project, and the task keeps
-          following it. With Import issues, they can make tasks of the ones that are there already. Guest workspaces can&apos;t
-          connect one.
+          following it. With Import issues, they can make tasks of the ones that are there already. Everyone who can
+          edit one of the project&apos;s tasks can send it to the connected repository as a new issue. Guest workspaces
+          can&apos;t connect one.
         </p>
         <ul className={legalListClass}>
           <li>
@@ -514,39 +528,50 @@ export default function PrivacyPage() {
             when they last changed, and the GitHub usernames of the people who opened them. When someone opens a page that
             shows the project&apos;s tasks, comes back to one or clicks Sync now, at most every 2 minutes, it also reads the
             pull requests that changed since the last time, and looks for the tasks they name in their titles, descriptions
-            and branch names. If someone has linked an issue to a task, or Sync new issues is on, it reads the issues that
-            changed too, with their descriptions, their labels and the GitHub usernames of the people they&apos;re assigned
-            to. An import reads the same of all its open issues, its closed ones or both, as whoever starts it chooses. AI
-            Multi doesn&apos;t read the repository&apos;s code.
+            and branch names. If a task is linked to an issue, or Sync new issues is on, it reads the issues that changed
+            too, with their descriptions, their labels and the GitHub usernames of the people they&apos;re assigned to. An
+            import reads the same of all its open issues, its closed ones or both, as whoever starts it chooses. When someone
+            sends a task that has labels, it reads the names of the repository&apos;s labels. AI Multi doesn&apos;t read the
+            repository&apos;s code.
           </li>
           <li>
             <strong>Who sees it:</strong> everyone in the project, including people who can&apos;t open the repository on
             GitHub. So connect a private repository only to a project whose members may see that.
           </li>
           <li>
+            <strong>What it sends there:</strong> nothing by itself. When someone who can edit a task clicks Send to
+            GitHub and confirms it, AI Multi opens an issue with the task&apos;s title and description, a link to the
+            task, which opens only for people who can see the task in AI Multi, and those of its labels that the
+            repository has too. The issue is assigned to the person who has the task if they connected GitHub and GitHub
+            lets them have it. Everyone who can open the repository can read the issue, which is anyone when the
+            repository is public. It shows that AI Multi opened it, not who sent the task. It stays on GitHub when the
+            task is deleted.
+          </li>
+          <li>
             <strong>What AI Multi keeps:</strong> your GitHub username, with your account; the repository&apos;s name, the
             IDs of the repository and of the app&apos;s installation on GitHub, and when it last asked GitHub, with the project;
-            and the list you choose from, until you choose one or for about a day, which backups leave out. With a task, it
-            keeps the pull requests that name it and the pull requests and issues someone links to it: their number, address,
-            title and state, when they last changed, and the GitHub username of the person who opened them. The task&apos;s
-            history says which pull request changed its status, by number. A task made from an issue also has the
-            issue&apos;s description and labels, and is assigned to the project&apos;s member whose GitHub username the issue
-            is assigned to. With the project, it keeps the numbers of the issues that became tasks, so that none becomes a
-            task twice, and how far the last import got, with the numbers of the issues it couldn&apos;t bring in. It stores
-            no other pull requests, issues or descriptions, and no branch names: it reads them again
-            each time. Those of a public repository linked by its address stay in a cache, so GitHub isn&apos;t asked too
-            often.
+            and the list you choose from, until you choose one or for about a day, which backups leave out. With a task,
+            it keeps the pull requests that name it, the issue made from it, and the pull requests and issues someone
+            links to it: their number, address, title and state, when they last changed, and the GitHub username of the
+            person who opened them. The task&apos;s history says which pull request changed its status, by number. A
+            task made from an issue also has the issue&apos;s description and labels, and is assigned to the
+            project&apos;s member whose GitHub username the issue is assigned to. With the project, it keeps the numbers
+            of the issues that became tasks or were made from them, so that none becomes a task twice, and how far the
+            last import got, with the numbers of the issues it couldn&apos;t bring in. It stores no other pull requests,
+            issues or descriptions, and no branch names: it reads them again each time. Those of a public repository
+            linked by its address stay in a cache, so GitHub isn&apos;t asked too often.
           </li>
           <li>
             <strong>What the app may do on GitHub:</strong> GitHub shows its permissions before you install it: to read
-            issues, pull requests and workflow runs, and to change issues. AI Multi only reads issues and pull requests for
-            now. This policy will say so before it does more.
+            issues, pull requests and workflow runs, and to change issues. AI Multi reads issues, their labels and pull
+            requests, and opens an issue only when someone sends a task. This policy will say so before it does more.
           </li>
           <li>
             <strong>Disconnecting:</strong> in the project&apos;s GitHub section, click Disconnect. AI Multi stops reading the
             repository, and deletes its name from the project and its pull requests and issues from the project&apos;s tasks.
-            Tasks made from its issues stay in the project, and stop following them. The app stays installed on GitHub until
-            you uninstall it there, in your settings under Applications, which ends its access to every repository at once.
+            Tasks made from its issues, or sent there, stay in the project and stop following them, and the issues stay
+            on GitHub. The app stays installed on GitHub until you uninstall it there, in your settings under
+            Applications, which ends its access to every repository at once.
           </li>
         </ul>
       </LegalSection>

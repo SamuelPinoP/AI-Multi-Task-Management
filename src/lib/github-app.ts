@@ -14,12 +14,17 @@ import {
   type GithubSummary,
 } from "@/lib/github-core";
 import type { IssueCounts, IssueScope } from "@/lib/github-import-core";
+import { issueLabelName } from "@/lib/github-issues-core";
+import type { GithubSendProblem, IssueDraft } from "@/lib/github-send-core";
 import { readGithubRecord, type GithubItemKind, type GithubRecord } from "@/lib/github-sync-core";
 import { pkceChallenge } from "@/lib/google-auth-core";
 import { IMPORT_PAGE_SIZE } from "@/lib/import/core";
+import { labelNameKey } from "@/lib/labels";
 
 /** Vercel functions have short time limits, and someone is waiting: give up on a slow answer. */
 const TIMEOUT_MS = 8_000;
+/** GitHub gives up on a request after 10 seconds and says so. A new issue waits for that, or nobody would know whether it's there. */
+const WRITE_TIMEOUT_MS = 12_000;
 /** Giving a person's token back is a courtesy, so it waits less: GitHub ends the token by itself within hours. */
 const REVOKE_TIMEOUT_MS = 3_000;
 
@@ -63,16 +68,22 @@ export function githubAppJwt(settings: Pick<GithubAppSettings, "appId" | "privat
   return `${unsigned}.${sign("RSA-SHA256", Buffer.from(unsigned), createPrivateKey(settings.privateKey)).toString("base64url")}`;
 }
 
-/** GitHub says 403 for its limits and for refusals; only a limit comes with one of these headers. */
-function isRateLimited(response: Response) {
-  return response.status === 429 || (response.status === 403 && (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")));
+/**
+ * GitHub says 403 for its limits and for refusals; only a limit comes with one of these headers. The one on how fast an app
+ * may write can come without either, and says what it is in words.
+ */
+async function isRateLimited(response: Response) {
+  if (response.status !== 403) return response.status === 429;
+  if (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")) return true;
+  const said = (await response.clone().json().catch(() => null)) as { message?: unknown } | null;
+  return typeof said?.message === "string" && /rate limit/i.test(said.message);
 }
 
 function logFailure(step: string, status: number) {
   console.error("github_app_request_failed", { step, status });
 }
 
-// ---- Reading a connected repository, as the App --------------------------------------------------------------------
+// ---- A connected repository, as the App -----------------------------------------------------------------------------
 
 /** What a project keeps of its connected repository. */
 export type GithubConnection = { installationId: string; repositoryId: string };
@@ -84,11 +95,21 @@ export type ConnectedRepository = Record<string, unknown> & { full_name: string 
 const TOKEN_MARGIN_MS = 60_000;
 /** For a few seconds, some of GitHub's servers can still refuse a token it just gave. */
 const NEW_TOKEN_MS = 5_000;
-/** All a project's panel and its sync read. The App may also write issues, but no token asks for that until something needs it. */
-const TOKEN_PERMISSIONS = { metadata: "read", issues: "read", pull_requests: "read" };
+/**
+ * What a token may do. `read` is all a project's panel and its sync need. Only sending a task as an issue (#490) writes, with a
+ * token of its own.
+ */
+const TOKEN_PERMISSIONS = {
+  read: { metadata: "read", issues: "read", pull_requests: "read" },
+  write: { metadata: "read", issues: "write" },
+};
+type Access = keyof typeof TOKEN_PERMISSIONS;
 
 /** How many pull requests or issues a page of `changes` holds: enough that one request is usually all a sync makes. */
 const CHANGES_PER_PAGE = 30;
+
+/** How many of a repository's labels are looked through for a task's: 100 on each page. */
+const LABEL_PAGES = 10;
 
 /** Whether one of GitHub's issues is a pull request, which it says on those alone. */
 const isPullRequest = (issue: unknown) => Boolean((issue as { pull_request?: unknown } | null)?.pull_request);
@@ -107,39 +128,42 @@ function nextPage(link: string | null) {
 
 type Token = { value: string; mintedAt: number; expiresAt: number };
 type Answer<T> = T | { problem: GithubProblem };
+/** GitHub's answer to a request, its `data` only from a good one. `unsure` on a problem: the request went out, and nobody knows what became of it. */
+type Reply = { status: number; headers: Headers; data: unknown } | { problem: GithubProblem; unsure?: boolean };
 type InstallationOptions = { fetch?: typeof globalThis.fetch; now?: () => number; wait?: (ms: number) => Promise<unknown> };
 
 /** Why GitHub gave no token: the App was uninstalled (404) or suspended (403), or no longer includes the repository (422). */
-function tokenProblem(response: Response): GithubProblem {
+async function tokenProblem(response: Response): Promise<GithubProblem> {
   if (response.status === 404) return "uninstalled";
   if (response.status === 422) return "not-included";
-  if (isRateLimited(response)) return "rate-limited";
+  if (await isRateLimited(response)) return "rate-limited";
   if (response.status === 403) return "suspended";
   logFailure("installation-token", response.status);
   return "unavailable";
 }
 
 /**
- * Reads connected repositories with installation tokens. Each token opens one repository, for reading only, and lives in
- * this object's memory until GitHub's hour is up: never in the database, a cache or an answer to the browser.
+ * Reads connected repositories, and opens issues in them, with installation tokens. Each token opens one repository, for
+ * reading only unless an issue is to be opened, and lives in this object's memory until GitHub's hour is up: never in the
+ * database, a cache or an answer to the browser.
  */
 export function githubInstallations(
   settings: GithubAppSettings,
   { fetch = globalThis.fetch, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }: InstallationOptions = {},
 ) {
   const tokens = new Map<string, Token>();
-  // Reads that start at once share one request for a token.
+  // Requests that start at once share one request for a token.
   const minting = new Map<string, Promise<Answer<Token>>>();
 
-  async function mint({ installationId, repositoryId }: GithubConnection): Promise<Answer<Token>> {
+  async function mint({ installationId, repositoryId }: GithubConnection, access: Access): Promise<Answer<Token>> {
     const response = await fetch(`${settings.apiUrl}/app/installations/${encodeURIComponent(installationId)}/access_tokens`, {
       method: "POST",
       headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${githubAppJwt(settings, now())}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ repository_ids: [Number(repositoryId)], permissions: TOKEN_PERMISSIONS }),
+      body: JSON.stringify({ repository_ids: [Number(repositoryId)], permissions: TOKEN_PERMISSIONS[access] }),
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) return { problem: tokenProblem(response) };
+    if (!response.ok) return { problem: await tokenProblem(response) };
     const body = (await response.json()) as { token?: unknown; expires_at?: unknown };
     const expiresAt = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : NaN;
     if (typeof body.token !== "string" || !body.token || Number.isNaN(expiresAt)) {
@@ -149,14 +173,14 @@ export function githubInstallations(
     return { value: body.token, mintedAt: now(), expiresAt };
   }
 
-  function tokenFor(connection: GithubConnection): Promise<Answer<Token>> {
-    const key = `${connection.installationId}/${connection.repositoryId}`;
+  function tokenFor(connection: GithubConnection, access: Access): Promise<Answer<Token>> {
+    const key = `${connection.installationId}/${connection.repositoryId}/${access}`;
     for (const [other, token] of tokens) if (token.expiresAt - TOKEN_MARGIN_MS <= now()) tokens.delete(other);
     const kept = tokens.get(key);
     if (kept) return Promise.resolve(kept);
     const asking =
       minting.get(key) ??
-      mint(connection)
+      mint(connection, access)
         .then((minted) => {
           if ("value" in minted) tokens.set(key, minted);
           return minted;
@@ -167,46 +191,62 @@ export function githubInstallations(
   }
 
   /**
-   * GETs `path` with the repository's token. GitHub stops taking a token when the App is uninstalled or suspended: asking
-   * for a new one says which, so a refused token is replaced, after a second try when it's new.
-   *
-   * `etag` is what GitHub gave with this answer last time. While nothing in it changed, GitHub says only that, which
-   * doesn't count toward its limits, and `data` is null. GitHub ties it to the token too: with a new one, all of it comes
-   * again. `next` is what asks for the page after this one (`nextPage`).
+   * Makes a request with a token of the repository. GitHub stops taking a token when the App is uninstalled or suspended:
+   * asking for a new one says which, so a refused token is replaced, after a second try when it's new. A refused request did
+   * nothing, so that's as safe for one that writes. One without an answer is never made again.
    */
-  async function get(connection: GithubConnection, path: string, etag: string | null = null): Promise<Answer<{ data: unknown; etag: string | null; next: string | null }>> {
+  async function ask(connection: GithubConnection, access: Access, path: string, { headers, ...init }: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
     let waited = false;
+    let sent = false;
     try {
       for (let tries = 1; ; tries += 1) {
-        const token = await tokenFor(connection);
+        sent = false;
+        const token = await tokenFor(connection, access);
         if ("problem" in token) return token;
+        sent = true;
         const response = await fetch(`${settings.apiUrl}${path}`, {
-          headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${token.value}`, ...(etag ? { "If-None-Match": etag } : {}) },
+          ...init,
+          headers: { ...GITHUB_API_HEADERS, ...headers, Authorization: `Bearer ${token.value}` },
           // Private data: it must not reach the data cache that public repositories use.
           cache: "no-store",
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(init.method ? WRITE_TIMEOUT_MS : TIMEOUT_MS),
         });
-        if (etag && response.status === 304) return { data: null, etag, next: null };
-        if (response.ok) return { data: await response.json(), etag: response.headers.get("etag"), next: nextPage(response.headers.get("link")) };
-        if (isRateLimited(response)) return { problem: "rate-limited" };
-        if ((response.status === 401 || response.status === 403) && tries < 3) {
-          if (!waited && now() - token.mintedAt < NEW_TOKEN_MS) {
-            waited = true;
-            await wait(1_000);
-          } else {
-            for (const [key, kept] of tokens) if (kept === token) tokens.delete(key);
-          }
-          continue;
+        if (await isRateLimited(response)) return { problem: "rate-limited" };
+        if ((response.status !== 401 && response.status !== 403) || tries === 3) {
+          return { status: response.status, headers: response.headers, data: response.ok ? await response.json() : undefined };
         }
-        // The repository has its issues turned off, so there are none, or this one was deleted.
-        if (response.status === 410) return { data: [], etag: null, next: null };
-        if (response.status !== 404) logFailure("installation-read", response.status);
-        return { problem: response.status === 404 ? "not-included" : "unavailable" };
+        if (!waited && now() - token.mintedAt < NEW_TOKEN_MS) {
+          waited = true;
+          await wait(1_000);
+        } else {
+          for (const [key, kept] of tokens) if (kept === token) tokens.delete(key);
+        }
       }
     } catch (error) {
-      console.error("github_app_request_failed", { step: "installation-read", error: error instanceof Error ? error.name : "UnknownError" });
-      return { problem: "unavailable" };
+      console.error("github_app_request_failed", { step: `installation-${access}`, error: error instanceof Error ? error.name : "UnknownError" });
+      return { problem: "unavailable", unsure: sent };
     }
+  }
+
+  /**
+   * GETs `path`. `etag` is what GitHub gave with this answer last time. While nothing in it changed, GitHub says only that,
+   * which doesn't count toward its limits, and `data` is null. GitHub ties it to the token too: with a new one, all of it
+   * comes again. `next` is what asks for the page after this one (`nextPage`).
+   */
+  async function get(
+    connection: GithubConnection,
+    path: string,
+    { etag = null, access = "read" }: { etag?: string | null; access?: Access } = {},
+  ): Promise<Answer<{ data: unknown; etag: string | null; next: string | null }>> {
+    const reply = await ask(connection, access, path, etag ? { headers: { "If-None-Match": etag } } : {});
+    if ("problem" in reply) return { problem: reply.problem };
+    const { status, headers, data } = reply;
+    if (etag && status === 304) return { data: null, etag, next: null };
+    if (data !== undefined) return { data, etag: headers.get("etag"), next: nextPage(headers.get("link")) };
+    // The repository has its issues turned off, so there are none, or this one was deleted.
+    if (status === 410) return { data: [], etag: null, next: null };
+    if (status !== 404) logFailure(`installation-${access}`, status);
+    return { problem: status === 404 ? "not-included" : "unavailable" };
   }
 
   /**
@@ -253,7 +293,7 @@ export function githubInstallations(
     let latest: string | null = null;
     for (let page = 1; ; page += 1) {
       const query = `state=all&sort=updated&direction=desc&per_page=${CHANGES_PER_PAGE}&page=${page}`;
-      const answer = await get(connection, `${itemsPath(connection, kind)}?${query}`, page === 1 ? etag : null);
+      const answer = await get(connection, `${itemsPath(connection, kind)}?${query}`, { etag: page === 1 ? etag : null });
       if ("problem" in answer) return answer;
       if (answer.data === null) return { records: null, etag, complete: true };
       if (page === 1) latest = answer.etag;
@@ -320,7 +360,53 @@ export function githubInstallations(
     return { records, unreadable, next: answer.next };
   }
 
-  return { repository, summary, changes, item, issueCounts, issuePage };
+  /**
+   * The repository's labels that go by one of `names` (#490), as GitHub writes them. GitHub makes the ones a new issue names
+   * and it doesn't have, so only these go on one. Read with the token that then opens the issue.
+   */
+  async function issueLabels(connection: GithubConnection, names: readonly string[]): Promise<Answer<{ labels: string[] }>> {
+    const wanted = new Set(names.map(labelNameKey));
+    const labels: string[] = [];
+    let position: string | null = null;
+    for (let page = 1; page <= LABEL_PAGES && wanted.size > 0; page += 1) {
+      const answer = await get(connection, `${repositoryPath(connection)}/labels?per_page=100${position ? `&${position}` : ""}`, { access: "write" });
+      if ("problem" in answer) return answer;
+      for (const label of Array.isArray(answer.data) ? (answer.data as { name?: unknown }[]) : []) {
+        // A label that came from there can be shorter here.
+        if (typeof label?.name === "string" && wanted.delete(labelNameKey(issueLabelName(label.name)))) labels.push(label.name);
+      }
+      position = answer.next;
+      if (!position) break;
+    }
+    return { labels };
+  }
+
+  /**
+   * Opens an issue (#490) and gives it back as GitHub has it. When nobody knows whether it did, that's the problem
+   * (`unconfirmed`), and trying again is for a person who looked.
+   */
+  async function openIssue(connection: GithubConnection, draft: IssueDraft, repo: string): Promise<{ record: GithubRecord } | { problem: GithubSendProblem }> {
+    const reply = await ask(connection, "write", `${repositoryPath(connection)}/issues`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draft),
+    });
+    if ("problem" in reply) return { problem: reply.unsure ? "unconfirmed" : reply.problem };
+    const { status, data } = reply;
+    if (data !== undefined) {
+      const record = readGithubRecord(data, "ISSUE", repo);
+      return record ? { record } : { problem: "unconfirmed" };
+    }
+    // Someone who can't have the issue there, say because they left the repository, keeps all of it from being opened.
+    if (status === 422 && draft.assignees.length > 0) return openIssue(connection, { ...draft, assignees: [] }, repo);
+    if (status === 404) return { problem: "not-included" };
+    if (status === 410) return { problem: "issues-off" };
+    if (status === 403) return { problem: "refused" };
+    logFailure("installation-write", status);
+    return { problem: status >= 500 ? "unconfirmed" : status === 401 ? "unavailable" : "rejected" };
+  }
+
+  return { repository, summary, changes, item, issueCounts, issuePage, issueLabels, openIssue };
 }
 
 export type GithubInstallations = ReturnType<typeof githubInstallations>;

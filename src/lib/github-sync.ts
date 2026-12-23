@@ -218,8 +218,8 @@ export async function lockConnection(tx: Tx, { projectId, repositoryId }: Connec
   return project ? { ...project, floor: githubSyncFloor(project) } : null;
 }
 
-type Applied = Required<GithubSyncCounts> & { /** Whose tasks moved. */ owners: string[] };
-const NOTHING: Applied = { added: 0, moved: 0, updated: 0, links: 0, owners: [] };
+type Applied = GithubSyncCounts & { /** Whose tasks moved. */ owners?: string[] };
+const NOTHING = { added: 0, moved: 0, updated: 0, links: 0, owners: [] } satisfies Applied;
 
 /** Who pasted a pull request's or an issue's address, and on which task. */
 type Paste = { taskId: string; userId: string };
@@ -261,9 +261,9 @@ async function applyRecords(tx: Tx, { projectId, repositoryId }: Connected, reco
 }
 
 /** Tells the project's people what changed: their open pages, and when a task did, their phones and calendar feeds. */
-function tellPeople(projectId: string, applied: Applied, { appUrl, everyTab }: { appUrl: string | null; everyTab: boolean }) {
+export function tellPeople(projectId: string, applied: Applied, { appUrl, everyTab }: { appUrl: string | null; everyTab: boolean }) {
   if (!changedByGithubSync(applied)) return;
-  const { added, moved, updated, owners } = applied;
+  const { added = 0, moved, updated = 0, owners = [] } = applied;
   const scope = { userIds: owners, projectIds: [projectId] };
   const tasks = added + moved + updated > 0;
   notifyLive(scope, "change", {}, { everyTab, phones: tasks });
