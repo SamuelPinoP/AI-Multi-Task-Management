@@ -27,6 +27,7 @@ import { openBlockers, subtaskProgress } from "@/lib/task-relations";
 import { PullRequestBadge } from "./github-state";
 import { LabelChips } from "./label-chip";
 import { PriorityBadge } from "./priority-badge";
+import { SendToGithubItem } from "./send-to-github";
 import { BlockedBadge, ProgressRing } from "./task-badges";
 import { taskCopyActions } from "./task-copy";
 import { recurrenceLabels, type Task } from "./types";
@@ -57,6 +58,7 @@ export function TaskRow({
   onToggle,
   onOpen,
   onDelete,
+  onSendToGithub,
   sections,
   onMoveToSection,
   dragListeners,
@@ -81,6 +83,8 @@ export function TaskRow({
   onToggle: (task: Task) => void;
   onOpen: (task: Task) => void;
   onDelete: (task: Task) => void;
+  /** Opens an issue from it (#490); left out where that can't be. */
+  onSendToGithub?: (task: Task) => void;
   /** Its project's sections, for "Move to section" in ⋯ (#650); left out where it can't move, as for a sub-task. */
   sections?: readonly Section[];
   onMoveToSection?: (task: Task, sectionId: string | null) => void;
@@ -266,6 +270,7 @@ export function TaskRow({
             <GitBranch />
             Copy branch name
           </DropdownMenuItem>
+          {onSendToGithub ? <SendToGithubItem onSelect={() => onSendToGithub(task)} /> : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => onDelete(task)} className="text-danger [&_svg]:text-danger">
             <Trash2 />

@@ -7,6 +7,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import type { GithubIssue } from "@/lib/github-issues-core";
 import { issueAssignee, issueDescription, issueLabelNames, issueTitle } from "@/lib/github-issues-core";
+import { withoutSentLine } from "@/lib/github-send-core";
 import { githubLinkFields, type GithubRecord } from "@/lib/github-sync-core";
 import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
 import { createIssueTasks, matchTasksToIssues, type IssueTaskFields } from "@/lib/task-writes";
@@ -45,15 +46,15 @@ async function projectMembers(tx: Tx, projectId: string) {
   return new Map(members.flatMap(({ id, user }) => (user?.githubUsername ? [[user.githubUsername.toLowerCase(), id] as const] : [])));
 }
 
-/** What tasks take from `records` in this project. */
+/** What tasks take from `records` in this project: a new one, or `task`, which follows the issue already. */
 async function matchIssues(tx: Tx, projectId: string, records: readonly IssueRecord[]) {
   const names = new Map(records.map((record) => [record.number, issueLabelNames(record.issue.labels)]));
   const labels = await projectLabels(tx, projectId, [...names.values()].flat());
   const members = await projectMembers(tx, projectId);
-  return (record: IssueRecord, assigneeId: string | null = null): IssueTaskFields => ({
+  return (record: IssueRecord, task?: { number: number; assigneeId: string | null }): IssueTaskFields => ({
     title: issueTitle(record),
-    description: issueDescription(record.issue.body),
-    assigneeId: issueAssignee(record.issue.assignees, members, assigneeId),
+    description: issueDescription(task ? withoutSentLine(record.issue.body, task.number) : record.issue.body),
+    assigneeId: issueAssignee(record.issue.assignees, members, task?.assigneeId),
     labelIds: names.get(record.number)!.flatMap((name) => labels.get(labelNameKey(name)) ?? []),
   });
 }
@@ -101,13 +102,13 @@ export async function updateIssueTasks(tx: Tx, { projectId, repositoryId }: Conn
   if (issues.size === 0) return [];
   const links = await tx.taskLink.findMany({
     where: { follows: true, repositoryId, number: { in: [...issues.keys()] }, task: { projectId } },
-    select: { number: true, task: { select: { id: true, title: true, description: true, assigneeId: true, labels: { select: { labelId: true } } } } },
+    select: { number: true, task: { select: { id: true, number: true, title: true, description: true, assigneeId: true, labels: { select: { labelId: true } } } } },
   });
   if (links.length === 0) return [];
   const fieldsOf = await matchIssues(tx, projectId, links.map((link) => issues.get(link.number!)!));
   const changes = new Map<string, { issue: number; fields: IssueTaskFields }>();
   for (const { number, task } of links) {
-    const fields = fieldsOf(issues.get(number!)!, task.assigneeId);
+    const fields = fieldsOf(issues.get(number!)!, task);
     const { title, description, assigneeId, labelIds } = fields;
     const same = title === task.title && description === task.description && assigneeId === task.assigneeId && sameSet(labelIds, task.labels.map((label) => label.labelId));
     if (!same) changes.set(task.id, { issue: number!, fields });

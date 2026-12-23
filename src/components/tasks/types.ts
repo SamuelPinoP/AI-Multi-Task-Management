@@ -1,3 +1,4 @@
+import type { ConnectedRepository } from "@/lib/github-connect-core";
 import type { TaskGithubLink } from "@/lib/github-links";
 import type { Label } from "@/lib/labels";
 import type { Priority } from "@/lib/priority";
@@ -11,10 +12,10 @@ export type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
 export type Recurrence = "NONE" | "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
 
 /**
- * `priority` (#361) and `sections` (#650, in order) come with /api/projects; a task's own `project`
- * only has the first three.
+ * `priority` (#361), `sections` (#650, in order) and `github`, the repository it's connected to (#490), come
+ * with /api/projects; a task's own `project` only has the first three.
  */
-export type Project = { id: string; name: string; color: string | null; priority?: Priority; sections?: Section[] };
+export type Project = { id: string; name: string; color: string | null; priority?: Priority; sections?: Section[]; github?: ConnectedRepository | null };
 
 export type Member = { id: string; name: string; email: string | null; role: string };
 

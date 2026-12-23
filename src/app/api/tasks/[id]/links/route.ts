@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
-import { getGithubInstallations, githubConnection } from "@/lib/github-connect";
+import { connectedTask } from "@/lib/github-connect";
 import { describeGithubFailure, parseGithubItemUrl } from "@/lib/github-core";
 import { linkPastedRecord } from "@/lib/github-sync";
 import { prisma } from "@/lib/prisma";
-import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
@@ -22,28 +21,16 @@ export async function POST(req: Request, context: RouteContext) {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     const { id } = await context.params;
-    const where = { id, ...visibleTaskWhere(user.id) };
-    const task = await prisma.task.findFirst({
-      where,
-      select: { projectId: true, project: { select: { githubRepo: true, githubInstallationId: true, githubRepositoryId: true } } },
-    });
-    if (!task) return NextResponse.json({ error: "Task not found" }, { status: 404 });
-    const { projectId, project } = task;
-    if (projectId && !canEditProjectContent(await getProjectAccess(projectId, user.id))) {
-      return NextResponse.json(unauthorizedProjectResponse("edit tasks"), { status: 403 });
-    }
-    const github = getGithubInstallations();
-    const connection = project && githubConnection(project);
-    if (!projectId || !project?.githubRepo || !connection || !github) {
-      return NextResponse.json({ error: "Connect the task's project to GitHub first." }, { status: 409 });
-    }
+    const task = await connectedTask(id, user.id);
+    if ("refused" in task) return task.refused;
+    const { projectId, connection, github } = task;
 
     const limit = await consumeRateLimit(RATE_LIMITS.githubLinksUser, user.id);
     if (!limit.allowed) return rateLimitedResponse("links", limit);
 
     const body = (await req.json().catch(() => null)) as { url?: unknown } | null;
     const item = parseGithubItemUrl(body?.url);
-    let repo = project.githubRepo;
+    let { repo } = task;
     if (item && !sameRepository(item.repo, repo)) {
       // Another repository's, unless this one was renamed on GitHub since the project last asked.
       const found = await github.repository(connection);
@@ -62,7 +49,7 @@ export async function POST(req: Request, context: RouteContext) {
     if (!(await linkPastedRecord({ ...connection, projectId }, found.record, { taskId: id, userId: user.id }))) {
       return NextResponse.json({ error: "The task or its project's repository changed meanwhile. Try again." }, { status: 409 });
     }
-    return NextResponse.json(await prisma.task.findFirst({ where, include: taskInclude(user.id) }));
+    return NextResponse.json(await prisma.task.findFirst({ where: { id, ...visibleTaskWhere(user.id) }, include: taskInclude(user.id) }));
   } catch (error) {
     console.error("POST /api/tasks/[id]/links error:", error);
     return NextResponse.json({ error: "Failed to add the link" }, { status: 500 });
