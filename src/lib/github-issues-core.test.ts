@@ -65,6 +65,14 @@ test("a template's hidden comments go, and the HTML of pictures and folded block
   assert.equal(issueDescription("Press <kbd>N</kbd>"), "Press <kbd>N</kbd>");
 });
 
+test("a folded block's summary keeps its words and none of its tags, also where taking one out would make another", () => {
+  const summary = (html: string) => issueDescription(`<details><summary>${html}</summary></details>`);
+  assert.equal(summary("<b>Log</b>: <code>npm ci</code>, 3 < 5"), "**Log: npm ci, 3 < 5**");
+  assert.equal(summary("<scr<b></b>ipt>One</scr<b></b>ipt> two"), "**One two**");
+  assert.equal(summary("5 > 3 <<i>i</i>>is true"), "**5 > 3 is true**");
+  assert.equal(summary("<b><i></i></b>"), null);
+});
+
 test("code in a description stays exactly as it was", () => {
   const block = "```html\n<!-- kept -->\n<img src=\"https://example.com/a.png\">\n\n\n\n<details><summary>x</summary></details>\n```";
   assert.equal(issueDescription(`Try this:\n\n${block}\n\n<!-- gone -->`), `Try this:\n\n${block}`);
@@ -74,11 +82,13 @@ test("code in a description stays exactly as it was", () => {
 test("a stranger's longest description takes no time", () => {
   // GitHub's limit is 65,536 characters. Each of these made a pattern look again from every place.
   const texts = ["<img ", "<details>", "<summary>", "<summary><", "<!--", "`", "<img src=\"", "\n\n\n", "<img src=https://a ", "<summary></summary>", "[", "![", " <", "\0"];
-  for (const text of texts) {
+  const longest = texts.map((text) => text.repeat(Math.ceil(65_536 / text.length)));
+  for (const inside of ["<".repeat(65_000), "<x>".repeat(21_000), `${"<".repeat(32_500)}${">".repeat(32_500)}`]) longest.push(`<summary>${inside}</summary>`);
+  for (const text of longest) {
     const started = performance.now();
-    issueDescription(text.repeat(Math.ceil(65_536 / text.length)));
+    issueDescription(text);
     const took = performance.now() - started;
-    assert.ok(took < 1_000, `${JSON.stringify(text)} took ${Math.round(took)} ms`);
+    assert.ok(took < 1_000, `${JSON.stringify(text.slice(0, 20))} took ${Math.round(took)} ms`);
   }
 });
 

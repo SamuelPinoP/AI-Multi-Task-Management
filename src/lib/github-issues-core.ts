@@ -55,6 +55,25 @@ function imageMarkdown(tag: string) {
   return `![${attribute(tag, "alt").replace(/[[\]\\\s]+/g, " ").trim() || "Image"}](${src})`;
 }
 
+/**
+ * What a bit of HTML says. A tag goes with whatever is inside it, another tag too: taking out only the inner one could leave a
+ * new tag, as in `<scr<b>ipt>`. A "<" that nothing closes stays.
+ */
+function withoutTags(html: string) {
+  const kept: string[] = [];
+  const opened: number[] = [];
+  for (const part of html.split(/([<>])/)) {
+    const start = part === ">" ? opened.pop() : undefined;
+    if (start === undefined) {
+      if (part === "<") opened.push(kept.length);
+      kept.push(part);
+    } else {
+      kept.length = start;
+    }
+  }
+  return kept.join("");
+}
+
 /** Folded blocks (`<details>`) with their summary in bold above the rest: nothing folds inside a task's description. */
 function unfolded(text: string) {
   const opened = text.replace(/<\/?details\b[^<>]*>/gi, "\n\n");
@@ -65,7 +84,7 @@ function unfolded(text: string) {
     if (index < at) continue;
     const end = lower.indexOf("</summary>", index);
     if (end === -1) break;
-    const summary = opened.slice(index + tag.length, end).replace(/<[^<>]*>/g, "").trim();
+    const summary = withoutTags(opened.slice(index + tag.length, end)).trim();
     result += `${opened.slice(at, index)}\n\n${summary ? `**${summary}**` : ""}\n\n`;
     at = end + "</summary>".length;
   }
