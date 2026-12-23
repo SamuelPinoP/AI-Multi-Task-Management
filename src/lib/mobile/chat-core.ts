@@ -24,7 +24,6 @@ export const EMPTY_MESSAGE = "Write a message or attach a file.";
 export const EMPTY_EDIT = "A message without files needs some text.";
 export const MESSAGE_GONE = "This message was deleted.";
 export const MESSAGE_ID_TAKEN = "This message couldn't be sent. Send it again as a new message.";
-export const UPLOADS_GONE = "A file of this message didn't arrive in full. Send it again.";
 export const NO_FILES_HERE = "This AI Multi can't take files from the app.";
 export const CHAT_GONE = "You're not in this project any more.";
 export const CHAT_FAILED = "AI Multi couldn't do that. Try again later.";

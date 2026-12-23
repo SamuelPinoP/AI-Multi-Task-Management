@@ -11,6 +11,7 @@ import {
   localChatFiles,
   projectChatS3UploadBytes,
   projectChatStorageTestHooks,
+  ProjectChatUploadMissingError,
   readProjectChatAttachment,
   saveProjectChatAttachments,
   saysUploadIsMissing,
@@ -219,6 +220,35 @@ test("a file that isn't what was announced is deleted, and one the bucket couldn
   assert.deepEqual(await deletedAfter(() => { throw Object.assign(new Error("No answer"), { name: "TimeoutError" }); }), [], "no answer");
 });
 
+test("confirming an upload tells one that has to be sent again from one the bucket couldn't be asked about", async (t) => {
+  configureHybrid();
+  t.mock.method(console, "error", () => undefined);
+  const video = { fileName: "project-chat/video.mp4", originalName: "video.mp4", fileType: "video/mp4", fileSize: 5, url: "s3://project-chat/video.mp4", storageProvider: "AWS_S3" as const, storageKey: "project-chat/video.mp4" };
+  const sendAgain = (file: Parameters<typeof confirmProjectChatDirectUploadedAttachment>[0]) =>
+    confirmProjectChatDirectUploadedAttachment(file).then(() => null, (error: unknown) => error instanceof ProjectChatUploadMissingError);
+  const failWith = (name: string) => mockS3(async () => { throw Object.assign(new Error(name), { name }); });
+  mockS3(async () => ({ ContentLength: 5, ContentType: "video/mp4" }));
+  assert.equal(await sendAgain(video), null, "all of it is there");
+  mockS3(async () => ({ ContentLength: 4, ContentType: "video/mp4" }));
+  assert.equal(await sendAgain(video), true, "not all of it");
+  failWith("NotFound");
+  assert.equal(await sendAgain(video), true, "none of it");
+  failWith("ServiceUnavailable");
+  assert.equal(await sendAgain(video), false, "an outage");
+
+  // The local folder, where there's no bucket.
+  const note = localChatFiles.plan({ name: "note.txt", size: 5 });
+  assert.equal(await sendAgain(note), true);
+  try {
+    await localChatFiles.write(note.storageKey, new TextEncoder().encode("hell"));
+    assert.equal(await sendAgain(note), true);
+    await localChatFiles.write(note.storageKey, new TextEncoder().encode("hello"));
+    assert.equal(await sendAgain(note), null);
+  } finally {
+    await deleteProjectChatAttachments([note]);
+  }
+});
+
 test("a check of an upload tells a file that isn't there from a bucket that couldn't say", async () => {
   configureHybrid();
   const saysMissing = async (send: () => Promise<unknown>) => {
@@ -314,6 +344,25 @@ test("persistence failure triggers provider-aware compensating cleanup", async (
   const databaseError = new Error("database failed");
   await assert.rejects(() => uploadAndPersistProjectChatAttachments([new File(["x"], "note.txt")], async () => { throw databaseError; }), (error) => error === databaseError);
   assert.equal(deleted, true);
+});
+
+test("a message that can't be saved keeps the files sent ahead of it, and deletes those that came with it", async () => {
+  configureHybrid();
+  mockBlob();
+  const deleted: unknown[] = [];
+  projectChatStorageTestHooks.blobDelete = async (key) => { deleted.push(key); };
+  mockS3(async (command) => { if (command instanceof DeleteObjectCommand) deleted.push(command.input.Key); return {}; });
+  const video = { fileName: "project-chat/video.mp4", originalName: "video.mp4", fileType: "video/mp4", fileSize: 5, url: "s3://project-chat/video.mp4", storageProvider: "AWS_S3" as const, storageKey: "project-chat/video.mp4" };
+  const databaseError = new Error("database failed");
+  let ofMessage: string[] = [];
+  const save = uploadAndPersistProjectChatAttachments([new File(["x"], "note.txt")], async (attachments) => {
+    ofMessage = attachments.map((attachment) => attachment.storageKey);
+    throw databaseError;
+  }, [video]);
+  await assert.rejects(save, (error) => error === databaseError);
+  assert.equal(ofMessage.length, 2);
+  assert.equal(ofMessage[0], video.storageKey);
+  assert.deepEqual(deleted, [ofMessage[1]]);
 });
 
 test("cleanup failure is safely logged without hiding persistence failure", async (t) => {

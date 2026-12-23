@@ -466,15 +466,32 @@ export async function createProjectChatAttachmentUploadPlan(
   }
 }
 
-/** Throws unless a file sent straight to the bucket is there, all of it. One that isn't what was announced is deleted. One the bucket couldn't be asked about is kept. */
+/** A file sent straight to the bucket isn't there, or isn't what was announced, so it has to be sent again. */
+export class ProjectChatUploadMissingError extends Error {
+  constructor() {
+    super("The uploaded attachment could not be verified.");
+    this.name = "ProjectChatUploadMissingError";
+  }
+}
+
+/**
+ * Throws unless a file sent straight to the bucket is there, all of it. One that isn't what was announced is deleted. One
+ * the bucket couldn't be asked about is kept, and the error isn't a ProjectChatUploadMissingError then.
+ */
 export async function confirmProjectChatDirectUploadedAttachment(attachment: ProjectChatStoredAttachment) {
+  // The local folder stands in for the bucket in development and the e2e tests, as it does for the Android app.
+  if (attachment.storageProvider === "LOCAL") {
+    if ((await localChatFiles.size(attachment.storageKey)) !== attachment.fileSize) throw new ProjectChatUploadMissingError();
+    return;
+  }
   if (attachment.storageProvider !== "AWS_S3") throw new Error("Only AWS S3 direct uploads can be confirmed.");
   const config = s3Config();
   assertPrefixedKey(attachment.storageKey, config.prefix, "aws-s3");
   try {
     await checkS3Upload(config, { key: attachment.storageKey, type: attachment.fileType, size: attachment.fileSize });
   } catch (error) {
-    if (saysUploadIsMissing(error)) {
+    const missing = saysUploadIsMissing(error);
+    if (missing) {
       try {
         await deleteS3File(config, attachment.storageKey);
       } catch (cleanupError) {
@@ -482,7 +499,7 @@ export async function confirmProjectChatDirectUploadedAttachment(attachment: Pro
       }
     }
     console.error("project_chat_storage_upload_confirm_failed", { provider: "aws-s3", operation: "HeadObject", errorName: error instanceof Error ? error.name : "UnknownError" });
-    throw new Error("The uploaded attachment could not be verified.");
+    throw missing ? new ProjectChatUploadMissingError() : new Error("The uploaded attachment could not be verified.");
   }
 }
 
@@ -515,6 +532,11 @@ export async function deleteProjectChatAttachments(attachments: ProjectChatStore
   await Promise.all(attachments.map((attachment) => resolveProjectChatStorageProvider(resolveStoredProvider(attachment.storageProvider)).delete(attachment)));
 }
 
+/**
+ * Stores the files that come with a message, then saves it with all of its files. When it can't be saved, those files are
+ * deleted again. The ones that were sent ahead of it stay: its next try can bring them along (#764), and if none does,
+ * cleanupExpiredProjectChatUploads deletes them.
+ */
 export async function uploadAndPersistProjectChatAttachments<T>(
   files: File[],
   persist: (attachments: ProjectChatStoredAttachment[]) => Promise<T>,
@@ -525,9 +547,8 @@ export async function uploadAndPersistProjectChatAttachments<T>(
     stored = await saveProjectChatAttachments(files);
     return await persist([...preuploadedAttachments, ...stored]);
   } catch (persistenceError) {
-    const attachmentsToDelete = [...preuploadedAttachments, ...stored];
     try {
-      if (attachmentsToDelete.length > 0) await deleteProjectChatAttachments(attachmentsToDelete);
+      if (stored.length > 0) await deleteProjectChatAttachments(stored);
     } catch (cleanupError) {
       console.error("project_chat_storage_compensating_delete_failed", {
         operation: "uploadRollback",

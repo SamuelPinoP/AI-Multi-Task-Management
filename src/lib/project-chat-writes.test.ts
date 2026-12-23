@@ -48,3 +48,19 @@ test("a message can bring its uploads along for an hour, though their links stop
     ],
   );
 });
+
+test("a message can't bring along an upload that another message has just taken", async () => {
+  // Only the message's transaction counts here, but prisma.ts wants a client when it loads.
+  Object.assign(globalThis, { prisma: {}, prismaPool: {} });
+  const { takeChatUploads, UnusableUploadsError } = await import("./project-chat-writes");
+  const left = new Set(["upload-1", "upload-2", "upload-3"]);
+  const deleteMany = async ({ where }: { where: { id: string } }) => ({ count: left.delete(where.id) ? 1 : 0 });
+  const take = (...ids: string[]) => takeChatUploads({ projectChatAttachmentUpload: { deleteMany } } as never, { projectId: "project-1", userId: "user-1" }, ids);
+  await take();
+  await take("upload-1", "upload-2");
+  await assert.rejects(take("upload-2", "upload-3"), (error) => {
+    assert.ok(error instanceof UnusableUploadsError);
+    assert.deepEqual(error.uploadIds, ["upload-2"]);
+    return true;
+  });
+});

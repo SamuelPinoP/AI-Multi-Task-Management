@@ -24,6 +24,7 @@ import { formatUnreadCount, messageWasEdited } from "@/lib/chats";
 import { cn } from "@/lib/cn";
 import { useLiveConnected } from "@/lib/live-updates";
 import { ACCEPTED_FILE_TYPES, attachmentSizeLimit, MAX_FILES_PER_MESSAGE } from "@/lib/project-chat-attachment-validation";
+import { CHAT_UPLOAD_KEEP_SECONDS } from "@/lib/project-chat-quota";
 import { sendWithProgress } from "@/lib/send-with-progress";
 import { sendsChatMessage } from "@/lib/shortcuts";
 import { isPageIdle, onReturnRefresh } from "@/lib/use-page-activity";
@@ -62,17 +63,23 @@ type SelectedAttachment = {
   previewUrl: string;
 };
 
-type AttachmentUploadPlan =
-  | { clientId: string; strategy: "multipart"; provider: string }
-  | {
-      clientId: string;
-      strategy: "direct-s3";
-      uploadId: string;
-      uploadUrl: string;
-      uploadMethod: "PUT";
-      uploadHeaders: Record<string, string>;
-      expiresAt: string;
-    };
+type DirectUploadPlan = {
+  clientId: string;
+  strategy: "direct-s3";
+  uploadId: string;
+  uploadUrl: string;
+  uploadMethod: "PUT";
+  uploadHeaders: Record<string, string>;
+  expiresAt: string;
+};
+
+type AttachmentUploadPlan = { clientId: string; strategy: "multipart"; provider: string } | DirectUploadPlan;
+
+/** A file on its way straight to storage, or there. Its message can bring it along by this ID until `keptUntil`. */
+type AttachmentUpload = { id: string; keptUntil: number; arrived: boolean; arrival: Promise<void> };
+
+/** What became of a message: it's sent, or why not, with the uploads that the server can't use any more. */
+type SendResult = { sent: ProjectComment } | { sent: null; error: string; unusableUploadIds: string[] };
 
 // The message box grows with its text, like WhatsApp's (GrowingTextarea): up to 6 lines on a phone
 // and 10 on wider screens, never past 40% of the screen's height, then it scrolls. Phones get 16px
@@ -223,6 +230,9 @@ export function ProjectChatWorkspace({
   const threadRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // The uploads of the files in the message box, by attachment id. A message that couldn't be sent is back in the box, and
+  // its next try brings these along instead of uploading every file again (#764).
+  const uploadsRef = useRef(new Map<string, AttachmentUpload>());
   // Whether the reader is at the bottom of the thread; only then do new messages scroll it.
   const nearBottomRef = useRef(true);
   // The thread's position at its last scroll, to tell the reader scrolling up from the thread getting shorter.
@@ -458,6 +468,103 @@ export function ProjectChatWorkspace({
     return new Map((data.files || []).map((plan) => [plan.clientId, plan]));
   }
 
+  function reportProgress(attachments: SelectedAttachment[], fraction: number) {
+    setUploadProgress((prev) => {
+      const next = { ...prev };
+      for (const attachment of attachments) next[`pending-${attachment.id}`] = fraction;
+      return next;
+    });
+  }
+
+  /** Uploads a file straight to storage, and remembers it for the next try at its message, unless it fails. */
+  function startUpload(attachment: SelectedAttachment, plan: DirectUploadPlan, keptUntil: number) {
+    const uploads = uploadsRef.current;
+    const arrival = sendWithProgress(
+      plan.uploadUrl,
+      { method: plan.uploadMethod, headers: plan.uploadHeaders, body: attachment.file },
+      (fraction) => reportProgress([attachment], fraction),
+    ).then((res) => {
+      if (!res.ok) throw new Error(`Could not upload ${attachment.file.name}. Try again in a moment.`);
+    });
+    const upload: AttachmentUpload = { id: plan.uploadId, keptUntil, arrived: false, arrival };
+    uploads.set(attachment.id, upload);
+    void arrival.then(
+      () => {
+        upload.arrived = true;
+        reportProgress([attachment], 1);
+      },
+      () => {
+        if (uploads.get(attachment.id) === upload) uploads.delete(attachment.id);
+      },
+    );
+    return upload;
+  }
+
+  /**
+   * Uploads the files that go straight to storage. Answers their uploads' IDs, and the files that go with the message
+   * instead. A file that an earlier try uploaded isn't uploaded again, and one it's still uploading is waited for.
+   */
+  async function uploadAttachments(attachments: SelectedAttachment[]) {
+    const now = Date.now();
+    // A copy: one from an earlier try that fails from here on is forgotten, but it has to stop this try too, or the message
+    // would go without its file.
+    const uploads = new Map([...uploadsRef.current].filter(([, upload]) => upload.keptUntil > now));
+    reportProgress(attachments.filter(({ id }) => uploads.get(id)?.arrived), 1);
+
+    const missing = attachments.filter(({ id }) => !uploads.has(id));
+    const plans = await prepareAttachmentUploads(missing);
+    const direct: { attachment: SelectedAttachment; plan: DirectUploadPlan }[] = [];
+    const withMessage: SelectedAttachment[] = [];
+    for (const attachment of missing) {
+      const plan = plans.get(attachment.id);
+      if (!plan) throw new Error("Could not prepare attachment upload.");
+      if (plan.strategy === "direct-s3") direct.push({ attachment, plan });
+      else withMessage.push(attachment);
+    }
+    // All files at once.
+    for (const { attachment, plan } of direct) {
+      uploads.set(attachment.id, startUpload(attachment, plan, now + CHAT_UPLOAD_KEEP_SECONDS * 1000));
+    }
+
+    const ofMessage = attachments.flatMap(({ id }) => uploads.get(id) ?? []);
+    await Promise.all(ofMessage.map(({ arrival }) => arrival));
+    return { uploadIds: ofMessage.map(({ id }) => id), withMessage };
+  }
+
+  /** One try at a message: its files, then the message. It forgets the uploads that the server can't use any more. */
+  async function trySending(text: string, attachments: SelectedAttachment[]): Promise<SendResult> {
+    const { uploadIds, withMessage } = await uploadAttachments(attachments);
+
+    let res: Response;
+    if (withMessage.length > 0) {
+      const formData = new FormData();
+      formData.append("message", text);
+      if (uploadIds.length > 0) {
+        formData.append("preparedAttachmentIds", JSON.stringify(uploadIds));
+      }
+      withMessage.forEach((attachment) => formData.append("attachments", attachment.file));
+      res = await sendWithProgress(
+        `${apiBase}/comments`,
+        { method: "POST", body: formData },
+        (fraction) => reportProgress(withMessage, fraction),
+      );
+    } else {
+      res = await fetch(`${apiBase}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, preparedAttachmentIds: uploadIds }),
+      });
+    }
+    if (res.ok) return { sent: (await res.json()) as ProjectComment };
+
+    const data = (await res.json().catch(() => null)) as { error?: string; unusableUploadIds?: string[] } | null;
+    const unusableUploadIds = data?.unusableUploadIds ?? [];
+    for (const [attachmentId, { id }] of uploadsRef.current) {
+      if (unusableUploadIds.includes(id)) uploadsRef.current.delete(attachmentId);
+    }
+    return { sent: null, error: data?.error || "Could not send message.", unusableUploadIds };
+  }
+
   async function sendMessage() {
     const trimmed = message.trim();
     if (!trimmed && selectedAttachments.length === 0) {
@@ -498,92 +605,26 @@ export function ProjectChatWorkspace({
     setUploadProgress({});
     setComments((prev) => [...prev, optimisticComment]);
 
-    const reportProgress = (attachments: SelectedAttachment[], fraction: number) =>
-      setUploadProgress((prev) => {
-        const next = { ...prev };
-        for (const attachment of attachments) next[`pending-${attachment.id}`] = fraction;
-        return next;
-      });
-
     try {
-      const uploadPlans = await prepareAttachmentUploads(attachmentsToSend);
-      const directUploads: {
-        attachment: SelectedAttachment;
-        plan: Extract<AttachmentUploadPlan, { strategy: "direct-s3" }>;
-      }[] = [];
-      const multipartAttachments: SelectedAttachment[] = [];
-
-      for (const attachment of attachmentsToSend) {
-        const plan = uploadPlans.get(attachment.id);
-        if (!plan) throw new Error("Could not prepare attachment upload.");
-        if (plan.strategy === "direct-s3") directUploads.push({ attachment, plan });
-        else multipartAttachments.push(attachment);
+      const uploadedBefore = new Set([...uploadsRef.current.values()].filter(({ arrived }) => arrived).map(({ id }) => id));
+      let result = await trySending(trimmed, attachmentsToSend);
+      // The server can't use uploads from an earlier try any more, for example after their hour: upload those files again and
+      // send the message after all. Not when one is from this try, though: it took too long, and would again.
+      if (!result.sent && result.unusableUploadIds.length > 0 && result.unusableUploadIds.every((id) => uploadedBefore.has(id))) {
+        result = await trySending(trimmed, attachmentsToSend);
       }
+      if (!result.sent) throw new Error(result.error);
 
-      // Upload straight to storage, all files at once.
-      await Promise.all(
-        directUploads.map(async ({ attachment, plan }) => {
-          const uploadRes = await sendWithProgress(
-            plan.uploadUrl,
-            { method: plan.uploadMethod, headers: plan.uploadHeaders, body: attachment.file },
-            (fraction) => reportProgress([attachment], fraction),
-          );
-          if (!uploadRes.ok) {
-            throw new Error(`Could not upload ${attachment.file.name}. Try again in a moment.`);
-          }
-          reportProgress([attachment], 1);
-        }),
-      );
-      const directUploadIds = directUploads.map(({ plan }) => plan.uploadId);
-
-      let res: Response;
-      if (multipartAttachments.length > 0) {
-        const formData = new FormData();
-        formData.append("message", trimmed);
-        if (directUploadIds.length > 0) {
-          formData.append("preparedAttachmentIds", JSON.stringify(directUploadIds));
-        }
-        multipartAttachments.forEach((attachment) =>
-          formData.append("attachments", attachment.file),
-        );
-        res = await sendWithProgress(
-          `${apiBase}/comments`,
-          { method: "POST", body: formData },
-          (fraction) => reportProgress(multipartAttachments, fraction),
-        );
-      } else {
-        res = await fetch(`${apiBase}/comments`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: trimmed,
-            preparedAttachmentIds: directUploadIds,
-          }),
-        });
-      }
-
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setComments((prev) =>
-          prev.filter((comment) => comment.id !== optimisticComment.id),
-        );
-        setMessage(trimmed);
-        setSelectedAttachments(attachmentsToSend);
-        setError(data?.error || "Could not send message.");
-        return;
-      }
-
-      const created = (await res.json()) as ProjectComment;
+      const created = result.sent;
       setComments((prev) =>
         prev.map((comment) =>
           comment.id === optimisticComment.id ? created : comment,
         ),
       );
-      attachmentsToSend.forEach((attachment) =>
-        URL.revokeObjectURL(attachment.previewUrl),
-      );
+      attachmentsToSend.forEach((attachment) => {
+        uploadsRef.current.delete(attachment.id);
+        URL.revokeObjectURL(attachment.previewUrl);
+      });
     } catch (error) {
       setComments((prev) =>
         prev.filter((comment) => comment.id !== optimisticComment.id),
