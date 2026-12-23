@@ -5,6 +5,7 @@ import { syncGithubAfter } from "@/lib/github-sync";
 import { canEditProjectContent, getProjectAccessForUser, projectAccessWhereForProject } from "@/lib/project-access";
 import { prisma } from "@/lib/prisma";
 import { taskInclude } from "@/lib/task-include";
+import { withPreviews } from "@/lib/task-preview-server";
 import { notFound } from "next/navigation";
 
 type ProjectBoardPageProps = {
@@ -30,12 +31,14 @@ export default async function ProjectBoardPage({ params }: ProjectBoardPageProps
         // Subtasks show as a progress ring on their parent's card (SMART-02).
         where: { deletedAt: null, OR: [{ parentId: null }, { parent: { deletedAt: { not: null } } }] },
         orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+        omit: { description: true },
         include: taskInclude(user.id),
       },
     },
   });
 
   if (!project) notFound();
+  const tasks = await withPreviews(project.tasks);
   await syncGithubAfter({ userId: user.id, projectId: project.id });
 
   const access = getProjectAccessForUser(project, user.id);
@@ -58,7 +61,7 @@ export default async function ProjectBoardPage({ params }: ProjectBoardPageProps
             role: member.role,
           }))}
           loadedAt={loadedAt}
-          initialTasks={project.tasks.map((task) => ({
+          initialTasks={tasks.map((task) => ({
             ...task,
             dueDate: task.dueDate ? task.dueDate.toISOString() : null,
           }))}

@@ -11,11 +11,11 @@ import { BlockedBadge, ProgressRing } from "@/components/tasks/task-badges";
 import { LabelChips } from "@/components/tasks/label-chip";
 import { LabelFilter } from "@/components/tasks/label-filter";
 import { labelsInScope, loadLabels, useLabels } from "@/components/tasks/label-store";
-import { descriptionPreview } from "@/lib/description-sections";
 import { followedIssue, type TaskGithubLink } from "@/lib/github-links";
 import { labelsOfTask, matchesLabelFilter, type Label } from "@/lib/labels";
 import { usePageTasks } from "@/lib/page-tasks";
 import { PRIORITY_MENU_ORDER, priorityLabels, type Priority } from "@/lib/priority";
+import { asListTask } from "@/lib/task-preview";
 import { openBlockers, subtaskProgress } from "@/lib/task-relations";
 
 type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
@@ -28,7 +28,8 @@ type ProjectOption = { id: string; name: string; color: string | null };
 type Task = {
   id: string;
   title: string;
-  description: string | null;
+  /** The start of its description (#768): a board never has the whole, so what it saves leaves it out. */
+  preview: string | null;
   status: TaskStatus;
   priority: Priority;
   dueDate: string | null;
@@ -43,6 +44,9 @@ type Task = {
   links?: TaskGithubLink[];
   updatedAt: Date | string;
 };
+
+/** A task as the API answers when one is saved. */
+type SavedTask = Omit<Task, "preview"> & { description: string | null };
 
 type ProjectKanbanBoardProps = {
   projectId?: string | null;
@@ -116,7 +120,6 @@ export function ProjectKanbanBoard({ projectId = null, projectName, initialTasks
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: task.title,
-          description: task.description ?? "",
           status,
           priority: task.priority,
           dueDate: task.dueDate,
@@ -129,7 +132,7 @@ export function ProjectKanbanBoard({ projectId = null, projectName, initialTasks
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || "Failed to update task status.");
       }
-      const updatedTask = (await res.json()) as Task;
+      const updatedTask = asListTask((await res.json()) as SavedTask);
       setTasks((current) => current.map((item) => (item.id === task.id ? updatedTask : item)));
       notifyWorkspaceChanged();
     } catch (err) {
@@ -162,7 +165,7 @@ export function ProjectKanbanBoard({ projectId = null, projectName, initialTasks
         if (openGuestSignupFor(data)) return;
         throw new Error(data?.error || "Failed to create task.");
       }
-      const createdTask = (await res.json()) as Task;
+      const createdTask = asListTask((await res.json()) as SavedTask);
       setTasks((current) => [createdTask, ...current]);
       notifyWorkspaceChanged();
       setNewTaskTitle("");
@@ -234,7 +237,7 @@ export function ProjectKanbanBoard({ projectId = null, projectName, initialTasks
                 const progress = subtaskProgress(task.subtasks);
                 const blockers = task.status === "DONE" ? [] : openBlockers(task.blockedBy);
                 const issue = followedIssue(task.links);
-                return <article key={task.id} className="rounded-xl border border-line bg-surface p-4 shadow-card"><div className="flex items-start justify-between gap-3"><h3 className="font-semibold">{task.title}</h3><span className="rounded-full border border-zinc-300 px-2 py-0.5 text-xs dark:border-zinc-700">{formatEnum(task.status)}</span></div>{descriptionPreview(task.description) ? <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{descriptionPreview(task.description)}</p> : null}<div className="mt-3 flex flex-wrap gap-2">{task.priority !== "NONE" && <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300">Priority: {priorityLabels[task.priority]}</span>}{task.dueDate && <span className="rounded-full border border-zinc-300 px-2.5 py-1 text-xs font-medium dark:border-zinc-700">Due: {formatTaskDueDate(task.dueDate)}</span>}{task.assignee && <span className="rounded-full border border-zinc-300 px-2.5 py-1 text-xs font-medium dark:border-zinc-700">Assigned: {task.assignee.name}</span>}{dueIndicator && <span className={`rounded-full border px-2.5 py-1 text-xs font-medium ${dueIndicator.className}`}>{dueIndicator.label}</span>}{blockers.length > 0 && <BlockedBadge titles={blockers.map((blocker) => blocker.title)} className="rounded-full px-2.5 py-1 text-xs" />}{progress.total > 0 && <ProgressRing done={progress.done} total={progress.total} className="text-xs" />}<PullRequestBadge links={task.links} className="text-xs" /><LabelChips labels={labelsOfTask(task)} max={3} /></div>{canEdit && issue ? <EditInGithub issue={issue} className="mt-4" /> : canEdit && <div className="mt-4 flex flex-wrap gap-2">{STATUS_COLUMNS.filter((option) => option.status !== task.status).map((option) => <button key={option.status} type="button" disabled={updatingTaskId === task.id} onClick={() => void moveTask(task, option.status)} className={`${uiButtonClass} rounded-lg px-2.5 py-1.5 text-xs`}>Move to {option.title}</button>)}</div>}</article>;
+                return <article key={task.id} className="rounded-xl border border-line bg-surface p-4 shadow-card"><div className="flex items-start justify-between gap-3"><h3 className="font-semibold">{task.title}</h3><span className="rounded-full border border-zinc-300 px-2 py-0.5 text-xs dark:border-zinc-700">{formatEnum(task.status)}</span></div>{task.preview ? <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{task.preview}</p> : null}<div className="mt-3 flex flex-wrap gap-2">{task.priority !== "NONE" && <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300">Priority: {priorityLabels[task.priority]}</span>}{task.dueDate && <span className="rounded-full border border-zinc-300 px-2.5 py-1 text-xs font-medium dark:border-zinc-700">Due: {formatTaskDueDate(task.dueDate)}</span>}{task.assignee && <span className="rounded-full border border-zinc-300 px-2.5 py-1 text-xs font-medium dark:border-zinc-700">Assigned: {task.assignee.name}</span>}{dueIndicator && <span className={`rounded-full border px-2.5 py-1 text-xs font-medium ${dueIndicator.className}`}>{dueIndicator.label}</span>}{blockers.length > 0 && <BlockedBadge titles={blockers.map((blocker) => blocker.title)} className="rounded-full px-2.5 py-1 text-xs" />}{progress.total > 0 && <ProgressRing done={progress.done} total={progress.total} className="text-xs" />}<PullRequestBadge links={task.links} className="text-xs" /><LabelChips labels={labelsOfTask(task)} max={3} /></div>{canEdit && issue ? <EditInGithub issue={issue} className="mt-4" /> : canEdit && <div className="mt-4 flex flex-wrap gap-2">{STATUS_COLUMNS.filter((option) => option.status !== task.status).map((option) => <button key={option.status} type="button" disabled={updatingTaskId === task.id} onClick={() => void moveTask(task, option.status)} className={`${uiButtonClass} rounded-lg px-2.5 py-1.5 text-xs`}>Move to {option.title}</button>)}</div>}</article>;
               })}</div>}
             </section>
           );

@@ -1,15 +1,14 @@
 import type { HomeFocusTask } from "@/lib/home-data";
 import { formatTaskDueDateInput } from "@/lib/task-date-buckets";
 
-/** Sets a Home task's status: Focus completes tasks, the Now and next band starts them. */
+/** Sets a Home task's status: Focus completes tasks, the Now and next band starts them. The Agenda's too. */
 export async function saveTaskStatus(task: HomeFocusTask, status: HomeFocusTask["status"]) {
-  // The task API replaces every field, so send the task back with the new status.
+  // The task API replaces every field, so send the task back with the new status. It keeps the description, which Home doesn't have (#768).
   const response = await fetch(`/api/tasks/${task.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       title: task.title,
-      description: task.description ?? "",
       status,
       priority: task.priority,
       dueDate: task.dueDate ? formatTaskDueDateInput(task.dueDate) : null,

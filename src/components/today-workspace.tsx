@@ -25,7 +25,6 @@ type Project = { id: string; name: string; color: string | null };
 type Task = {
   id: string;
   title: string;
-  description: string | null;
   status: TaskStatus;
   priority: Priority;
   dueDate: string | null;
