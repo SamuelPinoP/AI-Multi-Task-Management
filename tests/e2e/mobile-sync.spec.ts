@@ -14,7 +14,7 @@ const UTC_NOW = `(now() AT TIME ZONE 'utc')`;
 type Fields = Record<string, unknown>;
 type Item = { kind: string; id: string; version: string | null; updatedAt: string; deletedAt: string | null; fields: Fields | null };
 type Result = { kind: string; id: string; status: string; version?: string; fields?: Fields; item?: Item; reason?: string };
-type Answer = { account: string; time: string; results: Result[]; items: Item[]; cursor: string; more: boolean; push: boolean };
+type Answer = { account: string; time: string; results: Result[]; items: Item[]; cursor: string; more: boolean; push: boolean; knows?: string[] };
 type Change = { kind: string; id: string; version: string | null; deletedAt: string | null; fields: Fields };
 type Body = { account?: string | null; cursor?: string | null; changes?: Change[]; knows?: string[] };
 
@@ -50,6 +50,9 @@ async function readAll(phone: Phone, cursor: string | null, knows?: string[]) {
     expect(answer.account).toBe(phone.userId);
     // A phone that sent no address gets no push messages (#689, mobile-push.spec.ts).
     expect(answer.push).toBe(false);
+    // The app keeps to itself what an answer doesn't say AI Multi knows too (#754). One that names nothing hears nothing of it.
+    if (knows) expect(answer.knows).toEqual(knows);
+    else expect(answer).not.toHaveProperty("knows");
     for (const item of answer.items) items.set(`${item.kind}:${item.id}`, item);
     if (answer.more) expect(answer.cursor, "a page with more after it moves the cursor").not.toBe(cursor);
     cursor = answer.cursor;
@@ -315,6 +318,10 @@ test("an app that says it knows subtasks and assignees gets them, with each proj
     expect(await response.json()).toEqual({ error: "cursor_expired" });
   }
 
+  // AI Multi names the ones it knows, and says nothing when it knows none of them.
+  expect((await sync(await connectPhone(page, request), { knows: ["sections", "assignees"] })).knows).toEqual(["assignees"]);
+  expect(await sync(await connectPhone(page, request), { knows: ["sections"] })).not.toHaveProperty("knows");
+
   // On AI Multi: the subtask's label is deleted, and the helper is removed from the project, so nobody has the task.
   await json(await web.delete(`/api/labels/${label.id}`));
   await json(await web.delete(`/api/projects/${project.id}/members/${helper.id}`));
@@ -339,6 +346,72 @@ test("an app that says it knows subtasks and assignees gets them, with each proj
   const olderGone = await readAll(older, olderSecond.cursor);
   expect(olderGone.items.get(taskKey)).toMatchObject({ version: null, fields: null });
   expect(olderGone.items.has(subtaskKey)).toBe(false);
+  await helperPage.context().close();
+});
+
+test("a phone that got assignees before AI Multi said it knows them looks at its tasks again, and un-assigns none (#754)", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Phone from before");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Picnic") } }));
+  const helperPage = await addEditor(browser, page, project.id, "Picnic helper");
+  const { members } = await json<{ members: { id: string }[] }>(await web.get(`/api/projects/${project.id}`));
+  const [helper] = members;
+  const make = async (title: string, more: Fields = {}) => (await json(await web.post("/api/tasks", { data: { title, projectId: project.id, ...more } }))).id;
+  const salad = await make("Make a salad", { assigneeId: helper.id, description: "With olives" });
+  const games = await make("Bring games");
+  const cards = await make("Find the cards", { parentId: games, assigneeId: helper.id });
+  const plates = await make("Buy plates", { assigneeId: helper.id });
+  await json(await web.delete(`/api/tasks/${plates}`));
+  // Tasks nobody can be assigned to: one in no project, and one in a project with nobody else in it.
+  await make("Water the plants", { projectId: null });
+  await make("Mow the lawn", { projectId: (await json(await web.post("/api/projects", { data: { name: uniqueName("Garden") } }))).id });
+
+  const phone = await connectPhone(page, request);
+  const read = await readAll(phone, null, KNOWS);
+  // The cursor it would have from before. AI Multi sent it assignees by then without saying that it knows them, so the
+  // app has them in its copy of a task and not on the task itself: its next change to the task would un-assign it.
+  const before = `1.${read.cursor.slice(2)}`;
+  const first = await sync(phone, { cursor: before, knows: KNOWS, changes: [change("task", salad, read.items.get(`task:${salad}`)!.version, { status: "DONE" })] });
+  expect(first.results).toEqual([{ kind: "task", id: salad, status: "saved", version: expect.any(String), fields: { completedAt: expect.any(String) } }]);
+  expect(first.knows).toEqual(KNOWS);
+
+  // Each task someone can be assigned to comes as if nobody were, under a version it doesn't have.
+  expect(first.items.map((item) => item.id).sort()).toEqual([salad, games, cards, plates].sort());
+  expect(first.items.at(-1)?.id, "a subtask comes after its parent").toBe(cards);
+  for (const item of first.items) {
+    expect(item.fields).toMatchObject({ title: expect.any(String), projectId: project.id, assigneeId: null });
+    expect(item.fields, "its text would only make the answer longer").not.toHaveProperty("description");
+    expect(item.version).not.toBe(read.items.get(`task:${item.id}`)!.version);
+  }
+  expect(first.items.find((item) => item.id === salad)?.fields).toMatchObject({ status: "DONE", parentId: null });
+  expect(first.items.at(-1)?.fields).toMatchObject({ parentId: games });
+  expect(first.items.find((item) => item.id === plates)?.deletedAt).toBeTruthy();
+
+  // Then it reads everything again, with who has each task.
+  expect(first.more).toBe(true);
+  const again = await readAll(phone, first.cursor, KNOWS);
+  expect([...again.items.keys()].sort()).toEqual([...read.items.keys()].sort());
+  for (const [id, assigneeId] of [[salad, helper.id], [games, null], [cards, helper.id], [plates, helper.id]] as const) {
+    const item = again.items.get(`task:${id}`)!;
+    expect(item.fields).toMatchObject({ assigneeId });
+    expect(item.version, "another version, so the phone takes it").not.toBe(first.items.find((sent) => sent.id === id)!.version);
+  }
+  expect(again.items.get(`task:${salad}`)?.fields).toMatchObject({ description: "With olives", status: "DONE" });
+
+  // What the person assigned on the phone meanwhile goes up after a conflict, which has the task's own version.
+  const { version } = first.items.find((item) => item.id === games)!;
+  const between = await sync(phone, { cursor: again.cursor, knows: KNOWS, changes: [change("task", games, version, { assigneeId: helper.id })] });
+  expect(between.results[0]).toMatchObject({ status: "conflict", item: again.items.get(`task:${games}`)! });
+  const given = await sync(phone, { cursor: between.cursor, knows: KNOWS, changes: [change("task", games, between.results[0].item!.version, { assigneeId: helper.id })] });
+  expect(given.results[0].status).toBe("saved");
+
+  // However old that cursor is: after a 410 the phone would read everything again without this.
+  const oldest = `1.${Buffer.from(JSON.stringify([0, -1, "", 0, 7, null, KNOWS])).toString("base64url")}`;
+  expect((await sync(phone, { cursor: oldest, knows: KNOWS })).items.map((item) => item.fields?.assigneeId)).toEqual([null, null, null, null]);
+  // An app that doesn't know assignees any more has nothing to mix up.
+  expect((await post(phone, { cursor: before, knows: ["subtasks"] })).status()).toBe(410);
+  expect((await post(phone, { cursor: before })).status()).toBe(410);
   await helperPage.context().close();
 });
 

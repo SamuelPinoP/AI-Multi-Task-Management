@@ -19,7 +19,9 @@ import {
   encodeCursor,
   eventFields,
   eventValues,
+  gotAssigneesUntold,
   isCursorExpired,
+  knowsToo,
   labelFields,
   labelValues,
   mayGoBack,
@@ -42,6 +44,7 @@ import {
   taskValues,
   trashedAt,
   versionOf,
+  withoutAssignee,
   type ItemRecord,
   type Knows,
   type StreamEntry,
@@ -143,6 +146,14 @@ test("an app says what it knows, one thing at a time, and AI Multi passes over w
   assert.deepEqual(knows(["assignees", "sections"]), { subtasks: false, assignees: true });
 });
 
+test("the answer names what AI Multi knows too, and says nothing of it to an app that named nothing (#754)", () => {
+  assert.deepEqual(knowsToo(KNOWS_BOTH), { knows: ["subtasks", "assignees"] });
+  assert.deepEqual(knowsToo({ subtasks: true, assignees: false }), { knows: ["subtasks"] });
+  assert.deepEqual(knowsToo({ subtasks: false, assignees: true }), { knows: ["assignees"] });
+  const answer = { account: "u1", push: false };
+  assert.equal(JSON.stringify({ ...answer, ...knowsToo(KNOWS_NOTHING) }), JSON.stringify(answer));
+});
+
 test("days are yyyy-MM-dd and real", () => {
   assert.equal(parseDay("2026-02-28")?.toISOString(), "2026-02-28T00:00:00.000Z");
   for (const value of ["2026-02-30", "2026-2-3", "28/02/2026", "", null, 20260228]) assert.equal(parseDay(value), null, String(value));
@@ -169,6 +180,18 @@ test("a cursor goes on only for an app that knows the same: one updated since re
       assert.deepEqual(decodeCursor(encodeCursor(cursor(), had), has), from === to ? cursor() : null, `${JSON.stringify(had)} to ${JSON.stringify(has)}`);
     }
   }
+});
+
+test("a cursor from before the answer said what AI Multi knows is told apart, if its app got assignees with it (#754)", () => {
+  // As it went out then to an app that named both.
+  const both = "1.WzE3OTc3Njc5NDAwMDAsMiwidGFzay1hIiwxNzk3NjgxNjAwMDAwLDEsbnVsbCxbInN1YnRhc2tzIiwiYXNzaWduZWVzIl1d";
+  assert.equal(gotAssigneesUntold(both), true);
+  assert.equal(decodeCursor(both, KNOWS_BOTH), null);
+  for (const value of [encodeCursor(cursor()), encodeCursor(cursor(), KNOWS_BOTH), encodeCursor(cursor(), { subtasks: false, assignees: true }), "", "1.", "1.not-base64!", "1.bnVsbA"]) {
+    assert.equal(gotAssigneesUntold(value), false, value);
+  }
+  const subtasks = `1.${Buffer.from(JSON.stringify([5, 2, "task-a", 3, 1, null, ["subtasks"]])).toString("base64url")}`;
+  assert.equal(gotAssigneesUntold(subtasks), false, "a subtask was new to the phone, so nothing of it is missing there");
 });
 
 test("a cursor expires once the records it needs may be gone", () => {
@@ -351,6 +374,17 @@ test("an app that knows them gets a task's parent and assignee, and a project's 
   assert.deepEqual(project, { ...projectFields(PROJECT), members: [{ id: "m1", name: "Ana Torres" }, { id: "m2", name: "bea" }] });
   assert.deepEqual(projectFields(PROJECT, []).members, []);
   assert.notEqual(versionOf(project, null), versionOf(projectFields(PROJECT, people.slice(1)), null), "someone leaving changes the project's version");
+});
+
+test("a task without its assignee has a version that no task has, so the phone takes the task again as it is (#754)", () => {
+  const task = syncItem("task", "t1", taskFields({ ...TASK, description: "Long" }, ["l1"], KNOWS_BOTH), NOW, null);
+  const { description, ...rest } = task.fields!;
+  assert.equal(description, "Long");
+  assert.deepEqual(withoutAssignee(task), { ...task, version: "unassigned", fields: { ...rest, assigneeId: null } });
+  // Also a task that nobody has here: someone may have it on the phone, which looks at it again only for another version.
+  const nobodys = syncItem("task", "t1", taskFields({ ...TASK, assigneeId: null }, ["l1"], KNOWS_BOTH), NOW, NOW);
+  assert.notEqual(withoutAssignee(nobodys).version, nobodys.version);
+  assert.equal(withoutAssignee(nobodys).deletedAt, NOW.toISOString());
 });
 
 test("a member's name never has an email address in it", () => {
