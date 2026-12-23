@@ -14,13 +14,14 @@ export function logoSrcSet(size: LogoSize) {
 }
 
 /**
- * The AI Multi logo (#716): five arrows round a hub, on a seafoam tile. It's
- * decorative: put the name next to it as text, so screen readers hear "AI Multi" once.
+ * The AI Multi logo (#770): five arrows woven together, in their own colors, with
+ * nothing behind them. It looks the same in light and dark. It's decorative: put the
+ * name next to it as text, so screen readers hear "AI Multi" once.
  *
  * Under 2 device pixels per CSS pixel it spans 28 to 84 pixels, where the drawing
- * falls between pixels and the hub runs into the arrows (#732). As app icons come
- * for each screen density, each size has an image for each display scale from 100%
- * to 175%, fitted to its pixels by scripts/generate-app-icons.mjs, and the browser
+ * falls between pixels and the arrows run together (#732). As app icons come for
+ * each screen density, each size has an image for each display scale from 100% to
+ * 175%, fitted to its pixels by scripts/generate-app-icons.mjs, and the browser
  * draws the one for the screen pixel for pixel. From 2x up it's the drawing itself,
  * logo.svg, and so it is at the other text sizes, which make the logo a size no
  * image is made for.

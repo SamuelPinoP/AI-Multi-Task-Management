@@ -8,7 +8,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import sharp from "sharp";
 import manifest from "../app/manifest";
 import { LOGO_SCALES, LOGO_SIZES, LogoMark } from "../components/brand/logo-mark";
-import { BRAND_SEAFOAM, LOGO_ARROW_PATH, LOGO_HUB_PATH, LOGO_INK, LOGO_TILE_TRANSFORM, LOGO_TURNS } from "./brand";
+import * as brand from "./brand";
+import {
+  LOGO_ARROW_PATH,
+  LOGO_COLOR,
+  LOGO_GROUND,
+  LOGO_HEAD,
+  LOGO_LIGHT,
+  LOGO_ONE_COLOR_PATH,
+  LOGO_SHADOW,
+  LOGO_SMALL_ARROW_PATH,
+  LOGO_TURNS,
+  type LogoStop,
+} from "./brand";
 
 const root = process.cwd();
 const read = (file: string) => readFileSync(path.join(root, file));
@@ -18,6 +30,29 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 function pngSize(data: Buffer) {
   assert.ok(data.subarray(0, 8).equals(PNG_SIGNATURE), "not a PNG");
   return `${data.readUInt32BE(16)}x${data.readUInt32BE(20)}`;
+}
+
+/** A square image's pixels, each as red, green, blue and alpha. */
+async function pixels(image: Buffer) {
+  const { data, info } = await sharp(image).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, width: info.width };
+}
+
+/** A drawing on the logo's grid in a square image, where the grid spans this share of its width, in the middle. */
+function drawn(body: string, width: number, share = 1) {
+  const side = 100 / share;
+  const box = [50 - side / 2, 50 - side / 2, side, side].join(" ");
+  return pixels(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width}" viewBox="${box}">${body}</svg>`));
+}
+const logoSvg = read("public/icons/logo.svg").toString("utf8");
+/** The drawing in logo.svg, which a test below compares with brand.ts part by part. */
+const logo = logoSvg.slice(logoSvg.indexOf(">") + 1, logoSvg.lastIndexOf("</svg>"));
+
+/** The manifest's icon of this size and purpose. */
+function manifestIcon(sizes: string, purpose: "any" | "maskable") {
+  const icon = manifest().icons?.find((each) => each.sizes === sizes && each.purpose === purpose);
+  assert.ok(icon, `the manifest has a ${purpose} icon of ${sizes}`);
+  return path.join("public", icon.src);
 }
 
 test("every manifest icon is a PNG of the size it declares", () => {
@@ -36,22 +71,20 @@ function notificationImage(option: "icon" | "badge") {
   return read(path.join("public", src));
 }
 
-test("push notifications show the app icon, and the white arrows and hub on transparent as their badge", async () => {
-  assert.equal(pngSize(notificationImage("icon")), "192x192");
-  // Android draws the badge from its alpha channel alone, so the colored tile showed
+test("push notifications show the app icon, and the five arrows in white on transparent as their badge", async () => {
+  assert.ok(notificationImage("icon").equals(read(manifestIcon("192x192", "any"))), "the notification's icon is the app's");
+  // Android draws the badge from its alpha channel alone, so a colored tile showed
   // as a plain white square (#401). Chrome scales badges to at most 96 px.
-  const badge = notificationImage("badge");
-  assert.equal(pngSize(badge), "96x96");
-  const { data } = await sharp(badge).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  let visible = 0;
-  for (let index = 0; index < data.length; index += 4) {
-    if (data[index + 3] === 0) continue;
-    visible += 1;
-    assert.equal(Math.min(data[index], data[index + 1], data[index + 2]), 255, "every visible pixel is white");
+  const badge = await pixels(notificationImage("badge"));
+  assert.equal(badge.width, 96);
+  const arrows = LOGO_TURNS.map((turn) => `<path transform="rotate(${turn} 50 50)" d="${LOGO_ONE_COLOR_PATH}" />`).join("");
+  const oneColor = await drawn(arrows, 96);
+  for (let index = 0; index < badge.data.length; index += 4) {
+    assert.ok(Math.abs(badge.data[index + 3] - oneColor.data[index + 3]) <= 2, "the badge is the arrows in one color");
+    if (badge.data[index + 3] === 0) continue;
+    assert.equal(Math.min(...badge.data.subarray(index, index + 3)), 255, "every visible pixel is white");
   }
-  // The logo covers about a third of the square; a tile would cover nearly all of it.
-  const share = visible / (96 * 96);
-  assert.ok(share > 0.2 && share < 0.6, `${Math.round(share * 100)}% of the badge is visible`);
+  assert.equal(shapes(badge), 5);
 });
 
 test("the Apple touch icon is 180 x 180", () => {
@@ -71,32 +104,22 @@ function faviconImages() {
 }
 
 /**
- * How many separate white shapes an image of the logo shows, counting pixels at
- * least half white and pixels that touch at a corner as one: 6 when the hub and
- * the five arrows stand apart.
+ * How many separate shapes an image of the logo shows, counting pixels at least 70%
+ * covered and pixels that touch at a corner as one: 5 when the arrows stand apart.
  */
-async function whiteShapes(image: Buffer) {
-  const { data, info } = await sharp(image).flatten({ background: BRAND_SEAFOAM }).raw().toBuffer({ resolveWithObject: true });
-  const red = parseInt(BRAND_SEAFOAM.slice(1, 3), 16);
-  const { width, height, channels } = info;
-  const white = Array.from({ length: width * height }, (_, pixel) => (data[pixel * channels] - red) / (255 - red) >= 0.5);
-  const seen = new Set<number>();
+function shapes({ data, width }: { data: Buffer; width: number }) {
+  const left = new Set(Array.from({ length: width * width }, (_, pixel) => pixel).filter((pixel) => data[pixel * 4 + 3] >= 0.7 * 255));
   let count = 0;
-  for (let start = 0; start < white.length; start += 1) {
-    if (!white[start] || seen.has(start)) continue;
+  for (const start of left) {
+    left.delete(start);
     count += 1;
     const stack = [start];
-    seen.add(start);
     while (stack.length) {
       const pixel = stack.pop()!;
       const [x, y] = [pixel % width, Math.floor(pixel / width)];
-      for (let ny = Math.max(0, y - 1); ny <= Math.min(height - 1, y + 1); ny += 1) {
+      for (let ny = Math.max(0, y - 1); ny <= Math.min(width - 1, y + 1); ny += 1) {
         for (let nx = Math.max(0, x - 1); nx <= Math.min(width - 1, x + 1); nx += 1) {
-          const next = ny * width + nx;
-          if (white[next] && !seen.has(next)) {
-            seen.add(next);
-            stack.push(next);
-          }
+          if (left.delete(ny * width + nx)) stack.push(ny * width + nx);
         }
       }
     }
@@ -104,15 +127,43 @@ async function whiteShapes(image: Buffer) {
   return count;
 }
 
-test("favicon.ico holds a PNG for each tab size: 16 px at every display scale from 100% to 400%", () => {
-  assert.deepEqual(
-    faviconImages().map(({ size }) => size),
-    [16, 20, 24, 28, 32, 36, 40, 48, 56, 64],
-  );
+/**
+ * Checks an image fitted to its pixels: five arrows apart, where the drawing has them and
+ * in its colors. Each arrow moved by up to half a pixel, and the gaps are wider, so some of
+ * the pixels along the edges differ, a bigger share of them the smaller the image.
+ */
+async function checkFitted(image: Buffer, name: string) {
+  const fitted = await pixels(image);
+  const { width } = fitted;
+  assert.equal(shapes(fitted), 5, `${name}: five arrows apart`);
+  // Under 28 px it's drawn with the bolder arrow.
+  const small = width < 28;
+  const drawing = await drawn(small ? logo.replace(LOGO_ARROW_PATH, LOGO_SMALL_ARROW_PATH) : logo, width);
+  let differ = 0;
+  let farthest = 0;
+  for (let index = 0; index < fitted.data.length; index += 4) {
+    const [alpha, drawnAlpha] = [fitted.data[index + 3], drawing.data[index + 3]];
+    if (alpha >= 128 !== drawnAlpha >= 128) differ += 1;
+    if (alpha < 255 || drawnAlpha < 255) continue;
+    for (let channel = 0; channel < 3; channel += 1) farthest = Math.max(farthest, Math.abs(fitted.data[index + channel] - drawing.data[index + channel]));
+  }
+  const share = differ / width ** 2;
+  assert.ok(share <= (small ? 0.08 : 0.06), `${name}: ${(share * 100).toFixed(1)}% of the pixels aren't as in the drawing`);
+  assert.ok(farthest <= 16, `${name}: a color is ${farthest} of 255 from the drawing's`);
+}
+
+test("favicon.ico holds a PNG for each tab size, 16 px at the display scales from 100% to 400%, and no more than Chrome reads", () => {
+  const sizes = faviconImages().map(({ size }) => size);
+  assert.deepEqual(sizes, [16, 20, 24, 28, 32, 40, 48, 64]);
+  // Chrome reads the eight largest: with ten, a tab at 100% showed the 24 px one scaled down (#770).
+  assert.ok(sizes.length <= 8);
 });
 
-test("each tab size shows the hub and the five arrows apart, which the drawing scaled down doesn't", async () => {
-  for (const { size, image } of faviconImages()) assert.equal(await whiteShapes(image), 6, `${size} px`);
+test("each tab size shows the five arrows apart, which the drawing scaled down doesn't", async () => {
+  for (const { size, image } of faviconImages()) {
+    await checkFitted(image, `the ${size} px tab icon`);
+    assert.notEqual(shapes(await drawn(logo, size)), 5, `the drawing at ${size} px`);
+  }
 });
 
 /** The attributes of a tag, in whatever order a renderer writes them. */
@@ -145,66 +196,153 @@ test("the app's logo is an image made for each display scale: fitted under 2x, t
   }
 });
 
-test("each of the app's logo images under 2x is its size in pixels and shows the hub and the five arrows apart", async () => {
+test("each of the app's logo images under 2x is its size in pixels and shows the five arrows apart", async () => {
   for (const size of LOGO_SIZES) {
     for (const scale of LOGO_SCALES) {
       const file = `public/icons/logo-${size * scale}.png`;
       const image = read(file);
       assert.equal(pngSize(image), `${size * scale}x${size * scale}`, file);
-      assert.equal(await whiteShapes(image), 6, file);
+      await checkFitted(image, file);
     }
   }
 });
 
-test("logo.svg, the app's logo from 2x up, draws five turned arrows and the hub, white on a seafoam tile", () => {
-  const svg = read("public/icons/logo.svg").toString("utf8");
-  assert.equal(attributes(svg.match(/<svg\b[^>]*>/)?.[0]).viewBox, "0 0 48 48");
-  const tile = attributes(svg.match(/<rect\b[^>]*>/)?.[0]);
-  assert.deepEqual({ width: tile.width, height: tile.height, rx: tile.rx, fill: tile.fill }, { width: "48", height: "48", rx: "12", fill: BRAND_SEAFOAM });
-  const group = attributes(svg.match(/<g\b[^>]*>/)?.[0]);
-  assert.deepEqual({ transform: group.transform, fill: group.fill }, { transform: LOGO_TILE_TRANSFORM, fill: LOGO_INK });
-  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map(([tag]) => attributes(tag)).map((path) => `${path.transform ?? ""} ${path.d}`);
-  const arrows = LOGO_TURNS.map((turn) => `rotate(${turn} 50 50) ${LOGO_ARROW_PATH}`);
-  assert.deepEqual(paths.sort(), [...arrows, ` ${LOGO_HUB_PATH}`].sort());
-});
-
-test("generate-app-icons.mjs draws the arrow, hub, turns, colors and size of brand.ts", () => {
-  const script = read("scripts/generate-app-icons.mjs").toString("utf8");
-  const values = {
-    arrow: LOGO_ARROW_PATH,
-    hub: LOGO_HUB_PATH,
-    turns: `[${LOGO_TURNS.join(", ")}]`,
-    seafoam: `"${BRAND_SEAFOAM}"`,
-    ink: `"${LOGO_INK}"`,
-    "tile transform": LOGO_TILE_TRANSFORM,
+test("logo.svg, the app's logo from 2x up, draws the arrows, light, shadow and colors of brand.ts, with nothing behind them", () => {
+  assert.equal(attributes(logoSvg.match(/<svg\b[^>]*>/)?.[0]).viewBox, "0 0 100 100");
+  const definition = (id: string) => attributes(logo.match(new RegExp(`<\\w+ id="${id}"[^>]*>`))?.[0]);
+  const gradient = (id: string) => {
+    const { x1, y1, x2, y2 } = definition(id);
+    const inside = logo.split(`<linearGradient id="${id}"`)[1].split("</linearGradient>")[0];
+    const stops = [...inside.matchAll(/<stop\b[^>]*>/g)].map(([tag]) => {
+      const stop = attributes(tag);
+      const opacity = stop["stop-opacity"];
+      return { at: Number(stop.offset), color: stop["stop-color"], ...(opacity ? { opacity: Number(opacity) } : {}) };
+    });
+    return { from: [Number(x1), Number(y1)], to: [Number(x2), Number(y2)], stops };
   };
-  for (const [name, value] of Object.entries(values)) assert.ok(script.includes(value), `the script's ${name}`);
+  assert.deepEqual(gradient("color0"), LOGO_COLOR);
+  assert.deepEqual({ path: definition("under").d, ...gradient("shade") }, LOGO_SHADOW);
+  assert.deepEqual({ path: definition("over").d, ...gradient("light") }, LOGO_LIGHT);
+  assert.deepEqual([definition("under").fill, definition("over").fill], ["url(#shade)", "url(#light)"]);
+  assert.deepEqual([definition("arrow").d, definition("left").d, definition("right").d], [LOGO_ARROW_PATH, LOGO_HEAD.left, LOGO_HEAD.right]);
+
+  // Five groups and nothing else: each arrow turned, its color turned back, and the half that faces the top left lighter.
+  const [, arrows] = logo.split("</defs>");
+  const groups = [...arrows.matchAll(/<g transform="rotate\((\d+) 50 50\)">(.*?)<\/g>/g)];
+  assert.equal(groups.map(([group]) => group).join(""), arrows);
+  assert.deepEqual(groups.map(([, turn]) => Number(turn)), [...LOGO_TURNS]);
+  for (const [, turn, uses] of groups) {
+    const { gradientTransform } = definition(`color${turn}`);
+    assert.equal(gradientTransform, turn === "0" ? undefined : `rotate(-${turn} 50 50)`);
+    const half = ({ color, opacity }: { color: string; opacity: number }) => ({ fill: color, "fill-opacity": `${opacity}` });
+    const [left, right] = LOGO_HEAD.leftIsLighter.includes(Number(turn)) ? [LOGO_HEAD.lighter, LOGO_HEAD.darker] : [LOGO_HEAD.darker, LOGO_HEAD.lighter];
+    assert.deepEqual([...uses.matchAll(/<use\b[^>]*>/g)].map(([tag]) => attributes(tag)), [
+      { href: "#arrow", fill: `url(#color${turn})` },
+      { href: "#under" },
+      { href: "#over" },
+      { href: "#left", ...half(left) },
+      { href: "#right", ...half(right) },
+    ]);
+  }
 });
 
-test("white on the seafoam keeps 3:1, the contrast WCAG asks of icons", () => {
+test("generate-app-icons.mjs draws from brand.ts, with no copy of its paths and colors", () => {
+  const script = read("scripts/generate-app-icons.mjs").toString("utf8");
+  assert.ok(script.includes('tsImport("../src/lib/brand.ts", import.meta.url)'), "the script reads brand.ts");
+  const values = Object.entries(brand).filter(([name]) => name.startsWith("LOGO_"));
+  assert.ok(values.length >= 9);
+  for (const [name, value] of values) {
+    // Once where it's imported, and again where it's drawn.
+    assert.ok(script.split(new RegExp(`\\b${name}\\b`)).length > 2, `the script draws ${name}`);
+    for (const [copy] of JSON.stringify(value).matchAll(/#(?!fff)[0-9a-f]{6}|M[\d.]+ [^"]+/g)) {
+      assert.ok(!script.includes(copy), `the script has a copy of ${copy}`);
+    }
+  }
+});
+
+test("the logo's middle color keeps 3:1 on the page in every theme and palette, the contrast WCAG asks of icons", () => {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5]
       .map((start) => parseInt(hex.slice(start, start + 2), 16) / 255)
       .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const ratio = (luminance(LOGO_INK) + 0.05) / (luminance(BRAND_SEAFOAM) + 0.05);
-  assert.ok(ratio >= 3, `${ratio.toFixed(2)}:1`);
+  const middle = luminance(LOGO_COLOR.stops[1].color);
+  const pages = new Set([...read("src/app/globals.css").toString("utf8").matchAll(/--canvas: (#[0-9a-f]{6})/g)].map(([, color]) => color));
+  assert.ok(pages.size >= 10, "five palettes, light and dark");
+  for (const page of pages) {
+    const [darker, lighter] = [middle, luminance(page)].sort((a, b) => a - b);
+    const ratio = (lighter + 0.05) / (darker + 0.05);
+    assert.ok(ratio >= 3, `${ratio.toFixed(2)}:1 on ${page}`);
+  }
 });
 
-test("the maskable icon is opaque, and its logo stays inside the safe zone: a circle of 40% of its size", async () => {
-  const icon = sharp(read("public/icons/maskable-512.png"));
-  assert.ok((await icon.stats()).isOpaque, "no transparent corners for a launcher to show");
-  const { data, info } = await icon.removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const seafoam = [1, 3, 5].map((start) => parseInt(BRAND_SEAFOAM.slice(start, start + 2), 16));
-  let farthest = 0;
-  for (let y = 0; y < info.height; y += 1) {
-    for (let x = 0; x < info.width; x += 1) {
-      const pixel = (y * info.width + x) * info.channels;
-      const differs = seafoam.some((channel, index) => Math.abs(data[pixel + index] - channel) > 4);
-      if (differs) farthest = Math.max(farthest, Math.hypot(x + 0.5 - info.width / 2, y + 0.5 - info.height / 2));
+/** The color at each place along a gradient, as red, green, blue and opacity. */
+function colorsAlong(stops: readonly LogoStop[]) {
+  const colors = stops.map(({ at, color, opacity = 1 }) => ({ at, parts: [...[1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16)), opacity] }));
+  return (at: number) => {
+    const next = colors.findIndex((stop) => stop.at >= at);
+    // Before the first stop it's the first one's color, and past the last the last one's.
+    if (next < 1) return colors.at(next)!.parts;
+    const [from, to] = [colors[next - 1], colors[next]];
+    return from.parts.map((part, index) => part + ((to.parts[index] - part) * (at - from.at)) / (to.at - from.at));
+  };
+}
+
+test("the app icons show the drawing on the pale ground and soft shadow of brand.ts", async () => {
+  const { shadow } = LOGO_GROUND;
+  const [groundAt, shadeAt] = [colorsAlong(LOGO_GROUND.stops), colorsAlong(shadow.stops)];
+  const icons = [
+    { file: manifestIcon("192x192", "any"), share: 54 / 72, corners: 0 },
+    { file: manifestIcon("512x512", "any"), share: 54 / 72, corners: 0 },
+    { file: "public/icons/apple-touch-icon.png", share: 54 / 72, corners: 255 },
+    // Android shows the middle 72 of the 82.5 dp Chrome spreads a maskable icon over.
+    { file: manifestIcon("512x512", "maskable"), share: 54 / 82.5, corners: 255 },
+  ];
+  for (const { file, share, corners } of icons) {
+    const { data, width } = await pixels(read(file));
+    const drawing = await drawn(logo, width, share);
+    const cornerAlpha = [0, width - 1, width * (width - 1), width * width - 1].map((pixel) => data[pixel * 4 + 3]);
+    assert.deepEqual(cornerAlpha, Array(4).fill(corners), `${file}: its corners`);
+    let farthest = 0;
+    for (let pixel = 0; pixel < width * width; pixel += 1) {
+      const index = pixel * 4;
+      const drawnAlpha = drawing.data[index + 3];
+      // Leave out the rounded corners and the arrows' soft edges.
+      if (data[index + 3] < 255 || (drawnAlpha > 0 && drawnAlpha < 255)) continue;
+      let expected: ArrayLike<number> = drawing.data.subarray(index, index + 3);
+      if (drawnAlpha === 0) {
+        // The pixel's place on the ground's grid of 72.
+        const [x, y] = [pixel % width, Math.floor(pixel / width)].map((place) => 36 + ((place + 0.5) / width - 0.5) * (54 / share));
+        const ground = groundAt((x + y) / 144);
+        const shade = shadeAt(Math.hypot(x - shadow.middle[0], y - shadow.middle[1]) / shadow.radius);
+        expected = ground.map((part, channel) => part + (shade[channel] - part) * shade[3]);
+      }
+      for (let channel = 0; channel < 3; channel += 1) farthest = Math.max(farthest, Math.abs(data[index + channel] - expected[channel]));
     }
+    assert.ok(farthest <= 3, `${file}: a color is ${farthest.toFixed(1)} of 255 from the drawing's`);
   }
-  assert.ok(farthest > 0.25 * info.width, `the logo reaches ${Math.round(farthest)} px from the middle`);
-  assert.ok(farthest <= 0.4 * info.width, `the logo reaches ${Math.round(farthest)} px from the middle`);
+});
+
+test("the logo for Google's Branding page is the drawing at 120 x 120", async () => {
+  const [image, drawing] = [await pixels(read("public/icons/logo-120.png")), await drawn(logo, 120)];
+  assert.equal(image.width, 120);
+  for (let index = 0; index < image.data.length; index += 4) {
+    const seen = drawing.data[index + 3] > 0;
+    for (let part = seen ? 0 : 3; part < 4; part += 1) assert.ok(Math.abs(image.data[index + part] - drawing.data[index + part]) <= 2, `pixel ${index / 4}`);
+  }
+});
+
+test("the maskable icon is opaque, and its arrows stay inside the safe zone: a circle of 40% of its size", async () => {
+  const maskable = read(manifestIcon("512x512", "maskable"));
+  assert.ok((await sharp(maskable).stats()).isOpaque, "no transparent corners for a launcher to show");
+  const { data, width } = await pixels(maskable);
+  let farthest = 0;
+  for (let pixel = 0; pixel < width * width; pixel += 1) {
+    // The arrows hold less red than the ground under its shadow.
+    if (data[pixel * 4] >= 172) continue;
+    farthest = Math.max(farthest, Math.hypot((pixel % width) + 0.5 - width / 2, Math.floor(pixel / width) + 0.5 - width / 2));
+  }
+  assert.ok(farthest > 0.25 * width, `the arrows reach ${Math.round(farthest)} px from the middle`);
+  assert.ok(farthest <= 0.4 * width, `the arrows reach ${Math.round(farthest)} px from the middle`);
 });
