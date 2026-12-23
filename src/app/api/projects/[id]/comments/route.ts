@@ -106,10 +106,8 @@ async function confirmedPreparedAttachments({
   }
 
   const uploads = (await findChatUploads({ projectId, userId }, uploadIds)).filter((upload) => upload !== null);
-  if (uploads.length !== uploadIds.length) {
-    throw new ProjectChatCommentRequestError("Prepared attachment upload was not found.");
-  }
-  if (uploads.some((upload) => upload.expiresAt <= new Date())) {
+  // The page sends the uploads it has just asked for, so one that is gone took so long that it was cleaned up.
+  if (uploads.length < uploadIds.length || uploads.some((upload) => upload.expiresAt <= new Date())) {
     throw new ProjectChatCommentRequestError(CHAT_UPLOAD_TOO_SLOW_MESSAGE);
   }
 
