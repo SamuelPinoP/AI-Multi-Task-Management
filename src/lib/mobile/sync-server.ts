@@ -23,10 +23,12 @@ import {
   encodeCursor,
   eventFields,
   eventValues,
+  gotAssigneesUntold,
   isCursorExpired,
   isPhoneId,
   isRefusal,
   itemSize,
+  knowsToo,
   labelFields,
   labelValues,
   mayGoBack,
@@ -46,6 +48,7 @@ import {
   taskValues,
   trashedAt,
   versionOf,
+  withoutAssignee,
   type Fields,
   type Knows,
   type ParsedChange,
@@ -883,6 +886,10 @@ function recordsAfter(p: StreamKey): Prisma.SyncRecordWhereInput {
 type Entry = { kind: SyncKind; id: string; at: Date };
 type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
 
+/** The order of an answer's items: the kinds in turn, and subtasks after other tasks, so a parent in the same answer is always there first. */
+const inTurn = (a: SyncItem, b: SyncItem) =>
+  SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind) || Number(Boolean(a.fields?.parentId)) - Number(Boolean(b.fields?.parentId));
+
 /** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742) too, if it does. */
 function recordKinds(knows: Knows): Map<string, SyncKind> {
   const kinds = new Map<string, SyncKind>(SYNC_KINDS.map((kind) => [kind, kind]));
@@ -975,9 +982,36 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
       return version === undefined || (item.fields ? item.version !== version : version !== DELETED_VERSION);
     })
     .map(([, item]) => item)
-    // A page's subtasks come after its other tasks, so a parent on the same page is always there first.
-    .sort((a, b) => SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind) || Number(Boolean(a.fields?.parentId)) - Number(Boolean(b.fields?.parentId)));
+    .sort(inTurn);
   return { items: answer, last, more: more || cut };
+}
+
+/** At most this many tasks, about 400 bytes each, and this many bytes: Vercel sends up to 4.5 MB, the results of the phone's changes included. */
+const UNASSIGNED_ITEMS = 5_000;
+const UNASSIGNED_BYTES = 2 * SYNC_PAGE_BYTES;
+
+/**
+ * Every task someone can be assigned to, the trash included, as if nobody were (`withoutAssignee`): what a phone gets
+ * first that has a cursor from before AI Multi said it knows assignees (#754). They go in one answer, because with its
+ * next request the app already sends what it takes for its own changes. Were there more than fit, those nobody has here
+ * are left out first: an assignee picked on the phone then waits there until that task changes again.
+ */
+async function tasksWithoutAssignees(db: Db, view: View): Promise<SyncItem[]> {
+  const rows = await db.task.findMany({
+    where: {
+      OR: [{ userId: view.userId }, { projectId: { in: [...view.projects] } }],
+      project: { members: { some: {} } },
+      ...(view.knows.subtasks ? {} : { parentId: null }),
+    },
+    select: { ...TASK_SELECT, description: false },
+    orderBy: [{ assigneeId: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+    take: UNASSIGNED_ITEMS,
+  });
+  let bytes = 0;
+  return rows
+    .map((row) => withoutAssignee(itemOf("task", row.id, { ...row, description: null }, view)))
+    .filter((item) => (bytes += itemSize(item)) <= UNASSIGNED_BYTES)
+    .sort(inTurn);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -997,7 +1031,8 @@ const EXPIRED = { ok: false, status: 410, error: "cursor_expired" } as const;
  * One sync: the phone's changes, then the next page of what changed since its cursor. Answers 409 when the phone
  * synced another account before, and 410 when the cursor can't say what changed since: it's too old, what the person
  * can open changed (they joined or left a project, or one was deleted), or the app knows more than when it got the
- * cursor (#742), so the phone reads everything again.
+ * cursor (#742), so the phone reads everything again. A phone whose cursor is from before AI Multi said that it knows
+ * assignees does that too, but gets 200 and `tasksWithoutAssignees` first (#754).
  */
 export async function runSync({
   db = prisma,
@@ -1013,8 +1048,9 @@ export async function runSync({
   const { userId } = caller;
   if (request.account !== null && request.account !== userId) return { ok: false, status: 409, error: "other_account" };
 
+  const untold = request.knows.assignees && request.cursor !== null && gotAssigneesUntold(request.cursor);
   let cursor: SyncCursor | null = null;
-  if (request.cursor !== null) {
+  if (request.cursor !== null && !untold) {
     cursor = decodeCursor(request.cursor, request.knows);
     if (!cursor || isCursorExpired(cursor, now.getTime())) return EXPIRED;
   }
@@ -1032,8 +1068,8 @@ export async function runSync({
   if (request.changes.length) await writer.apply(request.changes);
   const push = await keepPushAddress(db, caller.grantId, request.push);
 
-  const page = await readPage(db, view, from, writer.saved);
-  const cursorAfter = nextCursor(from, page.last, page.more, now.getTime(), accessTimes);
+  const page = untold ? { items: await tasksWithoutAssignees(db, view), last: null, more: true } : await readPage(db, view, from, writer.saved);
+  const cursorAfter = untold ? from : nextCursor(from, page.last, page.more, now.getTime(), accessTimes);
   return {
     ok: true,
     answer: {
@@ -1044,6 +1080,7 @@ export async function runSync({
       cursor: encodeCursor(cursorAfter, request.knows),
       more: page.more,
       push,
+      ...knowsToo(request.knows),
     },
     feeds: { userIds: [...writer.feeds.userIds], projectIds: [...writer.feeds.projectIds] },
     live: { userIds: [...writer.live.userIds], projectIds: [...writer.live.projectIds] },
