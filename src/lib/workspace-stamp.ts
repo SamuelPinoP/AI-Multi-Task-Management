@@ -58,6 +58,7 @@ function stampRows(userId: string, email: string) {
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectComment" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectInvitation"
         WHERE "invitedUserId" = ${userId} OR "invitedEmail" = ${email} OR "projectId" IN (SELECT "id" FROM my_projects)
+      UNION ALL SELECT count(*), max("updatedAt") FROM "FailingCheck" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("lastReadAt") FROM "ProjectChatRead" WHERE "userId" = ${userId}
       UNION ALL SELECT count(*), max("createdAt") FROM my_direct_chats
       UNION ALL SELECT count(*), max("updatedAt") FROM "DirectMessage" WHERE "chatId" IN (SELECT "id" FROM my_direct_chats)

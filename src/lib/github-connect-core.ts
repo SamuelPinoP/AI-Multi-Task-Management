@@ -39,6 +39,8 @@ export const OMIT_GITHUB_CONNECTION = {
   githubSyncedAt: true,
   githubPullsEtag: true,
   githubIssuesEtag: true,
+  githubRunsEtag: true,
+  githubDefaultBranch: true,
   githubIssuesSince: true,
 } as const;
 

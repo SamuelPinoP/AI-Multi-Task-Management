@@ -729,6 +729,9 @@ test("the owner and admins connect and disconnect GitHub through the app (#487)"
       owner: 409,
     });
   }
+  // Whoever can add tasks creates the one a failing check offers, or dismisses it (#491). This one isn't on offer.
+  await expectStatuses("POST a failing check's task", (client) => client.post(`${github}/checks/1`), { outsider: 404, editor: 409, admin: 409, owner: 409 });
+  await expectStatuses("DELETE a failing check's offer", (client) => client.delete(`${github}/checks/1`), { outsider: 404, editor: 200, admin: 200, owner: 200 });
   for (const role of ["admin", "owner"]) {
     await queryDatabase(`UPDATE "Project" SET "githubRepo" = 'acme/plans', "githubInstallationId" = '1', "githubRepositoryId" = '2' WHERE id = $1`, [projectId]);
     await expectStatuses("DELETE a connected repository", (client) => client.delete(github), { editor: 403, outsider: 404, [role]: 200 });
@@ -751,6 +754,8 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["PUT GitHub repository", () => anonymous.put(`/api/projects/${projectId}/github`, { data: { repo: "a/b" } })],
     ["POST GitHub connect", () => anonymous.post(`/api/projects/${projectId}/github/connect`, { data: {} })],
     ["POST GitHub import", () => anonymous.post(`/api/projects/${projectId}/github/import`, { data: {} })],
+    ["POST failing check's task", () => anonymous.post(`/api/projects/${projectId}/github/checks/1`)],
+    ["DELETE failing check's offer", () => anonymous.delete(`/api/projects/${projectId}/github/checks/1`)],
     ["GET my GitHub repositories", () => anonymous.get("/api/github/repositories")],
     ["POST section", () => anonymous.post(`/api/projects/${projectId}/sections`, { data: { name: "x" } })],
     ["GET tasks", () => anonymous.get("/api/tasks")],

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { changeGithub } from "@/components/projects/github-change";
+import { GithubFailingChecks } from "@/components/projects/github-failing-checks";
 import { GithubImport } from "@/components/projects/github-import";
 import { GithubRepositoryPicker } from "@/components/projects/github-repository-picker";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
@@ -13,6 +14,7 @@ import { SwitchTrack } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
 import { useTodayKey, useUserTimeZone } from "@/components/user-time-zone";
 import { cn } from "@/lib/cn";
+import type { OfferedCheck } from "@/lib/github-checks-core";
 import { describeGithubArrival, type GithubArrival } from "@/lib/github-connect-core";
 import { githubRepoUrl, needsGithubReconnect, type GithubItem, type GithubProblem, type GithubSummary } from "@/lib/github-core";
 import { dayAndTime } from "@/lib/github-links";
@@ -114,7 +116,8 @@ function RuleSwitch({ name, effect, help, on, onChange }: { name: string; effect
  * one by its address (SMART-12). With the AI Multi app set up, the owner and admins connect any repository they can open
  * on GitHub, private ones too, and disconnect it (#487). A connected repository's new issues become tasks (#488) and its
  * pull requests move the tasks they name (#283), as three switches say, and anyone in the project can sync them now (design 6B).
- * The owner and admins import the issues it already has (#489).
+ * The owner and admins import the issues it already has (#489). Checks that fail on its default branch come with a task to
+ * fix them (#491).
  */
 export function GithubPanel({
   projectId,
@@ -122,6 +125,7 @@ export function GithubPanel({
   connected: initialConnected,
   rules: initialRules,
   followers,
+  failingChecks,
   unfinishedImport,
   syncedAt: initialSyncedAt,
   canLink,
@@ -134,6 +138,8 @@ export function GithubPanel({
   rules: Rules;
   /** How many of the project's tasks follow an issue, which ends once "Sync new issues" is turned off. */
   followers: number;
+  /** The checks that fail on its default branch and still wait for someone to create the task or dismiss it. */
+  failingChecks: OfferedCheck[];
   /** An import of its issues that hasn't finished yet. */
   unfinishedImport: ImportRun | null;
   /** When its pull requests last reached the tasks. */
@@ -445,6 +451,8 @@ export function GithubPanel({
               </div>
             </div>
             {noticeText ? <div className="mt-4">{noticeText}</div> : null}
+            {/* Someone here can connect another repository, whose checks come with the page's next answer. */}
+            {connected && repo === initialRepo ? <GithubFailingChecks endpoint={endpoint} repo={repo} checks={failingChecks} /> : null}
             {!data ? (
               <p className="mt-4 text-sm text-muted" role="status">
                 Loading from GitHub...

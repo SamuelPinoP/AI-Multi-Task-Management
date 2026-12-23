@@ -156,7 +156,7 @@ export function plainText(markdown: string) {
     .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
     .replace(/(^|[\s(])([*_])(\S(?:.*?\S)?)\2(?=[\s).,;:!?]|$)/g, "$1$3")
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, "$1")
+    .replace(/\\([\\`*_{}[\]()<>#+\-.!~|&])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }

@@ -231,16 +231,32 @@ export function planGithubSync({
 }
 
 /** What a run changed. A task counts once: made from a new issue, moved, or like its issue again in some other way (#488). */
-export type GithubSyncCounts = { added?: number; moved: number; updated?: number; /** Links to pull requests and issues, on tasks not counted for them. */ links: number };
+export type GithubSyncCounts = {
+  added?: number;
+  moved: number;
+  updated?: number;
+  /** Links to pull requests and issues, on tasks not counted for them. */
+  links: number;
+  /** Checks that failed on the default branch, which the project now offers tasks for (#491), and offers that went because the check passes again. */
+  failing?: number;
+  passing?: number;
+};
 
-export function changedByGithubSync({ added = 0, moved, updated = 0, links }: GithubSyncCounts) {
-  return added + moved + updated + links > 0;
+export function changedByGithubSync({ added = 0, moved, updated = 0, links, failing = 0, passing = 0 }: GithubSyncCounts) {
+  return added + moved + updated + links + failing + passing > 0;
 }
 
 /** What came of a run, for whoever clicked Sync now. */
-export function describeGithubSync({ added = 0, moved, updated = 0, links }: GithubSyncCounts) {
-  const part = (count: number, thing: "task" | "link", what: string) => (count > 0 ? [`${count} ${thing}${count === 1 ? "" : "s"} ${what}`] : []);
-  const parts = [...part(added, "task", "added"), ...part(moved, "task", "moved"), ...part(updated, "task", "updated"), ...part(links, "link", "updated")];
+export function describeGithubSync({ added = 0, moved, updated = 0, links, failing = 0, passing = 0 }: GithubSyncCounts) {
+  const part = (count: number, thing: string, what: string) => (count > 0 ? [`${count} ${thing}${count === 1 ? "" : "s"} ${what}`] : []);
+  const parts = [
+    ...part(added, "task", "added"),
+    ...part(moved, "task", "moved"),
+    ...part(updated, "task", "updated"),
+    ...part(links, "link", "updated"),
+    ...part(failing, "failing check", "found"),
+    ...part(passing, "check", passing === 1 ? "passes again" : "pass again"),
+  ];
   return parts.length > 0 ? `${parts.join(", ")}.` : "Nothing new on GitHub.";
 }
 

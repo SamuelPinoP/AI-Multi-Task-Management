@@ -20,6 +20,7 @@ import {
 } from "@/lib/project-access";
 import { getAddableTeammates } from "@/lib/project-people";
 import { canConnectGithub, canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
+import { offeredChecks } from "@/lib/github-checks";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { readGithubArrival } from "@/lib/github-connect-core";
 import { loadIssueImport } from "@/lib/github-import";
@@ -117,6 +118,7 @@ export default async function ProjectDetailPage({
   if (githubConnected) await syncGithubAfter({ userId: user.id, projectId: project.id });
   // An import that stopped halfway goes on from there (#489), for those who can import.
   const issueImport = githubConnected && canConnectGithub(role) ? await loadIssueImport(project.id) : null;
+  const failingChecks = githubConnected && project.githubRepo ? await offeredChecks(project.id, project.githubRepo) : [];
   // People the owner or an admin could add from their other projects (#393).
   const candidates = canManageMembers(role) ? await getAddableTeammates(project.id, user.id) : [];
   const timeZone = await getUserTimeZone();
@@ -238,6 +240,7 @@ export default async function ProjectDetailPage({
           connected={githubConnected}
           rules={{ syncIssues: project.githubIssuesSince !== null, startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}
           followers={project.tasks.filter((task) => followedIssue(task.links)).length}
+          failingChecks={failingChecks}
           unfinishedImport={issueImport?.finished ? null : issueImport}
           syncedAt={project.githubSyncedAt?.toISOString() ?? null}
           canLink={isOwner}

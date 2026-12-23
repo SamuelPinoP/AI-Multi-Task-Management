@@ -73,7 +73,7 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   const { personTokens, installationTokens, installation, repositories } = await github.state();
   expect(personTokens).toEqual([]);
   expect(installationTokens.length).toBeGreaterThan(0);
-  for (const asked of installationTokens) expect(asked).toEqual({ repository_ids: [repositories[0].id], permissions: { metadata: "read", issues: "read", pull_requests: "read" } });
+  for (const asked of installationTokens) expect(asked).toEqual({ repository_ids: [repositories[0].id], permissions: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" } });
   expect(leaks).toEqual([]);
   // How the server opens the repository stays on the server.
   expect(await storedConnection(projectId)).toEqual({

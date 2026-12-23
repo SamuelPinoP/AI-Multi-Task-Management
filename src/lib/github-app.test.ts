@@ -45,7 +45,7 @@ function fakeFetch(respond: (call: Call) => Answer | Promise<Answer>) {
 
 const MINT = "/app/installations/501/access_tokens";
 const READ = "/repositories/9001";
-const REPOSITORY = { id: 9001, full_name: "acme/secret-plans", html_url: "https://github.com/acme/secret-plans", private: true, open_issues_count: 2 };
+const REPOSITORY = { id: 9001, full_name: "acme/secret-plans", html_url: "https://github.com/acme/secret-plans", private: true, open_issues_count: 2, default_branch: "main" };
 
 /** A GitHub where the App is installed on acme/secret-plans; `overrides` answers first. */
 function installedGithub(now: () => number, overrides: (call: Call) => Answer | undefined = () => undefined) {
@@ -113,7 +113,7 @@ test("a token opens one repository for reading, and is kept until a minute befor
   const [mint] = github.to(MINT);
   assert.equal(mint.method, "POST");
   assert.equal(mint.headers.get("authorization"), `Bearer ${githubAppJwt(SETTINGS, NOON)}`);
-  assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read" } });
+  assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" } });
   assert.equal(github.to(READ)[0].headers.get("authorization"), "Bearer ghs_token-1");
 
   now += 58 * MINUTE;
@@ -249,12 +249,13 @@ test("what stops a repository from being read says what to do about it", async (
 test("a connected repository's summary follows its name on GitHub, and says that it's private", async () => {
   const github = installedGithub(
     () => NOON,
-    (call) => (new URL(call.url).pathname === READ ? { body: { ...REPOSITORY, full_name: "acme/renamed plans", html_url: "https://github.com/acme/renamed-plans" } } : undefined),
+    (call) => (new URL(call.url).pathname === READ ? { body: { ...REPOSITORY, full_name: "acme/renamed plans", html_url: "https://github.com/acme/renamed-plans", default_branch: "trunk" } } : undefined),
   );
   const result = await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).summary(CONNECTION);
   assert.ok("summary" in result);
   assert.equal(result.summary.private, true);
   assert.equal(result.summary.url, "https://github.com/acme/renamed-plans");
+  assert.equal(result.defaultBranch, "trunk", "a project follows it to another default branch too (#491)");
   assert.deepEqual(result.summary.pulls.map(({ number, author }) => ({ number, author })), [{ number: 4, author: "mona" }]);
   assert.deepEqual(result.summary.issues.map(({ number }) => number), [3], "GitHub's issues list also holds the pull requests");
   assert.equal(github.to("/repos/acme/renamed%20plans/pulls").length, 1);
@@ -390,6 +391,84 @@ test("one pull request or issue is read by its number, and an issue's address ca
   assert.deepEqual(await read("PULL_REQUEST", 13), { problem: "not-included" });
 });
 
+/** A workflow's run on the default branch, as GitHub lists it. */
+const apiRun = (id: number, fields: object = {}) => ({
+  id,
+  workflow_id: 70,
+  run_number: id,
+  name: "CI",
+  event: "push",
+  status: "completed",
+  conclusion: "failure",
+  head_branch: "main",
+  head_sha: "598b4ae0d53602dac1dcf63e15db220d55d3ca2b",
+  head_commit: { message: "Make it blue" },
+  repository: { id: 9001 },
+  head_repository: { id: 9001 },
+  updated_at: new Date(NOON).toISOString(),
+  ...fields,
+});
+
+/** GitHub's list of the default branch's last runs, with an ETag. */
+const runsOf = (runs: object[], etag = 'W/"runs-1"') => (call: Call) => {
+  if (new URL(call.url).pathname !== `${READ}/actions/runs`) return undefined;
+  return call.headers.get("if-none-match") === etag ? { status: 304, headers: { etag } } : { body: { total_count: runs.length, workflow_runs: runs }, headers: { etag } };
+};
+
+test("a sync reads the default branch's last runs in one request, which says when nothing changed (#491)", async () => {
+  const github = installedGithub(() => NOON, runsOf([apiRun(9, { conclusion: "cancelled" }), apiRun(8), apiRun(7, { workflow_id: 71, name: "Nightly", conclusion: "success" })]));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const read = await installations.checkRuns(CONNECTION, { branch: "main", etag: null });
+  assert.ok("runs" in read && read.runs);
+  // The cancelled one says nothing about the branch.
+  assert.deepEqual(read.runs.map(({ workflowId, runId, runNumber, name, failed }) => ({ workflowId, runId, runNumber, name, failed })), [
+    { workflowId: "70", runId: "8", runNumber: 8, name: "CI", failed: true },
+    { workflowId: "71", runId: "7", runNumber: 7, name: "Nightly", failed: false },
+  ]);
+  assert.deepEqual([read.etag, read.branch], ['W/"runs-1"', "main"]);
+  assert.deepEqual(
+    github.calls.map((call) => new URL(call.url).pathname),
+    [MINT, `${READ}/actions/runs`],
+  );
+  const [asked] = github.to(`${READ}/actions/runs`);
+  assert.deepEqual(Object.fromEntries(new URL(asked.url).searchParams), { branch: "main", status: "completed", exclude_pull_requests: "true", per_page: "100" });
+  assert.equal(asked.cache, "no-store");
+
+  assert.deepEqual(await installations.checkRuns(CONNECTION, { branch: "main", etag: 'W/"runs-1"' }), { runs: null, etag: 'W/"runs-1"', branch: "main" });
+  assert.equal(github.calls.length, 3);
+});
+
+test("a sync asks for the default branch once, when the project doesn't know it yet (#491)", async () => {
+  const github = installedGithub(
+    () => NOON,
+    (call) => (new URL(call.url).pathname === READ ? { body: { ...REPOSITORY, default_branch: "release/2.x" } } : runsOf([])(call)),
+  );
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  assert.deepEqual(await installations.checkRuns(CONNECTION, { branch: null, etag: null }), { runs: [], etag: 'W/"runs-1"', branch: "release/2.x" });
+  assert.equal(new URL(github.to(`${READ}/actions/runs`)[0].url).searchParams.get("branch"), "release/2.x");
+});
+
+test("runs GitHub doesn't give are a problem, not a branch where everything passes (#491)", async (t) => {
+  const log = watchLog(t);
+  for (const status of [403, 502]) {
+    const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname.includes("/actions/") ? { status } : undefined));
+    const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON, wait: async () => {} });
+    assert.ok("problem" in (await installations.checkRuns(CONNECTION, { branch: "main", etag: null })), String(status));
+    assert.equal((await installations.workflowNames(CONNECTION)).size, 0);
+  }
+  assert.ok(log().length > 0);
+});
+
+test("the repository's workflows come with their own names (#491)", async () => {
+  const github = installedGithub(
+    () => NOON,
+    (call) => (new URL(call.url).pathname === `${READ}/actions/workflows` ? { body: { total_count: 2, workflows: [{ id: 70, name: "CI" }, { id: 71, name: "CodeQL" }] } } : undefined),
+  );
+  const names = await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).workflowNames(CONNECTION);
+  assert.deepEqual([...names], [["70", "CI"], ["71", "CodeQL"]]);
+  assert.equal(new URL(github.to(`${READ}/actions/workflows`)[0].url).searchParams.get("per_page"), "100");
+});
+
 test("an import counts a repository's open and closed issues by the name it has now (#489)", async (t) => {
   const log = watchLog(t);
   const totals: Record<string, unknown> = { open: { total_count: 96 }, closed: { total_count: 231 } };
@@ -489,7 +568,7 @@ test("a task's issue is opened with a token of its own, the only one that may wr
   assert.deepEqual(
     github.to(MINT).map((call) => (JSON.parse(call.body) as { permissions: unknown }).permissions),
     [
-      { metadata: "read", issues: "read", pull_requests: "read" },
+      { metadata: "read", issues: "read", pull_requests: "read", actions: "read" },
       { metadata: "read", issues: "write" },
     ],
   );

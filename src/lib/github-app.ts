@@ -3,6 +3,7 @@
 // GitHub (github-app.test.ts); src/lib/github-connect.ts makes what the server uses. Logs name the step and GitHub's
 // status, never a token, a code or the key.
 import { createPrivateKey, sign } from "node:crypto";
+import { readCheckRun, readWorkflowNames, type CheckRun } from "@/lib/github-checks-core";
 import { MAX_GITHUB_CHOICES, type GithubRepositoryChoice } from "@/lib/github-connect-core";
 import {
   GITHUB_API_HEADERS,
@@ -88,8 +89,8 @@ function logFailure(step: string, status: number) {
 /** What a project keeps of its connected repository. */
 export type GithubConnection = { installationId: string; repositoryId: string };
 
-/** The repository as GitHub has it today: its name may have changed since it was connected. */
-export type ConnectedRepository = Record<string, unknown> & { full_name: string };
+/** The repository as GitHub has it today: its name may have changed since it was connected, and so may its default branch. */
+export type ConnectedRepository = Record<string, unknown> & { full_name: string; default_branch: string | null };
 
 /** A token is used until a minute before GitHub says it expires. */
 const TOKEN_MARGIN_MS = 60_000;
@@ -100,13 +101,19 @@ const NEW_TOKEN_MS = 5_000;
  * token of its own.
  */
 const TOKEN_PERMISSIONS = {
-  read: { metadata: "read", issues: "read", pull_requests: "read" },
+  read: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" },
   write: { metadata: "read", issues: "write" },
 };
 type Access = keyof typeof TOKEN_PERMISSIONS;
 
 /** How many pull requests or issues a page of `changes` holds: enough that one request is usually all a sync makes. */
 const CHANGES_PER_PAGE = 30;
+
+/**
+ * How many runs of the default branch a sync reads: all that GitHub gives at once. One request is all it makes, and a workflow that
+ * runs every hour would soon push the others' last runs out of a shorter list.
+ */
+const RUNS_READ = 100;
 
 /** How many of a repository's labels are looked through for a task's: 100 on each page. */
 const LABEL_PAGES = 10;
@@ -261,11 +268,11 @@ export function githubInstallations(
     if ("problem" in answer) return answer;
     const found = answer.data as Record<string, unknown> | null;
     if (String(found?.id) !== connection.repositoryId || typeof found?.full_name !== "string") return { problem: "not-included" };
-    return { repository: found as ConnectedRepository };
+    return { repository: { ...found, full_name: found.full_name, default_branch: typeof found.default_branch === "string" ? found.default_branch : null } };
   }
 
-  /** The repository's description, counts and latest open pull requests and issues, as src/lib/github.ts reads public ones. */
-  async function summary(connection: GithubConnection): Promise<Answer<{ summary: GithubSummary }>> {
+  /** The repository's description, counts and latest open pull requests and issues, as src/lib/github.ts reads public ones, with its default branch. */
+  async function summary(connection: GithubConnection): Promise<Answer<{ summary: GithubSummary; defaultBranch: string | null }>> {
     const found = await repository(connection);
     if ("problem" in found) return found;
     const name = found.repository.full_name;
@@ -274,7 +281,7 @@ export function githubInstallations(
       get(connection, `/repos/${githubRepoPath(name)}${LATEST_ISSUES}`),
     ]);
     const list = (answer: typeof pulls) => ("data" in answer && Array.isArray(answer.data) ? answer.data : []);
-    return { summary: summarizeGithubRepo(name, found.repository, list(pulls), list(issues)) };
+    return { summary: summarizeGithubRepo(name, found.repository, list(pulls), list(issues)), defaultBranch: found.repository.default_branch };
   }
 
   const itemsPath = (connection: GithubConnection, kind: GithubItemKind) => `${repositoryPath(connection)}/${kind === "ISSUE" ? "issues" : "pulls"}`;
@@ -319,6 +326,35 @@ export function githubInstallations(
     if (kind === "ISSUE" && isPullRequest(answer.data)) return item(connection, "PULL_REQUEST", number, repo);
     const record = readGithubRecord(answer.data, kind, repo);
     return record ? { record } : { problem: "unavailable" };
+  }
+
+  /**
+   * The runs that say which workflows pass on the default branch (#491), out of its last ones that ended. `branch` is its name,
+   * or null when nobody has asked for it yet. `etag` is what GitHub gave with them last time: while none ended since, `runs` is
+   * null.
+   */
+  async function checkRuns(
+    connection: GithubConnection,
+    { branch, etag }: { branch: string | null; etag: string | null },
+  ): Promise<Answer<{ runs: CheckRun[] | null; etag: string | null; branch: string }>> {
+    if (branch === null) {
+      const found = await repository(connection);
+      if ("problem" in found) return found;
+      branch = found.repository.default_branch;
+      if (branch === null) return { problem: "unavailable" };
+    }
+    const query = new URLSearchParams({ branch, status: "completed", exclude_pull_requests: "true", per_page: String(RUNS_READ) });
+    const answer = await get(connection, `${repositoryPath(connection)}/actions/runs?${query}`, { etag });
+    if ("problem" in answer) return answer;
+    if (answer.data === null) return { runs: null, etag, branch };
+    const runs = (answer.data as { workflow_runs?: unknown }).workflow_runs;
+    return { runs: (Array.isArray(runs) ? runs : []).flatMap((run: unknown) => readCheckRun(run) ?? []), etag: answer.etag, branch };
+  }
+
+  /** The names of the repository's workflows, by their IDs. Without GitHub's answer there are none. */
+  async function workflowNames(connection: GithubConnection): Promise<Map<string, string>> {
+    const answer = await get(connection, `${repositoryPath(connection)}/actions/workflows?per_page=100`);
+    return readWorkflowNames("data" in answer ? (answer.data as { workflows?: unknown } | null)?.workflows : []);
   }
 
   /** How many open and closed issues the repository has (#489), as GitHub's search counts them, which leaves out its pull requests. */
@@ -406,7 +442,7 @@ export function githubInstallations(
     return { problem: status >= 500 ? "unconfirmed" : status === 401 ? "unavailable" : "rejected" };
   }
 
-  return { repository, summary, changes, item, issueCounts, issuePage, issueLabels, openIssue };
+  return { repository, summary, changes, item, checkRuns, workflowNames, issueCounts, issuePage, issueLabels, openIssue };
 }
 
 export type GithubInstallations = ReturnType<typeof githubInstallations>;
