@@ -85,11 +85,30 @@ export function uploadedFile({ fileName, originalName, fileType, fileSize, url, 
   return { fileName, originalName, fileType, fileSize, url, storageProvider, storageKey };
 }
 
-/** Uses up the uploads that a message brings along, in its transaction. Answers how many were still there. */
+export const UPLOADS_GONE = "A file of this message didn't arrive in full. Send it again.";
+
+/** Some of a message's uploads can't come along with it, so their files have to be uploaded again. */
+export class UnusableUploadsError extends Error {
+  constructor(
+    readonly uploadIds: string[],
+    message = UPLOADS_GONE,
+  ) {
+    super(message);
+    this.name = "UnusableUploadsError";
+  }
+}
+
+/**
+ * Uses up the uploads that a message brings along, in its transaction. Throws an UnusableUploadsError when another message
+ * took one meanwhile: the two would share its file, and deleting one of them would take it from the other.
+ */
 export async function takeChatUploads(tx: Db, { projectId, userId }: InChat, ids: string[]) {
-  if (ids.length === 0) return 0;
-  const { count } = await tx.projectChatAttachmentUpload.deleteMany({ where: { id: { in: ids }, projectId, userId } });
-  return count;
+  const taken: string[] = [];
+  for (const id of ids) {
+    const { count } = await tx.projectChatAttachmentUpload.deleteMany({ where: { id, projectId, userId } });
+    if (count === 0) taken.push(id);
+  }
+  if (taken.length > 0) throw new UnusableUploadsError(taken);
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import {
   confirmProjectChatDirectUploadedAttachment,
   isProjectChatStorageConfigError,
   projectChatS3UploadBytes,
+  ProjectChatUploadMissingError,
   uploadAndPersistProjectChatAttachments,
   type ProjectChatStoredAttachment,
 } from "@/lib/project-chat-storage";
@@ -20,7 +21,7 @@ import {
   projectChatQuotaConfig,
 } from "@/lib/project-chat-quota";
 import { attachmentsRefusal } from "@/lib/project-chat-attachment-validation";
-import { addChatMessage, chatMessageAdded, findChatUploads, takeChatUploads, uploadedFile } from "@/lib/project-chat-writes";
+import { addChatMessage, chatMessageAdded, findChatUploads, takeChatUploads, UnusableUploadsError, uploadedFile, UPLOADS_GONE } from "@/lib/project-chat-writes";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -91,6 +92,18 @@ async function parseCommentRequest(req: Request) {
   };
 }
 
+/** Whether all of an upload is where it's kept. Throws when the storage couldn't say. */
+async function hasArrived(file: ProjectChatStoredAttachment) {
+  try {
+    await confirmProjectChatDirectUploadedAttachment(file);
+    return true;
+  } catch (error) {
+    if (error instanceof ProjectChatUploadMissingError) return false;
+    throw error;
+  }
+}
+
+/** The files of the uploads that a message brings along. Throws an UnusableUploadsError with every one that can't come. */
 async function confirmedPreparedAttachments({
   projectId,
   userId,
@@ -105,15 +118,14 @@ async function confirmedPreparedAttachments({
     throw new ProjectChatCommentRequestError("Duplicate prepared attachments are not allowed.");
   }
 
-  const uploads = (await findChatUploads({ projectId, userId }, uploadIds)).filter((upload) => upload !== null);
-  // The page sends the uploads it has just asked for, so one that is gone took so long that it was cleaned up.
-  if (uploads.length < uploadIds.length || uploads.some((upload) => upload.expiresAt <= new Date())) {
-    throw new ProjectChatCommentRequestError(CHAT_UPLOAD_TOO_SLOW_MESSAGE);
-  }
-
-  const attachments = uploads.map(uploadedFile);
-  await Promise.all(attachments.map(confirmProjectChatDirectUploadedAttachment));
-  return attachments;
+  const now = new Date();
+  const files = (await findChatUploads({ projectId, userId }, uploadIds)).map((upload) => (upload && upload.expiresAt > now ? uploadedFile(upload) : null));
+  const arrived = await Promise.all(files.map((file) => file !== null && hasArrived(file)));
+  const unusable = uploadIds.filter((_, index) => !arrived[index]);
+  // One that's gone was cleaned up, so it's too late for it as well. Or an earlier try at this message has it, and only its
+  // answer got lost: then the page uploads the file again by itself, and nobody reads the reason.
+  if (unusable.length > 0) throw new UnusableUploadsError(unusable, files.includes(null) ? CHAT_UPLOAD_TOO_SLOW_MESSAGE : UPLOADS_GONE);
+  return files.filter((file) => file !== null);
 }
 
 /**
@@ -229,6 +241,9 @@ export async function POST(req: Request, context: RouteContext) {
   } catch (error) {
     if (isProjectChatQuotaError(error)) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof UnusableUploadsError) {
+      return NextResponse.json({ error: error.message, unusableUploadIds: error.uploadIds }, { status: 422 });
     }
     console.error("POST /api/projects/[id]/comments error:", error);
     if (error instanceof ProjectChatCommentRequestError) {

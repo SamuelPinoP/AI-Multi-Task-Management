@@ -2,19 +2,25 @@
 // (src/lib/project-chat-writes.ts). The phone makes the message's ID, so when an answer gets lost it sends the message
 // again, and it's still there once.
 import { Prisma } from "@prisma/client";
-import { MESSAGE_GONE, MESSAGE_ID_TAKEN, parseNewMessage, phoneMessage, UPLOADS_GONE } from "@/lib/mobile/chat-core";
+import { MESSAGE_GONE, MESSAGE_ID_TAKEN, parseNewMessage, phoneMessage } from "@/lib/mobile/chat-core";
 import { answer, inChat, problem } from "@/lib/mobile/chat-server";
 import { prisma } from "@/lib/prisma";
-import { addChatMessage, CHAT_MESSAGE_INCLUDE, chatMessageAdded, findChatUploads, takeChatUploads, uploadedFile } from "@/lib/project-chat-writes";
+import {
+  addChatMessage,
+  CHAT_MESSAGE_INCLUDE,
+  chatMessageAdded,
+  findChatUploads,
+  takeChatUploads,
+  UnusableUploadsError,
+  uploadedFile,
+  UPLOADS_GONE,
+} from "@/lib/project-chat-writes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ projectId: string }> };
 type Sender = { projectId: string; userId: string };
-
-/** Another message used the uploads of this one while it was being sent. */
-class UploadsTakenError extends Error {}
 
 /**
  * The answer to a message with an ID that was here before: the message, if this person sent it to this chat. Null for a
@@ -56,11 +62,11 @@ export async function POST(request: Request, context: RouteContext) {
     try {
       message = await prisma.$transaction(async (tx) => {
         const added = await addChatMessage(tx, sender, { id, text, files });
-        if ((await takeChatUploads(tx, sender, uploads)) < uploads.length) throw new UploadsTakenError();
+        await takeChatUploads(tx, sender, uploads);
         return added;
       });
     } catch (error) {
-      if (error instanceof UploadsTakenError) return problem(422, UPLOADS_GONE);
+      if (error instanceof UnusableUploadsError) return problem(422, error.message);
       const idIsTaken = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
       const answered = idIsTaken ? await answerSentBefore(sender, id) : null;
       if (answered) return answered;
