@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { activity, connect, connectedProject, dueAgain, panel, settled, sync } from "./github-projects";
+import { activity, connect, connectedProject, dueAgain, panel, setIssueSync, settled, sync } from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, middayTimeZone, queryDatabase, sessionUserId } from "./helpers";
 import { realtimeStubPort } from "./realtime-stub";
 
@@ -62,11 +62,6 @@ async function holdPages(page: Page) {
     /** For a page that was left while its request waited. */
     drop: () => void (waiting = null),
   };
-}
-
-async function setIssueSync(page: Page, projectId: string, on: boolean) {
-  const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
-  expect(response.ok(), await response.text()).toBe(true);
 }
 
 /** Imports through the API, as the dialog does. */

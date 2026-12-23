@@ -10,6 +10,7 @@ import {
   githubInstallUrl,
   type GithubAppSettings,
 } from "./github-app";
+import { LABEL_NAME_MAX } from "./labels";
 
 // A fake GitHub (#487), as fetch sees it. The key is made for this test only.
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -444,6 +445,158 @@ test("an import reads the issues a page at a time, each from where the one befor
   assert.ok(asked.every((url) => url.origin === "https://api.github.com"), "the token goes to GitHub only");
   const query = { state: "all", sort: "created", direction: "asc", per_page: "100" };
   assert.deepEqual(asked.map((url) => Object.fromEntries(url.searchParams)), [query, { ...query, after: "Y3Vyc29y==", page: "2" }]);
+});
+
+const ISSUES = `${READ}/issues`;
+const LABELS = `${READ}/labels`;
+const DRAFT = { title: "Dark mode", body: "Everywhere.\n\nFrom AI Multi: [AM-142](https://app.example.test/t/142)", labels: ["Bug"], assignees: ["mona"] };
+const OPENED = {
+  number: 7,
+  title: "Dark mode",
+  body: DRAFT.body,
+  state: "open",
+  html_url: "https://github.com/acme/secret-plans/issues/7",
+  user: { login: "ai-multi[bot]" },
+  labels: [{ name: "Bug" }],
+  assignees: [{ login: "mona" }],
+  created_at: "2026-12-21T12:00:00Z",
+  updated_at: "2026-12-21T12:00:00Z",
+  closed_at: null,
+};
+
+test("a task's issue is opened with a token of its own, the only one that may write (#490)", async (t) => {
+  const log = watchLog(t);
+  const github = installedGithub(() => NOON, (call) => (call.method === "POST" && new URL(call.url).pathname === ISSUES ? { status: 201, body: OPENED } : undefined));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  await installations.repository(CONNECTION);
+
+  const answer = await installations.openIssue(CONNECTION, DRAFT, "acme/secret-plans");
+  assert.ok("record" in answer);
+  const { kind, number, title, state, author, issue } = answer.record;
+  assert.deepEqual({ kind, number, title, state, author }, { kind: "ISSUE", number: 7, title: "Dark mode", state: "OPEN", author: "ai-multi[bot]" });
+  assert.deepEqual(issue, { openedAt: new Date("2026-12-21T12:00:00Z"), body: DRAFT.body, labels: ["Bug"], assignees: ["mona"] });
+
+  const [asked, ...others] = github.to(ISSUES);
+  assert.deepEqual(others, []);
+  assert.equal(asked.method, "POST");
+  assert.deepEqual(JSON.parse(asked.body), DRAFT);
+  assert.equal(asked.headers.get("content-type"), "application/json");
+  assert.equal(asked.cache, "no-store");
+
+  // Reading goes on with the token that can't write, and the other one serves the next issue too.
+  await installations.repository(CONNECTION);
+  await installations.openIssue(CONNECTION, DRAFT, "acme/secret-plans");
+  assert.deepEqual(
+    github.to(MINT).map((call) => (JSON.parse(call.body) as { permissions: unknown }).permissions),
+    [
+      { metadata: "read", issues: "read", pull_requests: "read" },
+      { metadata: "read", issues: "write" },
+    ],
+  );
+  const tokens = (path: string) => github.to(path).map((call) => call.headers.get("authorization"));
+  assert.deepEqual(tokens(READ), ["Bearer ghs_token-1", "Bearer ghs_token-1"]);
+  assert.deepEqual(tokens(ISSUES), ["Bearer ghs_token-2", "Bearer ghs_token-2"]);
+  assert.deepEqual(log(), []);
+});
+
+test("a task's labels are looked up in the repository, and only those it has are for the issue (#490)", async () => {
+  const page = (labels: unknown[], next?: string): Answer => ({ body: labels, headers: next ? { link: `<https://api.github.com${LABELS}?per_page=100&${next}>; rel="next"` } : undefined });
+  const long = "A label GitHub takes, too long for AI Multi";
+  assert.ok(long.length > LABEL_NAME_MAX);
+  const pages: Record<string, Answer> = {
+    1: page([{ name: "bug" }, { name: "Help  Wanted" }, { name: null }, null], "page=2"),
+    2: page([{ name: long }], "page=3"),
+    3: page([{ name: "never read" }]),
+  };
+  const github = installedGithub(() => NOON, (call) => {
+    const { pathname, searchParams } = new URL(call.url);
+    return pathname === LABELS ? pages[searchParams.get("page") ?? "1"] : undefined;
+  });
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+
+  // By GitHub's names for them, whatever the case, the spaces and what a long name lost when it came from there.
+  assert.deepEqual(await installations.issueLabels(CONNECTION, ["BUG", "help wanted", long.slice(0, LABEL_NAME_MAX)]), { labels: ["bug", "Help  Wanted", long] });
+  assert.equal(github.to(LABELS).length, 2, "none is left to look for");
+  assert.deepEqual(await installations.issueLabels(CONNECTION, ["Design"]), { labels: [] });
+  assert.equal(github.to(LABELS).length, 5);
+  assert.equal(github.to(MINT).length, 1, "with the token that opens the issue");
+
+  // A task without labels asks nothing.
+  assert.deepEqual(await installations.issueLabels(CONNECTION, []), { labels: [] });
+  assert.equal(github.to(LABELS).length, 5);
+
+  // A repository with more labels than anyone can read through is read for ten pages.
+  const endless = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === LABELS ? page([{ name: "bug" }], "page=2") : undefined));
+  assert.deepEqual(await githubInstallations(SETTINGS, { fetch: endless.fetch, now: () => NOON }).issueLabels(CONNECTION, ["Bug", "Design"]), { labels: ["bug"] });
+  assert.equal(endless.to(LABELS).length, 10);
+
+  const limited = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === LABELS ? { status: 429 } : undefined));
+  assert.deepEqual(await githubInstallations(SETTINGS, { fetch: limited.fetch, now: () => NOON }).issueLabels(CONNECTION, ["Bug"]), { problem: "rate-limited" });
+});
+
+test("an issue that its assignee can't have is opened for nobody (#490)", async (t) => {
+  const log = watchLog(t);
+  const github = installedGithub(() => NOON, (call) => {
+    if (call.method !== "POST" || new URL(call.url).pathname !== ISSUES) return undefined;
+    return (JSON.parse(call.body) as typeof DRAFT).assignees.length > 0 ? { status: 422, body: { message: "Validation Failed" } } : { status: 201, body: { ...OPENED, assignees: [] } };
+  });
+  const answer = await githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON }).openIssue(CONNECTION, DRAFT, "acme/secret-plans");
+  assert.ok("record" in answer);
+  assert.deepEqual(answer.record.issue?.assignees, []);
+  assert.deepEqual(github.to(ISSUES).map((call) => JSON.parse(call.body)), [DRAFT, { ...DRAFT, assignees: [] }]);
+  assert.deepEqual(log(), []);
+});
+
+test("when GitHub opens no issue, the reason says so, and nobody is told to try again when it may have (#490)", async (t) => {
+  const log = watchLog(t);
+  /** What becomes of an issue that GitHub answers with `answer`, and how many times it was asked. */
+  const withIssue = async (answer: Answer | (() => Promise<Response>)) => {
+    const github = installedGithub(() => NOON, (call) => (typeof answer !== "function" && new URL(call.url).pathname === ISSUES ? answer : undefined));
+    let asked = 0;
+    const fetch = (async (input: string, init?: RequestInit) => {
+      if (new URL(input).pathname !== ISSUES) return github.fetch(input, init);
+      asked += 1;
+      return typeof answer === "function" ? answer() : github.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const result = await githubInstallations(SETTINGS, { fetch, now: () => NOON, wait: async () => undefined }).openIssue(CONNECTION, { ...DRAFT, assignees: [] }, "acme/secret-plans");
+    return ["problem" in result ? result.problem : "opened", asked];
+  };
+
+  // GitHub did nothing.
+  assert.deepEqual(await withIssue({ status: 404 }), ["not-included", 1]);
+  assert.deepEqual(await withIssue({ status: 410, body: { message: "Issues has been disabled in this repository." } }), ["issues-off", 1]);
+  assert.deepEqual(await withIssue({ status: 429 }), ["rate-limited", 1]);
+  assert.deepEqual(await withIssue({ status: 403, headers: { "retry-after": "60" } }), ["rate-limited", 1]);
+  // Its limit on new content says so only in words.
+  assert.deepEqual(await withIssue({ status: 403, body: { message: "You have exceeded a secondary rate limit and have been temporarily blocked from content creation." } }), ["rate-limited", 1]);
+  // A refused token is replaced, as for reading: the refused request did nothing.
+  assert.deepEqual(await withIssue({ status: 403, body: { message: "Repository was archived so is read-only." } }), ["refused", 3]);
+  assert.deepEqual(await withIssue({ status: 403 }), ["refused", 3]);
+  assert.deepEqual(log(), [], "none of these is this server's fault");
+  assert.deepEqual(await withIssue({ status: 401 }), ["unavailable", 3]);
+  assert.deepEqual(await withIssue({ status: 422, body: { message: "Validation Failed" } }), ["rejected", 1]);
+
+  // It may have opened the issue, so it's never asked again.
+  assert.deepEqual(await withIssue({ status: 502 }), ["unconfirmed", 1]);
+  assert.deepEqual(await withIssue({ status: 201, body: { message: "Thanks!" } }), ["unconfirmed", 1]);
+  assert.deepEqual(await withIssue(async () => new Response("<html>", { status: 201 })), ["unconfirmed", 1]);
+  assert.deepEqual(await withIssue(() => Promise.reject(new TypeError("fetch failed"))), ["unconfirmed", 1]);
+  assert.deepEqual(
+    log().map(([event, details]) => [event, details]),
+    [
+      ["github_app_request_failed", { step: "installation-write", status: 401 }],
+      ["github_app_request_failed", { step: "installation-write", status: 422 }],
+      ["github_app_request_failed", { step: "installation-write", status: 502 }],
+      ["github_app_request_failed", { step: "installation-write", error: "SyntaxError" }],
+      ["github_app_request_failed", { step: "installation-write", error: "TypeError" }],
+    ],
+  );
+
+  // Without a token, nothing was sent.
+  const uninstalled = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === MINT ? { status: 404 } : undefined));
+  assert.deepEqual(await githubInstallations(SETTINGS, { fetch: uninstalled.fetch, now: () => NOON }).openIssue(CONNECTION, DRAFT, "acme/secret-plans"), { problem: "uninstalled" });
+  const offline = githubInstallations(SETTINGS, { fetch: async () => Promise.reject(new TypeError("fetch failed")) });
+  assert.deepEqual(await offline.openIssue(CONNECTION, DRAFT, "acme/secret-plans"), { problem: "unavailable" });
 });
 
 test("GitHub's two pages are asked for with PKCE and a state", () => {

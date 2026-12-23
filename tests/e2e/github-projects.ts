@@ -3,7 +3,7 @@ import { loginToGithub } from "./github-app-stub";
 import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
 // A project connected to a repository on GitHub's stand-in (./github-app-stub.ts), and its syncs, for the specs about what
-// they bring: pull requests (#283) and issues (#488).
+// they bring, pull requests (#283) and issues (#488), and about the tasks that become issues (#490).
 
 type CreatedTask = { id: string; number: number; title: string };
 export type Github = Awaited<ReturnType<typeof loginToGithub>>;
@@ -86,6 +86,19 @@ export async function sync(page: Page, projectId: string) {
   const response = await page.request.post(`/api/projects/${projectId}/github/sync`);
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as { message: string; changed: boolean };
+}
+
+/** Turns "Sync new issues" on or off, as the panel does. */
+export async function setIssueSync(page: Page, projectId: string, on: boolean) {
+  const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
+  expect(response.ok(), await response.text()).toBe(true);
+  expect(await response.json()).toMatchObject({ syncIssues: on });
+}
+
+/** Gives someone the GitHub username they'd have after connecting GitHub (#487). */
+export async function connectAccount(userId: string, username: string) {
+  const { rowCount } = await queryDatabase(`UPDATE "User" SET "githubUsername" = $2 WHERE id = $1`, [userId, username]);
+  expect(rowCount).toBe(1);
 }
 
 export async function readTask(page: Page, id: string) {

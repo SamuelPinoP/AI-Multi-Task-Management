@@ -1,5 +1,20 @@
 import { expect, test, type APIResponse, type Locator, type Page } from "@playwright/test";
-import { activity, addTask, connect, connectedProject, dueAgain, newProject, panel, pullRequests, settled, status, sync, synced } from "./github-projects";
+import {
+  activity,
+  addTask,
+  connect,
+  connectAccount,
+  connectedProject,
+  dueAgain,
+  newProject,
+  panel,
+  pullRequests,
+  setIssueSync,
+  settled,
+  status,
+  sync,
+  synced,
+} from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, longPress, middayTimeZone, queryDatabase, uniqueName } from "./helpers";
 
 // #488: while a project syncs its repository's new issues, each one becomes a task that follows it, and what the task takes
@@ -44,19 +59,6 @@ async function flip(page: Page, on: boolean, click = () => syncIssues(page).clic
   expect((await saved).ok()).toBe(true);
   await page.reload();
   await expect(syncIssues(page)).toBeChecked({ checked: on });
-}
-
-/** Turns the switch on or off through the API, as the panel does. */
-async function setIssueSync(page: Page, projectId: string, on: boolean) {
-  const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
-  expect(response.ok(), await response.text()).toBe(true);
-  expect(await response.json()).toMatchObject({ syncIssues: on });
-}
-
-/** Gives someone the GitHub username they'd have after connecting GitHub (#487). */
-async function connectAccount(userId: string, username: string) {
-  const { rowCount } = await queryDatabase(`UPDATE "User" SET "githubUsername" = $2 WHERE id = $1`, [userId, username]);
-  expect(rowCount).toBe(1);
 }
 
 test("with the switch on, a new issue becomes a task that follows it", async ({ page, context, browser }) => {

@@ -1058,7 +1058,7 @@ export function TaskPageView({
       />
 
       {confirmSend && repository ? (
-        <SendToGithubDialog task={task} repository={repository} unsaved={editingSection} onClose={() => setConfirmSend(false)} onSent={showSent} />
+        <SendToGithubDialog task={task} repository={repository} editing={editingSection} saving={busy} onClose={() => setConfirmSend(false)} onSent={showSent} />
       ) : null}
     </div>
   );

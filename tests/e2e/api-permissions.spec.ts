@@ -755,6 +755,7 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["POST section", () => anonymous.post(`/api/projects/${projectId}/sections`, { data: { name: "x" } })],
     ["GET tasks", () => anonymous.get("/api/tasks")],
     ["PATCH task", () => anonymous.patch(`/api/tasks/${projectTaskId}`, { data: { title: "x" } })],
+    ["POST task to GitHub", () => anonymous.post(`/api/tasks/${projectTaskId}/github-issue`)],
     ["GET notes", () => anonymous.get("/api/notes")],
     ["GET events", () => anonymous.get("/api/events")],
     ["GET search", () => anonymous.get("/api/search?q=x")],

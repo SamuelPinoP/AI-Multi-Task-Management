@@ -7,6 +7,7 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toaster";
+import { cn } from "@/lib/cn";
 import type { ConnectedRepository } from "@/lib/github-connect-core";
 import { githubLinksOf } from "@/lib/github-links";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
@@ -46,14 +47,17 @@ function extrasText(task: Task, syncIssues: boolean) {
 export function SendToGithubDialog({
   task,
   repository,
-  unsaved = false,
+  editing = false,
+  saving = false,
   onClose,
   onSent,
 }: {
   task: Task;
   repository: ConnectedRepository;
-  /** Part of the description is being edited and isn't saved yet, so the issue would come without it. */
-  unsaved?: boolean;
+  /** Someone has a section of the description open to edit it, so the issue would come without what they typed. */
+  editing?: boolean;
+  /** A change to the task is on its way to the server, which has to be there first. */
+  saving?: boolean;
   onClose: () => void;
   /** Gets the task as it is then, linked to its issue. */
   onSent: (task: Task) => void;
@@ -62,8 +66,10 @@ export function SendToGithubDialog({
   const [problem, setProblem] = useState<string | null>(null);
   const { repo, syncIssues } = repository;
   const extras = extrasText(task, syncIssues);
+  const waits = sending || editing || saving;
 
   async function send() {
+    if (waits) return;
     setSending(true);
     setProblem(null);
     const result = await changeGithub<Task>(`/api/tasks/${task.id}/github-issue`, "POST", {}, "Couldn't send the task. Try again.");
@@ -105,7 +111,7 @@ export function SendToGithubDialog({
               : "“Sync new issues” is off, so the task links to the issue but doesn't follow it."}
           </p>
         </div>
-        {unsaved ? <p className="text-sm font-medium">Save or cancel the section you&apos;re editing first, so the issue has it.</p> : null}
+        {editing ? <p className="text-sm font-medium">Save or cancel the section you&apos;re editing first, so the issue has it.</p> : null}
         {problem ? (
           <p role="alert" className="text-sm text-danger wrap-anywhere">
             {problem}
@@ -115,7 +121,8 @@ export function SendToGithubDialog({
           <button type="button" onClick={onClose} disabled={sending} className={uiButtonClass}>
             Cancel
           </button>
-          <button type="button" onClick={() => void send()} disabled={sending || unsaved} className={uiPrimaryButtonClass}>
+          {/* aria-disabled rather than disabled, so the button keeps the keyboard and can be pressed again after a problem. */}
+          <button type="button" onClick={() => void send()} aria-disabled={waits || undefined} className={cn(uiPrimaryButtonClass, "aria-disabled:cursor-not-allowed aria-disabled:opacity-60")}>
             {sending ? "Sending..." : "Send to GitHub"}
           </button>
         </DialogFooter>
