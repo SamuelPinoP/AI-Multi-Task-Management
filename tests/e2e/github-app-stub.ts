@@ -20,14 +20,17 @@ type Item = {
   /** A pull request's branch. */
   branch: string;
   author: string;
+  labels: string[];
+  assignees: string[];
   draft: boolean;
   state: "open" | "closed";
+  created_at: string;
   updated_at: string;
   closed_at: string | null;
   merged_at: string | null;
 };
 /** What a test opens or changes: a pull request or an issue of its own, or with `number`, one that's there. */
-type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "draft">> & { close?: boolean; merge?: boolean };
+type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "labels" | "assignees" | "draft">> & { close?: boolean; merge?: boolean; reopen?: boolean };
 type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[] };
 type Account = {
   login: string;
@@ -66,6 +69,8 @@ const onApp = (address: string) => new URL(new URL(address).pathname, appUrl()).
 const accounts = new Map<string, Account>();
 const codes = new Map<string, Grant>();
 const installationTokens = new Map<string, { installation: number; repository: number }>();
+/** The app's requests about an account that wait while a test holds the answers, by login. */
+const held = new Map<string, (() => void)[]>();
 // Not from 1: a server left running from another run may still hold its tokens.
 let lastId = Date.now();
 
@@ -99,21 +104,25 @@ const newItem = (number: number, title: string): Item => ({
   body: "",
   branch: `change-${number}`,
   author: "mona",
+  labels: [],
+  assignees: [],
   draft: false,
   state: "open",
+  created_at: "2026-10-20T15:00:00Z",
   updated_at: "2026-10-20T15:00:00Z",
   closed_at: null,
   merged_at: null,
 });
 
 /** Opens or changes one of `items` now, in whole seconds like GitHub's times. */
-function changeItem(items: Item[], first: number, { number, close, merge, ...fields }: ItemChange) {
+function changeItem(items: Item[], first: number, { number, close, merge, reopen, ...fields }: ItemChange) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   let item = items.find((existing) => existing.number === number);
-  if (!item) items.push((item = newItem(first + items.length, "A change")));
+  if (!item) items.push((item = { ...newItem(first + items.length, "A change"), created_at: now }));
   Object.assign(item, fields, { updated_at: now });
   if (close || merge) Object.assign(item, { state: "closed", closed_at: now });
   if (merge) item.merged_at = now;
+  if (reopen) Object.assign(item, { state: "open", closed_at: null });
   return item;
 }
 
@@ -126,7 +135,10 @@ const apiItem = (name: string, item: Item, kind: "pull" | "issues") => ({
   body: item.body,
   html_url: `https://github.com/${name}/${kind}/${item.number}`,
   user: { login: item.author },
+  labels: item.labels.map((label, index) => ({ id: index + 1, name: label, color: "d73a4a", default: false })),
+  assignees: item.assignees.map((login) => ({ login })),
   state: item.state,
+  created_at: item.created_at,
   updated_at: item.updated_at,
   closed_at: item.closed_at,
 });
@@ -195,6 +207,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (!account) return json(404, {});
     if (testAction === "uninstall") account.installation = null;
     if (testAction === "suspend" && account.installation) account.installation.suspended = true;
+    if (testAction === "hold") held.set(testLogin, []);
+    if (testAction === "release") {
+      const waiting = held.get(testLogin) ?? [];
+      held.delete(testLogin);
+      for (const go of waiting) go();
+    }
     if (testAction === "pulls" || testAction === "issues" || testAction === "rename") {
       const { repository: name, to, ...change } = JSON.parse(body) as ItemChange & { repository: string; to?: string };
       const repository = account.repositories.find((existing) => existing.name === name);
@@ -202,7 +220,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       if (testAction !== "rename") return json(200, changeItem(repository[testAction], FIRST[testAction], change));
       repository.name = to ?? name;
     }
-    return json(200, account);
+    return json(200, { ...account, waiting: held.get(testLogin)?.length ?? 0 });
   }
 
   // ---- The website, as whoever this browser is logged in as --------------------------------------------------------
@@ -305,6 +323,8 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     // Uninstalling ends the installation's tokens at once.
     if (!grant || !account) return json(401, { message: "Bad credentials" });
     if (account.installation?.suspended) return json(403, { message: "This installation has been suspended" });
+    const waiting = held.get(account.login);
+    if (waiting) await new Promise<void>((go) => waiting.push(go));
     const repository = account.repositories.find(({ id }) => id === grant.repository);
     const answer = (status: number, value: unknown) => {
       account.requests.push({ path: `${url.pathname}${url.search}`, status });
@@ -340,7 +360,7 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
   const ask = async (action = "", init: RequestInit = {}) => {
     const response = await fetch(`${stub}/test/accounts/${login}${action}`, init);
     if (!response.ok) throw new Error(`GitHub's stand-in answered ${response.status}`);
-    return (await response.json()) as Account;
+    return (await response.json()) as Account & { waiting: number };
   };
   const account = { ...options, repositories: repositories.map((repository) => ({ ...repository, name: full(repository.name) })), installed: installed?.map(full) };
   await ask("", { method: "PUT", body: JSON.stringify(account) });
@@ -356,7 +376,10 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
     state: () => ask(),
     uninstall: () => ask("/uninstall", { method: "POST" }),
     suspend: () => ask("/suspend", { method: "POST" }),
-    /** Opens a pull request, or with `number`, changes, merges or closes one. */
+    /** Keeps the answers to the app's requests back until `release`. `state` says how many wait. */
+    hold: () => ask("/hold", { method: "POST" }),
+    release: () => ask("/release", { method: "POST" }),
+    /** Opens a pull request, or with `number`, changes, merges, closes or reopens one. */
     pull: (repository: string, fields: ItemChange) => change("pulls", repository, fields),
     issue: (repository: string, fields: ItemChange) => change("issues", repository, fields),
     rename: (repository: string, to: string) => ask("/rename", { method: "POST", body: JSON.stringify({ repository: full(repository), to: full(to) }) }),

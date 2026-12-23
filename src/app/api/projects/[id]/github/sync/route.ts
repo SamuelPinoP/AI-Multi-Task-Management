@@ -3,7 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { describeGithubFailure } from "@/lib/github-core";
 import { syncGithubNow } from "@/lib/github-sync";
-import { describeGithubSync, describeGithubWait, secondsUntilGithubSync } from "@/lib/github-sync-core";
+import { changedByGithubSync, describeGithubSync, describeGithubWait, secondsUntilGithubSync } from "@/lib/github-sync-core";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess } from "@/lib/project-access";
 
@@ -35,7 +35,7 @@ export async function POST(_req: Request, context: RouteContext) {
       return NextResponse.json({ syncedAt, message: describeGithubWait(seconds), changed: false });
     }
     if ("problem" in result) return NextResponse.json({ error: describeGithubFailure(result.problem, project.githubRepo) }, { status: 502 });
-    return NextResponse.json({ syncedAt, message: describeGithubSync(result), changed: result.links + result.moved > 0 });
+    return NextResponse.json({ syncedAt, message: describeGithubSync(result), changed: changedByGithubSync(result) });
   } catch (error) {
     console.error("POST /api/projects/[id]/github/sync error:", error);
     return NextResponse.json({ error: "Failed to sync with GitHub" }, { status: 500 });

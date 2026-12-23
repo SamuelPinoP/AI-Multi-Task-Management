@@ -2,11 +2,12 @@
 
 import { ExternalLink, GitPullRequest, CircleDot, Lock, RefreshCw, Star, GitFork } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { changeGithub } from "@/components/projects/github-change";
 import { GithubRepositoryPicker } from "@/components/projects/github-repository-picker";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
+import { HelpTip } from "@/components/ui/help-tip";
 import { SwitchTrack } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
 import { useTodayKey, useUserTimeZone } from "@/components/user-time-zone";
@@ -23,8 +24,11 @@ type Linked = { repo: string | null; connected: boolean };
 
 const sameLink = (a: Linked, b: Linked) => a.repo === b.repo && a.connected === b.connected;
 
-/** The project's two switches (#283). */
-type Rules = Pick<GithubSyncRules, "startOnOpen" | "finishOnMerge">;
+/** The project's switches: whether new issues become tasks (#488), and what pull requests do to tasks (#283). */
+type Rules = Pick<GithubSyncRules, "startOnOpen" | "finishOnMerge"> & { syncIssues: boolean };
+
+const RULES = ["syncIssues", "startOnOpen", "finishOnMerge"] as const;
+const sameRules = (a: Rules, b: Rules) => RULES.every((name) => a[name] === b[name]);
 
 /** The later of two of the project's syncs, as ISO times. */
 const later = (a: string | null, b: string | null | undefined) => (b && (!a || b > a) ? b : a);
@@ -71,15 +75,18 @@ function ItemList({ title, icon: Icon, items, empty }: { title: string; icon: ty
   );
 }
 
-/** One of the project's switches: what happens on GitHub, what it does to the task, and whether it's on. */
-function RuleSwitch({ name, effect, on, onChange }: { name: string; effect: string; on: boolean; onChange: (() => void) | null }) {
+/** One of the project's switches: what happens on GitHub, what it does to the task, and whether it's on. `help` is a "?" that says more. */
+function RuleSwitch({ name, effect, help, on, onChange }: { name: string; effect: string; help?: ReactNode; on: boolean; onChange: (() => void) | null }) {
   const id = useId();
   return (
     <li className="flex items-center justify-between gap-4 border-b border-line py-3">
       <div className="min-w-0">
-        <p id={`${id}-name`} className="text-sm font-medium">
-          {name}
-        </p>
+        <div className="flex items-center gap-1">
+          <p id={`${id}-name`} className="text-sm font-medium">
+            {name}
+          </p>
+          {help}
+        </div>
         <p id={`${id}-effect`} className="mt-0.5 text-xs text-muted">
           {effect}
         </p>
@@ -103,14 +110,15 @@ function RuleSwitch({ name, effect, on, onChange }: { name: string; effect: stri
 /**
  * The project's GitHub repository with its open pull requests and issues, on the project page. The owner links a public
  * one by its address (SMART-12). With the AI Multi app set up, the owner and admins connect any repository they can open
- * on GitHub, private ones too, and disconnect it (#487). A connected repository's pull requests move the tasks they name,
- * as two switches say, and anyone in the project can sync them now (#283, design 6B).
+ * on GitHub, private ones too, and disconnect it (#487). A connected repository's new issues become tasks (#488) and its
+ * pull requests move the tasks they name (#283), as three switches say, and anyone in the project can sync them now (design 6B).
  */
 export function GithubPanel({
   projectId,
   repo: initialRepo,
   connected: initialConnected,
   rules: initialRules,
+  followers,
   syncedAt: initialSyncedAt,
   canLink,
   canConnect,
@@ -120,6 +128,8 @@ export function GithubPanel({
   repo: string | null;
   connected: boolean;
   rules: Rules;
+  /** How many of the project's tasks follow an issue, which ends once "Sync new issues" is turned off. */
+  followers: number;
   /** When its pull requests last reached the tasks. */
   syncedAt: string | null;
   /** The owner: links and unlinks a public repository. */
@@ -148,7 +158,7 @@ export function GithubPanel({
   // The same goes for a switch or a sync of theirs.
   const [rules, setRules] = useState(initialRules);
   const [seenRules, setSeenRules] = useState(initialRules);
-  if (seenRules.startOnOpen !== initialRules.startOnOpen || seenRules.finishOnMerge !== initialRules.finishOnMerge) {
+  if (!sameRules(seenRules, initialRules)) {
     setSeenRules(initialRules);
     setRules(initialRules);
   }
@@ -166,9 +176,9 @@ export function GithubPanel({
   const [error, setError] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(canConnect && arrival === "choose");
   const [opening, setOpening] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<"disconnect" | "stop-issues" | null>(null);
   const [notice, setNotice] = useState(canConnect ? describeGithubArrival(arrival) : "");
-  /** Whether each switch is being saved. One for each: flipping a switch counts while the other is still being saved. */
+  /** Whether each switch is being saved. One for each: flipping a switch counts while another is still being saved. */
   const [savingRules, setSavingRules] = useState<Partial<Record<keyof Rules, boolean>>>({});
   const [syncing, setSyncing] = useState(false);
   const [syncNote, setSyncNote] = useState("");
@@ -250,7 +260,7 @@ export function GithubPanel({
     setSaving(true);
     const result = await changeGithub(endpoint, "DELETE", {}, connected ? "Couldn't disconnect the repository." : "Couldn't unlink the repository.");
     setSaving(false);
-    setConfirming(false);
+    setConfirming(null);
     if (!result) return;
     if ("error" in result) {
       toast.error(result.error);
@@ -259,13 +269,15 @@ export function GithubPanel({
     setLinked({ repo: null, connected: false });
     setSyncedAt(null);
     setSyncNote("");
+    // The project's tasks have none of its pull requests and issues any more, and follow none.
+    if (connected) router.refresh();
     toast.success(connected ? "Repository disconnected" : "Repository unlinked");
   }
 
   async function changeRule(name: keyof Rules) {
     if (savingRules[name]) return;
     const on = !rules[name];
-    // Only this switch: the other may have been flipped since, which the answer can't know yet.
+    // Only this switch: another one may have been flipped since, which the answer can't know yet.
     const show = (value: boolean) => setRules((current) => ({ ...current, [name]: value }));
     const setSaving = (saving: boolean) => setSavingRules((current) => ({ ...current, [name]: saving }));
     setSaving(true);
@@ -274,10 +286,18 @@ export function GithubPanel({
     setSaving(false);
     if (result && "answer" in result) {
       show(result.answer[name]);
+      // The tasks made from issues are people's to change from now on, here and on their own pages.
+      if (name === "syncIssues") router.refresh();
       return;
     }
     show(!on);
     if (result) toast.error(result.error);
+  }
+
+  function changeIssueSync() {
+    // Those tasks never follow their issues again, so a slip of the hand asks first.
+    if (rules.syncIssues && followers > 0) setConfirming("stop-issues");
+    else void changeRule("syncIssues");
   }
 
   async function syncNow() {
@@ -326,7 +346,7 @@ export function GithubPanel({
             {canConnect ? (
               <div className="grid justify-items-start gap-3">
                 <p className="text-sm text-muted">
-                  Connect a repository, private or public, to show its open pull requests and issues here, and to have pull requests move the tasks they name.
+                  Connect a repository, private or public, to show its open pull requests and issues here, have pull requests move the tasks they name, and turn new issues into tasks.
                 </p>
                 {connectButton("Connect GitHub", true)}
                 {noticeText}
@@ -407,7 +427,7 @@ export function GithubPanel({
                 {canConnect && broken ? connectButton("Reconnect", true) : null}
                 {canConnect && !connected ? connectButton("Connect GitHub", false) : null}
                 {connected && canConnect ? (
-                  <button type="button" onClick={() => setConfirming(true)} disabled={saving} className={uiButtonClass}>
+                  <button type="button" onClick={() => setConfirming("disconnect")} disabled={saving} className={uiButtonClass}>
                     Disconnect
                   </button>
                 ) : null}
@@ -436,7 +456,23 @@ export function GithubPanel({
             )}
             {connected ? (
               <div className="mt-5 border-t border-line">
-                <ul aria-label="What pull requests do to tasks">
+                <ul aria-label="What GitHub does to tasks">
+                  <RuleSwitch
+                    name="Sync new issues"
+                    effect="Adds each issue opened from now on as a task that follows it."
+                    help={
+                      <HelpTip label="About Sync new issues">
+                        <p>
+                          When this is on, each new issue opened in <span className="font-medium wrap-anywhere">{summary?.repo ?? repo}</span> becomes a task in this project, and its title,
+                          description, status, labels and assignee keep following GitHub. AI Multi checks GitHub when someone opens this project or clicks Sync now, so a change made on GitHub
+                          shows up on the next visit.
+                        </p>
+                        <p>Issues that already exist aren&rsquo;t added. Turning sync off keeps the tasks and stops updating them.</p>
+                      </HelpTip>
+                    }
+                    on={rules.syncIssues}
+                    onChange={canConnect ? changeIssueSync : null}
+                  />
                   <RuleSwitch
                     name="Pull request opened"
                     effect="Moves the task it names from To do to In progress."
@@ -479,18 +515,32 @@ export function GithubPanel({
               setChoosing(false);
               setLinked({ repo: name, connected: true });
               if (name !== repo) setSyncedAt(null);
+              // Another repository starts with "Sync new issues" off.
+              router.refresh();
               toast.success("Repository connected", { description: name });
             }}
           />
           <ConfirmDialog
-            open={confirming}
+            open={confirming === "disconnect"}
             kind="confirm"
             title={`Disconnect ${repo}?`}
-            message="Its pull requests and issues stop showing in this project and on its tasks. Nothing changes on GitHub, where AI Multi stays installed."
+            message={`Its pull requests and issues stop showing in this project and on its tasks.${followers > 0 ? " Tasks made from its issues stay, and stop following them." : ""} Nothing changes on GitHub, where AI Multi stays installed.`}
             confirmLabel="Disconnect"
             loading={saving}
             onConfirm={() => void remove()}
-            onCancel={() => setConfirming(false)}
+            onCancel={() => setConfirming(null)}
+          />
+          <ConfirmDialog
+            open={confirming === "stop-issues"}
+            kind="confirm"
+            title="Stop syncing new issues?"
+            message={`${followers === 1 ? "The task made from an issue stays, and people can change it here. It stops" : `The ${followers} tasks made from issues stay, and people can change them here. They stop`} following GitHub for good, also if you turn this on again.`}
+            confirmLabel="Stop syncing"
+            onConfirm={() => {
+              setConfirming(null);
+              void changeRule("syncIssues");
+            }}
+            onCancel={() => setConfirming(null)}
           />
         </>
       ) : null}

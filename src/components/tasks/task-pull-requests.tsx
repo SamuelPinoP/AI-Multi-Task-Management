@@ -27,9 +27,10 @@ function LinkList({ links, removable, removing, onRemove }: { links: ShownGithub
   return (
     <ul className="overflow-hidden rounded-xl border border-line bg-surface">
       {links.map((link) => {
-        const { id, kind, number, title, state, author, closes, pasted, url } = link;
+        const { id, kind, number, title, state, author, closes, pasted, follows, url } = link;
         const isPull = kind === "PULL_REQUEST";
-        const details = [author, isPull ? (closes ? "Closes this task" : "Part of this task") : null, describeGithubChange(link, timeZone, todayKey)].filter(Boolean);
+        const role = isPull ? (closes ? "Closes this task" : "Part of this task") : follows ? "This task follows it" : null;
+        const details = [author, role, describeGithubChange(link, timeZone, todayKey)].filter(Boolean);
         return (
           <li key={id} className="flex items-start gap-2.5 border-t border-line px-3 py-2.5 first:border-t-0">
             <GithubStateIcon kind={kind} state={state} className="mt-0.5 h-4 w-4" />

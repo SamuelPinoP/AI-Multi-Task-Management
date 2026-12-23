@@ -3,7 +3,7 @@ import { requireApiUser, type AuthUser } from "@/lib/auth";
 import { fetchGithubSummary, lookUpGithubRepo } from "@/lib/github";
 import { getGithubChoices, getGithubInstallations, githubConnection } from "@/lib/github-connect";
 import { describeGithubFailure, describeGithubProblem, needsGithubReconnect, parseGithubRepo } from "@/lib/github-core";
-import { setProjectRepository, syncGithubAfter } from "@/lib/github-sync";
+import { setIssueSync, setProjectRepository, syncGithubAfter } from "@/lib/github-sync";
 import { accountRequiredResponse } from "@/lib/guest-limits";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, isProjectOwner, type ProjectAccess } from "@/lib/project-access";
@@ -26,7 +26,7 @@ async function checkAccess(context: RouteContext): Promise<Check | { response: N
 
 const ownerOnly = () => NextResponse.json({ error: "Only the project owner can change the linked repository." }, { status: 403 });
 
-/** Changing the repository also takes its links off the project's tasks, which can be many. */
+/** Changing the repository also takes its links off the project's tasks, which can be many, and so can the tasks that stop following its issues. */
 const CHANGE_TRANSACTION = { maxWait: 10_000, timeout: 15_000 };
 
 /**
@@ -125,8 +125,9 @@ async function connect({ user, access, projectId }: Check, repositoryId: unknown
 }
 
 /**
- * The project's two switches (#283), for the owner and admins: `{ startOnOpen }`, whether an open pull request moves a To
- * do task to In progress, and `{ finishOnMerge }`, whether merging one that fixes a task moves it to Done.
+ * The project's three switches, for the owner and admins: `{ syncIssues }`, whether issues opened from now on become tasks
+ * that follow them (#488); and for pull requests (#283), `{ startOnOpen }`, whether an open one moves a To do task to In
+ * progress, and `{ finishOnMerge }`, whether merging one that fixes a task moves it to Done.
  */
 export async function PATCH(req: Request, context: RouteContext) {
   try {
@@ -136,21 +137,25 @@ export async function PATCH(req: Request, context: RouteContext) {
     if (!canConnectGithub(access.accessLevel)) {
       return NextResponse.json({ error: "Only the project's owner and admins can change this." }, { status: 403 });
     }
-    const body = (await req.json().catch(() => null)) as { startOnOpen?: unknown; finishOnMerge?: unknown } | null;
-    const { startOnOpen, finishOnMerge } = body ?? {};
-    if (typeof startOnOpen !== "boolean" && typeof finishOnMerge !== "boolean") {
+    const body = (await req.json().catch(() => null)) as { startOnOpen?: unknown; finishOnMerge?: unknown; syncIssues?: unknown } | null;
+    const { startOnOpen, finishOnMerge, syncIssues } = body ?? {};
+    if (![startOnOpen, finishOnMerge, syncIssues].some((value) => typeof value === "boolean")) {
       return NextResponse.json({ error: "Choose whether the switch is on or off." }, { status: 400 });
     }
-    const project = await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        githubStartOnOpen: typeof startOnOpen === "boolean" ? startOnOpen : undefined,
-        githubFinishOnMerge: typeof finishOnMerge === "boolean" ? finishOnMerge : undefined,
-      },
-      select: { githubStartOnOpen: true, githubFinishOnMerge: true },
-    });
+    const project = await prisma.$transaction(async (tx) => {
+      if (typeof syncIssues === "boolean" && !(await setIssueSync(tx, projectId, syncIssues))) return null;
+      return tx.project.update({
+        where: { id: projectId },
+        data: {
+          githubStartOnOpen: typeof startOnOpen === "boolean" ? startOnOpen : undefined,
+          githubFinishOnMerge: typeof finishOnMerge === "boolean" ? finishOnMerge : undefined,
+        },
+        select: { githubStartOnOpen: true, githubFinishOnMerge: true, githubIssuesSince: true },
+      });
+    }, CHANGE_TRANSACTION);
+    if (!project) return NextResponse.json({ error: "This project isn't connected to GitHub any more." }, { status: 409 });
     notifyLive({ projectIds: [projectId] }, "change", {}, { phones: false });
-    return NextResponse.json({ startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge });
+    return NextResponse.json({ startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge, syncIssues: project.githubIssuesSince !== null });
   } catch (error) {
     console.error("PATCH /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to save the setting" }, { status: 500 });

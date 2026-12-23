@@ -42,3 +42,18 @@ test("headings, lists, bold and quotes are formatted; line breaks in a paragraph
   assert.match(out, /<ol>\n<li>One<\/li>\n<li>Two<\/li>\n<\/ol>/);
   assert.match(out, /<blockquote>\n<p>Their words<\/p>\n<\/blockquote>/);
 });
+
+test("a stranger's pictures are links to them, so none loads until someone opens it", () => {
+  const text = "![The page at night](https://example.com/night.png) ![](https://example.com/2.png) [![Build](https://example.com/badge.svg)](https://example.com/builds)";
+  const out = renderToStaticMarkup(<MarkdownText text={text} pictures="links" />);
+  assert.doesNotMatch(out, /<img/);
+  const words = out.replace(/<svg.*?<\/svg>/g, "");
+  assert.match(words, /<a href="https:\/\/example\.com\/night\.png" target="_blank" rel="noopener noreferrer nofollow">The page at night<\/a>/);
+  assert.match(words, /<a href="https:\/\/example\.com\/2\.png"[^>]*>Image<\/a>/);
+  // A picture that is a link already keeps going where it went.
+  assert.match(words, /<a href="https:\/\/example\.com\/builds"[^>]*><span>Build<\/span><\/a>/);
+  assert.doesNotMatch(words, /badge\.svg/);
+
+  // A description people write here shows its own.
+  assert.match(html(text), /<img src="https:\/\/example\.com\/night\.png" alt="The page at night"\/>/);
+});

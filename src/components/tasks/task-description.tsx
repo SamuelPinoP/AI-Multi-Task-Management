@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { MarkdownText } from "@/components/markdown-text";
 import { EstimateButton } from "@/components/tasks/estimate-button";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
@@ -65,11 +65,13 @@ function ProgressBadge({ done, total }: { done: number; total: number }) {
  * while it's being edited. "Add a section" adds one, such as "Cost" with a down payment and a
  * monthly cost, to any description. Checklist boxes tick. Every change saves the whole description
  * through `onSave`, which says whether it was saved. With `estimate`, a description without an
- * estimate has an Estimate button beside Add a section (#540).
+ * estimate has an Estimate button beside Add a section (#540). With `editElsewhere`, someone writes
+ * it in another place, and here it's only for reading.
  */
 export function TaskDescription({
   description,
-  canEdit,
+  canEdit: mayEdit,
+  editElsewhere,
   onSave,
   variant = "page",
   headingLevel = 2,
@@ -80,6 +82,8 @@ export function TaskDescription({
 }: {
   description: string;
   canEdit: boolean;
+  /** Where to change it instead, for the issue of a task that follows one (#488): it goes under the description, which is formatted from its first line. */
+  editElsewhere?: ReactNode;
   onSave: (next: string) => Promise<boolean>;
   variant?: keyof typeof VARIANTS;
   headingLevel?: 2 | 3;
@@ -99,6 +103,7 @@ export function TaskDescription({
    */
   keepIntroAs?: string;
 }) {
+  const canEdit = mayEdit && !editElsewhere;
   const ids = useId();
   const style = VARIANTS[variant];
   const Heading = headingLevel === 2 ? "h2" : "h3";
@@ -381,7 +386,11 @@ export function TaskDescription({
     );
   }
 
-  const introField = (
+  const introField = editElsewhere ? (
+    <section aria-label="Description" className={cn("min-w-0 text-ink", style.body)}>
+      {parsed.intro ? <MarkdownText text={parsed.intro} pictures="links" /> : <p className="text-muted">No description.</p>}
+    </section>
+  ) : (
     <div>
       <label htmlFor={introId} className="sr-only">
         Description
@@ -461,6 +470,7 @@ export function TaskDescription({
                     text={section.body}
                     onCheck={canEdit ? (line, checked) => check(index, line, checked) : undefined}
                     disabled={editing !== null || estimating}
+                    pictures={editElsewhere ? "links" : "shown"}
                   />
                 ) : (
                   <p className="text-muted">Nothing here yet.</p>
@@ -486,6 +496,7 @@ export function TaskDescription({
           {estimate && !hasEstimate(current) ? <EstimateButton state={estimate.state} busy={estimating} onClick={() => void askForEstimate()} /> : null}
         </div>
       ) : null}
+      {editElsewhere}
     </div>
   );
 }

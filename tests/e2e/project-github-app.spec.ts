@@ -8,6 +8,8 @@ import { addEditor, continueAsGuest, expectAccessible, leaveAiBox, queryDatabase
 const panel = (page: Page) => page.getByRole("region", { name: "GitHub" });
 const connectButton = (page: Page) => panel(page).getByRole("button", { name: "Connect GitHub" });
 const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a repository" });
+/** The panel's buttons that do something: not the "?" that explains a switch (#488). */
+const actions = (page: Page) => panel(page).getByRole("button", { name: /^(?!About )/ });
 
 async function newProject(page: Page) {
   const response = await page.request.post("/api/projects", { data: { name: uniqueName("GitHub app") } });
@@ -59,7 +61,7 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   // The rest of the project sees it, without the buttons that change it.
   await editor.goto(`/projects/${projectId}`);
   await expect(panel(editor).getByRole("link", { name: "#1 Pick a date" })).toBeVisible();
-  await expect(panel(editor).getByRole("button")).toHaveText(["Sync now"]);
+  await expect(actions(editor)).toHaveText(["Sync now"]);
 
   // The account keeps the GitHub username. The person's token went back to GitHub, and the app's tokens open this one
   // repository, for reading.
@@ -155,7 +157,7 @@ test("once the app is uninstalled on GitHub, the panel says so and connects agai
   await expectAccessible(page, "a broken connection");
   await editor.goto(`/projects/${projectId}`);
   await expect(panel(editor)).toContainText("The project's owner or an admin can reconnect it.");
-  await expect(panel(editor).getByRole("button")).toHaveText(["Sync now"]);
+  await expect(actions(editor)).toHaveText(["Sync now"]);
   await editor.context().close();
 
   // Installing the app again and picking the same repository, which comes first, brings it back.

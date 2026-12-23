@@ -2,6 +2,7 @@ import { TaskStatus, type Prisma } from "@prisma/client";
 import { after, NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { tasksFollowIssuesText } from "@/lib/github-links";
 import { labelScopeFor, labelScopeWhere } from "@/lib/labels-server";
 import { notifyTasksAssigned } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
@@ -32,6 +33,7 @@ const TASK_FIELDS = {
   assigneeId: true,
   sectionId: true,
   labels: { select: { labelId: true } },
+  links: { where: { follows: true }, select: { number: true } },
 } satisfies Prisma.TaskSelect;
 
 type LoadedTask = Prisma.TaskGetPayload<{ select: typeof TASK_FIELDS }>;
@@ -51,6 +53,11 @@ function snapshotOf(task: LoadedTask): TaskSnapshot {
 
 function badRequest(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
+}
+
+/** Whether a task goes on following its GitHub issue (#488), which has its status, labels and assignee, when it's in `projectId` next. */
+function followsIn(projectId: string | null | undefined, task: LoadedTask) {
+  return task.links.length > 0 && (projectId === undefined || projectId === task.projectId);
 }
 
 /** The tasks, when the user can see and edit every one; otherwise the response to send. */
@@ -178,6 +185,10 @@ export async function PATCH(req: Request) {
     const tasks = loaded.tasks;
     const targetError = await checkTargets(change, tasks, user.id);
     if (targetError) return badRequest(targetError);
+    const followers = tasks.filter((task) => followsIn(change.projectId, task));
+    if (followers.length && (change.status || change.assigneeId !== undefined || change.addLabelIds || change.removeLabelIds)) {
+      return NextResponse.json({ error: tasksFollowIssuesText(followers.map(({ title, links }) => ({ title, issue: links[0].number! }))), refused: followers.map((task) => task.id) }, { status: 409 });
+    }
 
     const now = new Date();
     const ids = tasks.map((task) => task.id);
@@ -210,7 +221,11 @@ export async function PATCH(req: Request) {
         );
       }
     } else if (Object.keys(data).length) {
-      writes.push(prisma.task.updateMany({ where: { id: { in: ids } }, data }));
+      // One "moved" to the project it's in keeps the assignee its issue gave it.
+      const kept = followers.map((task) => task.id);
+      const others = ids.filter((id) => !kept.includes(id));
+      if (others.length) writes.push(prisma.task.updateMany({ where: { id: { in: others } }, data }));
+      if (kept.length) writes.push(prisma.task.updateMany({ where: { id: { in: kept } }, data: { ...data, assigneeId: undefined } }));
     }
 
     if (change.projectId !== undefined) {
@@ -293,22 +308,25 @@ async function restore(input: unknown, user: { id: string; name: string | null; 
       .filter((label) => snapshot.labelIds.includes(label.id))
       .filter((label) => (snapshot.projectId ? label.projectId === snapshot.projectId : !label.projectId && label.userId === task.userId))
       .map((label) => label.id);
+    const follows = followsIn(projectId, task);
     writes.push(
       prisma.task.update({
         where: { id: snapshot.id },
         data: {
-          status: snapshot.status,
+          ...(follows ? {} : { status: snapshot.status, completedAt: nextCompletedAtFor(task.status, snapshot.status, task.completedAt, now), assigneeId }),
           priority: snapshot.priority,
           dueDate: snapshot.dueDate ? parseTaskDueDateForStorage(snapshot.dueDate) : null,
-          completedAt: nextCompletedAtFor(task.status, snapshot.status, task.completedAt, now),
           projectId,
-          assigneeId,
           sectionId,
         },
       }),
-      prisma.taskLabel.deleteMany({ where: { taskId: snapshot.id, labelId: { notIn: labelIds } } }),
-      prisma.taskLabel.createMany({ data: labelIds.map((labelId) => ({ taskId: snapshot.id, labelId })), skipDuplicates: true }),
     );
+    if (!follows) {
+      writes.push(
+        prisma.taskLabel.deleteMany({ where: { taskId: snapshot.id, labelId: { notIn: labelIds } } }),
+        prisma.taskLabel.createMany({ data: labelIds.map((labelId) => ({ taskId: snapshot.id, labelId })), skipDuplicates: true }),
+      );
+    }
     if (!task.parentId && snapshot.projectId !== task.projectId) {
       writes.push(prisma.task.updateMany({ where: { parentId: snapshot.id }, data: { projectId: snapshot.projectId, assigneeId: null, sectionId } }));
     } else if (!task.parentId && sectionId !== task.sectionId) {

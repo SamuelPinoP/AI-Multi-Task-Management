@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { EditInGithub } from "@/components/tasks/follows-issue";
 import { PullRequestBadge } from "@/components/tasks/github-state";
 import { descriptionPreview } from "@/lib/description-sections";
-import type { TaskGithubLink } from "@/lib/github-links";
+import { followedIssue, type TaskGithubLink } from "@/lib/github-links";
 import { formatTaskDueDate } from "@/lib/task-date-buckets";
 import { priorityLabels, type Priority } from "@/lib/priority";
 
@@ -82,6 +83,7 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
         <div className="space-y-4">
           {tasks.map((task) => {
             const currentAssigneeId = task.assignee?.id ?? "";
+            const issue = followedIssue(task.links);
             const isUpdating = updatingTaskId === task.id;
 
             return (
@@ -91,25 +93,34 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
                     <h3 className="text-lg font-semibold">{task.title}</h3>
                     <p className="mt-2 text-zinc-700 dark:text-zinc-300">{descriptionPreview(task.description) || "No description."}</p>
                   </div>
-                  <div className="min-w-44">
-                    <label htmlFor={`assignee-${task.id}`} className="mb-1 block text-xs font-medium uppercase tracking-wide text-zinc-500">
-                      Assignee
-                    </label>
-                    <select
-                      id={`assignee-${task.id}`}
-                      value={currentAssigneeId}
-                      disabled={isUpdating}
-                      onChange={(event) => void handleAssigneeChange(task, event.target.value)}
-                      className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-black disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900"
-                    >
-                      <option value="">Unassigned</option>
-                      {members.map((member) => (
-                        <option key={member.id} value={member.id}>
-                          {member.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* The issue a task follows says who has it (#488). */}
+                  {issue ? (
+                    <div className="min-w-44">
+                      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Assignee</p>
+                      <p className="mb-1 text-sm">{task.assignee?.name ?? "Unassigned"}</p>
+                      <EditInGithub issue={issue} />
+                    </div>
+                  ) : (
+                    <div className="min-w-44">
+                      <label htmlFor={`assignee-${task.id}`} className="mb-1 block text-xs font-medium uppercase tracking-wide text-zinc-500">
+                        Assignee
+                      </label>
+                      <select
+                        id={`assignee-${task.id}`}
+                        value={currentAssigneeId}
+                        disabled={isUpdating}
+                        onChange={(event) => void handleAssigneeChange(task, event.target.value)}
+                        className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-black disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900"
+                      >
+                        <option value="">Unassigned</option>
+                        {members.map((member) => (
+                          <option key={member.id} value={member.id}>
+                            {member.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-3 text-sm text-zinc-600 dark:text-zinc-300">
                   <span>Status: <strong>{task.status}</strong></span>

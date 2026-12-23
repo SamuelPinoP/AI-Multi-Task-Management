@@ -8,6 +8,7 @@ import { attachmentsFor } from "@/lib/attachments/reads";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
+import { followedIssue } from "@/lib/github-links";
 import { syncGithubAfter } from "@/lib/github-sync";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess } from "@/lib/project-access";
@@ -61,9 +62,9 @@ export default async function TaskPage({ params }: TaskPageProps) {
       ? prisma.task.findFirst({ where: { id: task.parentId, ...visibleTaskWhere(user.id) }, select: { id: true, title: true, status: true } })
       : null,
     task.projectId && access ? connectedRepository(task.projectId) : null,
-    // The Estimate button (#540): on a task without an estimate, for someone who may change it and
-    // use the AI. Vercel's header says where they are, as for the chat.
-    canEdit && !user.isGuest && !hasEstimate(task.description) ? estimateButtonFor(user.id, (await headers()).get("x-vercel-ip-country")) : null,
+    // The Estimate button (#540): on a task without an estimate, for someone who may change its description (an issue it
+    // follows has that, #488) and use the AI. Vercel's header says where they are, as for the chat.
+    canEdit && !user.isGuest && !hasEstimate(task.description) && !followedIssue(task.links) ? estimateButtonFor(user.id, (await headers()).get("x-vercel-ip-country")) : null,
   ]);
 
   if (github) await syncGithubAfter({ userId: user.id, projectId: github.projectId });

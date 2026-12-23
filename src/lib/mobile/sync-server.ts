@@ -5,6 +5,7 @@ import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { attachmentsFor, phoneFilesVersion } from "@/lib/attachments/reads";
 import { calendarFeedUserIds } from "@/lib/calendar-feed-store";
+import { followsIssueText } from "@/lib/github-links";
 import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
 import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
 import { READ_ONLY_MESSAGE, type MobileCaller } from "@/lib/mobile/access";
@@ -633,6 +634,12 @@ class ChangeWriter {
     return new Map(rows.map((row) => [row.id, row.projectId]));
   }
 
+  /** The number of the GitHub issue each of these tasks follows, for those that do (#488). */
+  private async followedIssues(ids: readonly string[]) {
+    const links = ids.length ? await this.db.taskLink.findMany({ where: { taskId: { in: [...ids] }, follows: true }, select: { taskId: true, number: true } }) : [];
+    return new Map(links.map((link) => [link.taskId, link.number]));
+  }
+
   /** Saves new tasks and changes to others. The `parents` of new subtasks are there when those are among them. */
   private async saveTasks(pending: readonly Pending[], rows: Map<string, TaskRow>, parents = new Map<string, TaskRow>()) {
     const { userId, knows } = this.view;
@@ -698,6 +705,7 @@ class ChangeWriter {
 
     type Plan = { entry: Pending; row: TaskRow; data: Prisma.TaskUncheckedUpdateManyInput; labelIds: string[]; labelsChanged: boolean; moved: boolean };
     const plans: Plan[] = [];
+    const issues = await this.followedIssues(updates.map(({ row }) => row.id));
     for (const { entry, row } of updates) {
       const { fields, deletedAt } = entry.change;
       // As on the web, where a task in a project the person left is only for them to see. The first versions may still
@@ -733,6 +741,12 @@ class ChangeWriter {
       const labelIds = taskLabelIds(Object.hasOwn(fields, "labelIds") ? fields.labelIds : undefined, currentLabels, this.labelIdsFor(labels, values.projectId, row.userId));
       const trashed = deletedAt ? (row.deletedAt ?? trashedAt(deletedAt, this.now)) : null;
       const labelsChanged = !sameSet(labelIds, currentLabels);
+      // Until it leaves the project, a task that follows an issue changes with it, as on the web (task-writes.ts).
+      const issue = moved ? null : issues.get(row.id);
+      if (issue && (values.title !== current.title || values.description !== current.description || values.status !== current.status || reassigned || labelsChanged)) {
+        this.answer(entry, "refused", { reason: followsIssueText(row.title, issue) });
+        continue;
+      }
       const same =
         values.title === current.title &&
         values.description === current.description &&

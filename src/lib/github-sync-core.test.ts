@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  changedByGithubSync,
   describeGithubSync,
   describeGithubWait,
+  githubIssueVia,
   githubSyncFloor,
   githubSyncScopeOf,
   githubVia,
@@ -80,6 +82,13 @@ test("an issue is open or closed, and names no task", () => {
   assert.equal(readGithubRecord({ ...issue, state: "closed", closed_at: "2026-12-22T10:00:00Z" }, "ISSUE", REPO)?.state, "CLOSED");
 });
 
+test("an issue comes with what a task takes from it, a pull request doesn't (#488)", () => {
+  const item = apiPull({ created_at: "2026-12-22T09:00:00Z", body: "Too bright", labels: [{ name: "bug" }], assignees: [{ login: "mona" }] });
+  assert.deepEqual(readGithubRecord(item, "ISSUE", REPO)?.issue, { openedAt: at("09:00"), body: "Too bright", labels: ["bug"], assignees: ["mona"] });
+  assert.equal("issue" in readGithubRecord(item, "PULL_REQUEST", REPO)!, false);
+  assert.equal("issue" in readGithubRecord(apiPull(), "ISSUE", REPO)!, false);
+});
+
 test("keeps what a link shows, and only links to GitHub", () => {
   const record = readGithubRecord(apiPull({ body: "Fixes AM-7" }), "PULL_REQUEST", REPO);
   assert.deepEqual(record, {
@@ -122,7 +131,7 @@ const closedAt = (time: string) => ({ state: "closed", closed_at: at(time).toISO
 /** The link a run made from `record` to the task, as the database has it. */
 function linkOf(record: GithubRecord, number: number, fields: Partial<GithubLink> = {}): GithubLink {
   const { kind, number: item, url, title, author, state, changedAt } = record;
-  return { id: `link-${item}-${number}`, taskId: `task-${number}`, kind, number: item, url, title, author, state, changedAt, closes: record.names.get(number) === "closes", pasted: false, ...fields };
+  return { id: `link-${item}-${number}`, taskId: `task-${number}`, kind, number: item, url, title, author, state, changedAt, closes: record.names.get(number) === "closes", pasted: false, follows: false, ...fields };
 }
 
 function plan(records: GithubRecord[], tasks: LinkableTask[], links: GithubLink[] = [], rules: Partial<GithubSyncRules> = {}) {
@@ -257,10 +266,52 @@ test("a pasted issue follows its state and moves nothing", () => {
   assert.deepEqual(plan([issue({ body: "Fixes AM-1" })], [task(1)]).create, []);
 });
 
-test("the history says which pull request did it", () => {
+test("a task that follows an issue is done once it's closed, and to do again when it's reopened (#488)", () => {
+  const issue = (fields = {}) => readGithubRecord(apiPull({ number: 7, html_url: "https://github.com/acme/plans/issues/7", ...fields }), "ISSUE", REPO)!;
+  const says = (records: GithubRecord[], tasks: LinkableTask[], links: GithubLink[], rules = {}) =>
+    plan(records, tasks, links, rules).moves.map(({ taskId, status, issue: number, pull: byPull }) => `${taskId} ${status} ${byPull ? `PR #${byPull}` : `#${number}`}`);
+  const open = linkOf(issue(), 1, { follows: true });
+  const closed = linkOf(issue(closedAt("12:30")), 1, { follows: true });
+
+  const closing = plan([issue(closedAt("12:30"))], [task(1)], [open]);
+  assert.deepEqual(closing.moves, [{ taskId: "task-1", status: "DONE", issue: 7, at: at("12:30") }]);
+  assert.deepEqual(closing.update.map(({ id, fields }) => [id, fields.state, fields.pasted]), [["link-7-1", "CLOSED", false]]);
+  assert.deepEqual([closing.create, closing.remove], [[], []]);
+  assert.deepEqual(says([issue({ updated_at: "2026-12-22T12:40:00Z" })], [task(1, "DONE")], [closed]), ["task-1 TODO #7"]);
+  // A comment on it, open or closed, moves nothing.
+  assert.deepEqual(says([issue({ updated_at: "2026-12-22T12:40:00Z" })], [task(1, "IN_PROGRESS")], [open]), []);
+  assert.deepEqual(says([issue({ ...closedAt("12:30"), updated_at: "2026-12-22T12:50:00Z" })], [task(1, "DONE")], [closed]), []);
+
+  // In the Trash too, so it's right when someone restores it.
+  assert.deepEqual(says([issue(closedAt("12:30"))], [task(1, "TODO", true)], [open]), ["task-1 DONE #7"]);
+  // The switches are for pull requests.
+  assert.deepEqual(says([issue(closedAt("12:30"))], [task(1)], [open], { startOnOpen: false, finishOnMerge: false }), ["task-1 DONE #7"]);
+
+  // A pull request works on it as on any other task: opened, it starts; merged, it's done, and so is the issue it closes.
+  assert.deepEqual(says([pull(12, "Fixes AM-1. Fixes #7"), issue()], [task(1)], [open]), ["task-1 IN_PROGRESS PR #12"]);
+  const merged = [pull(12, "Fixes AM-1. Fixes #7", mergedAt("12:30")), issue(closedAt("12:30"))];
+  assert.deepEqual(says(merged, [task(1, "IN_PROGRESS")], [open, linkOf(pull(12, "Fixes AM-1"), 1)]), ["task-1 DONE #7"]);
+  // One that only its pull request finished stays done while the issue is open: the issue has said nothing new.
+  assert.deepEqual(says([issue({ updated_at: "2026-12-22T12:40:00Z" })], [task(1, "DONE")], [open]), []);
+});
+
+test("a task follows its issue until the link goes, whatever anyone pastes", () => {
+  const issue = readGithubRecord(apiPull({ number: 7, html_url: "https://github.com/acme/plans/issues/7" }), "ISSUE", REPO)!;
+  const link = linkOf(issue, 1, { follows: true });
+  assert.deepEqual(plan([issue], [task(1)], [link]), { create: [], update: [], remove: [], moves: [] });
+  assert.deepEqual(planGithubSync({ records: [issue], tasks: [task(1)], links: [link], rules: RULES, pastedTo: "task-1" }), { create: [], update: [], remove: [], moves: [] });
+  // Pasted on another task, that one only shows it.
+  const other = planGithubSync({ records: [issue], tasks: [task(1), task(2)], links: [link], rules: RULES, pastedTo: "task-2" });
+  assert.deepEqual(other.create.map(({ taskId, pasted }) => [taskId, pasted]), [["task-2", true]]);
+  assert.deepEqual([other.update, other.remove, other.moves], [[], [], []]);
+});
+
+test("the history says which pull request or issue did it", () => {
   assert.equal(githubVia(12), "GitHub (PR #12)");
+  assert.equal(githubIssueVia(7), "GitHub (issue #7)");
   assert.equal(isGithubVia(githubVia(12)), true);
-  for (const via of [null, "", "Claude", "GitHub", "GitHub (PR #12) helper"]) assert.equal(isGithubVia(via), false, String(via));
+  assert.equal(isGithubVia(githubIssueVia(7)), true);
+  for (const via of [null, "", "Claude", "GitHub", "GitHub (PR #12) helper", "GitHub (issue #7), Claude", "GitHub (commit #1)"]) assert.equal(isGithubVia(via), false, String(via));
 });
 
 test("Sync now says what came of it", () => {
@@ -268,6 +319,10 @@ test("Sync now says what came of it", () => {
   assert.equal(describeGithubSync({ links: 1, moved: 0 }), "1 link updated.");
   assert.equal(describeGithubSync({ links: 3, moved: 1 }), "1 task moved, 3 links updated.");
   assert.equal(describeGithubSync({ links: 0, moved: 2 }), "2 tasks moved.");
+  assert.equal(describeGithubSync({ added: 1, moved: 0, updated: 0, links: 0 }), "1 task added.");
+  assert.equal(describeGithubSync({ added: 2, moved: 1, updated: 1, links: 2 }), "2 tasks added, 1 task moved, 1 task updated, 2 links updated.");
+  assert.equal(changedByGithubSync({ added: 0, moved: 0, updated: 0, links: 0 }), false);
+  for (const counts of [{ added: 1, moved: 0, links: 0 }, { moved: 1, links: 0 }, { moved: 0, updated: 1, links: 0 }, { moved: 0, links: 1 }]) assert.equal(changedByGithubSync(counts), true);
   assert.equal(describeGithubWait(75), "GitHub was asked less than 2 minutes ago. You can sync again in 75 seconds.");
   assert.equal(describeGithubWait(1), "GitHub was asked less than 2 minutes ago. You can sync again in 1 second.");
 });

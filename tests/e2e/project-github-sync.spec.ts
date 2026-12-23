@@ -1,73 +1,12 @@
-import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { Pool } from "pg";
-import { loginToGithub } from "./github-app-stub";
-import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { activity, addTask, connectedProject, dueAgain, newProject, panel, pullRequests, readTask, status, sync, synced, type Github } from "./github-projects";
+import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn } from "./helpers";
 
 // #283: the pull requests of a project's connected repository show on the tasks they name, start them, and finish them
 // when they merge. GitHub is played by tests/e2e/github-app-stub.ts, where each test opens and merges pull requests of its
 // own. They say when they last changed ("today at 3:42 PM"), so the browser runs where it's midday.
 test.use({ timezoneId: middayTimeZone() });
-
-type CreatedTask = { id: string; number: number; title: string };
-type Github = Awaited<ReturnType<typeof loginToGithub>>;
-
-const panel = (page: Page) => page.getByRole("region", { name: "GitHub" });
-const pullRequests = (page: Page) => page.getByRole("region", { name: /^Pull requests/ });
-const activity = (page: Page) => page.getByRole("region", { name: "Activity" });
-const status = (page: Page, name: string) => page.getByRole("button", { name: `Status: ${name}`, exact: true });
-
-async function newProject(page: Page) {
-  const response = await page.request.post("/api/projects", { data: { name: uniqueName("GitHub sync") } });
-  expect(response.ok(), await response.text()).toBe(true);
-  return ((await response.json()) as { id: string }).id;
-}
-
-async function addTask(page: Page, projectId: string | null, title: string) {
-  const response = await page.request.post("/api/tasks", { data: { title, projectId } });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as CreatedTask;
-}
-
-/** Someone new, whose project is connected to their private repository "plans". */
-async function connectedProject(page: Page, context: BrowserContext, label: string, repositories: Parameters<typeof loginToGithub>[1]["repositories"] = [{ name: "plans", private: true }]) {
-  await signUpAndLogIn(page, label);
-  const projectId = await newProject(page);
-  const github = await loginToGithub(context, { authorized: true, installed: repositories.map(({ name }) => name), repositories });
-  await connect(page, projectId, github);
-  return { projectId, github };
-}
-
-async function connect(page: Page, projectId: string, github: Github) {
-  await page.goto(`/projects/${projectId}`);
-  await panel(page).getByRole("button", { name: "Connect GitHub" }).click();
-  await page.getByRole("dialog", { name: "Choose a repository" }).getByRole("option", { name: github.full("plans") }).click();
-  await expect(panel(page).getByRole("button", { name: "Disconnect" })).toBeVisible();
-}
-
-/** Waits for the project's last sync to end, then makes it 3 minutes old, so the next page that shows its tasks asks GitHub again. */
-async function dueAgain(projectId: string) {
-  const age = `UPDATE "Project" SET "githubSyncStartedAt" = "githubSyncStartedAt" - interval '3 minutes', "githubSyncedAt" = "githubSyncedAt" - interval '3 minutes'
-    WHERE id = $1 AND "githubSyncedAt" = "githubSyncStartedAt"`;
-  await expect.poll(async () => (await queryDatabase(age, [projectId])).rowCount, { message: "the last sync ends" }).toBe(1);
-}
-
-/** Waits for a sync set off since `dueAgain`, by a page the test opened, say. */
-async function synced(projectId: string) {
-  const recent = `SELECT 1 FROM "Project" WHERE id = $1 AND "githubSyncedAt" = "githubSyncStartedAt" AND "githubSyncedAt" > now() AT TIME ZONE 'utc' - interval '2 minutes'`;
-  await expect.poll(async () => (await queryDatabase(recent, [projectId])).rowCount, { message: "a page sets off a sync" }).toBe(1);
-}
-
-/** Brings the project up to date, as Sync now does. */
-async function sync(page: Page, projectId: string) {
-  await dueAgain(projectId);
-  const response = await page.request.post(`/api/projects/${projectId}/github/sync`);
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as { message: string; changed: boolean };
-}
-
-async function readTask(page: Page, id: string) {
-  return (await (await page.request.get(`/api/tasks/${id}`)).json()) as { status: string; priority: string; links: { number: number; closes: boolean; pasted: boolean }[] };
-}
 
 /** The syncs GitHub was asked for: how many times for the pull requests that changed, and what it answered. */
 async function askedForChanges(github: Github) {

@@ -37,6 +37,7 @@ import { estimateToast, type EstimateButtonState, type EstimateError, type Estim
 import type { AttachmentView } from "@/lib/attachments/core";
 import { cn } from "@/lib/cn";
 import { descriptionWithIntro, parseDescription } from "@/lib/description-sections";
+import { followedIssue, type ShownGithubLink } from "@/lib/github-links";
 import { labelsOfTask } from "@/lib/labels";
 import { dropDraft, readDraft, useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
 import { keptText, taskDescriptionBox, taskTitleBox } from "@/lib/local-drafts-core";
@@ -51,6 +52,8 @@ import { openBlockers, subtaskProgress } from "@/lib/task-relations";
 import { useHydrated } from "@/lib/use-hydrated";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 import { dueDayName, DueDatePicker } from "./due-date-picker";
+import { EditInGithub, FromIssue } from "./follows-issue";
+import { GithubStateIcon } from "./github-state";
 import { LabelChip } from "./label-chip";
 import { LabelPicker } from "./label-picker";
 import { currentLabels, loadLabels, scopeKeyFor, useLabels } from "./label-store";
@@ -70,6 +73,13 @@ type ProjectItem = Project & { status?: string };
 
 const valueClass =
   "flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm text-ink outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent";
+
+/** The large button under the properties that finishes the task, or opens it again. */
+const markDoneClass = (done: boolean) =>
+  cn(
+    "mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
+    done ? "border-2 border-success bg-success-soft text-success hover:bg-success/15" : "bg-success text-success-ink shadow-[0_8px_20px_-8px_var(--success)] hover:bg-success/90",
+  );
 
 function inputFromTask(task: Task): TaskInput {
   return {
@@ -109,11 +119,12 @@ function StatusIcon({ status, className }: { status: TaskStatus; className?: str
   );
 }
 
-function Property({ label, children }: { label: string; children: ReactNode }) {
+/** A property and what changes it. With an `issue`, the task takes it from there (#488): its `value` shows, with the way to change it. */
+function Property({ label, issue, value, children }: { label: string; issue?: ShownGithubLink | null; value?: ReactNode; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-1 py-0.5">
       <span className="pl-2 pt-2 text-[0.8125rem] text-muted">{label}</span>
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0">{issue ? <FromIssue issue={issue}>{value}</FromIssue> : children}</div>
     </div>
   );
 }
@@ -128,7 +139,8 @@ const noopSubscribe = () => () => {};
  * the title. `estimate` is the Estimate button (#540), for someone who may
  * change the task and use the AI; null shows none. `github` is the repository
  * its project is connected to (#283), whose pull requests show under the
- * description.
+ * description. What a task that follows an issue there takes from it (#488)
+ * is only for reading, and links to it.
  */
 export function TaskPageView({
   initialTask,
@@ -161,6 +173,9 @@ export function TaskPageView({
   // session left unsaved (#619), for Discard.
   const [restored, setRestored] = useState<{ title: string; description: string } | null>(null);
   const allLabels = useLabels();
+  // The issue the task follows (#488), if any, and whether its title and description are people's to change here.
+  const issue = followedIssue(task.links);
+  const canRewrite = canEdit && !issue;
 
   // A new task page (the next task, a sub-task) starts from its own data.
   if (initialTask.id !== loaded.id) {
@@ -184,8 +199,8 @@ export function TaskPageView({
   // A title typed and not saved stays in this browser until it is (#619), and comes back into the field when
   // the task opens again; the description's text field does the same with its own (keepIntroAs).
   const typedTitle = titleLine(title);
-  useKeepDraft(canEdit ? taskTitleBox(task.id) : null, typedTitle && typedTitle !== task.title ? title : null);
-  useRestoreDraft(canEdit ? taskTitleBox(task.id) : null, keptText, (kept) => {
+  useKeepDraft(canRewrite ? taskTitleBox(task.id) : null, typedTitle && typedTitle !== task.title ? title : null);
+  useRestoreDraft(canRewrite ? taskTitleBox(task.id) : null, keptText, (kept) => {
     if (titleLine(kept) && titleLine(kept) !== task.title) setTitle(titleLine(kept));
   });
   // In the page the server sent, the title takes typing once React has taken the page over (#669).
@@ -194,7 +209,7 @@ export function TaskPageView({
   // What came back is saved then, the title and the description in one change, so neither save undoes the
   // other; Discard puts back what was saved before.
   const saveKept = useEffectEvent(() => {
-    if (!canEdit) return;
+    if (!canRewrite) return;
     const keptTitle = titleLine(readDraft(taskTitleBox(task.id), keptText) ?? "");
     const keptIntro = readDraft(taskDescriptionBox(task.id), keptText);
     const description = task.description ?? "";
@@ -322,8 +337,8 @@ export function TaskPageView({
     }
   }
 
-  /** Saves one change; the API takes the whole task, so the rest is sent as it is. */
-  async function save(change: Partial<TaskInput>, success?: string) {
+  /** Saves one change; the API takes the whole task, so the rest is sent as it is. `success` tells what happened, above the task's title or `detail`. */
+  async function save(change: Partial<TaskInput>, success?: string, detail?: string) {
     if (!canEdit) return false;
     setBusy(true);
     try {
@@ -343,7 +358,7 @@ export function TaskPageView({
       notifyWorkspaceChanged();
       // Another project can be connected to another repository, which comes with the page.
       if (updated.projectId !== task.projectId) router.refresh();
-      if (success) toast.success(success, { description: updated.title });
+      if (success) toast.success(success, { description: detail ?? updated.title });
       return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the change.");
@@ -575,8 +590,8 @@ export function TaskPageView({
                   event.currentTarget.blur();
                 }
               }}
-              readOnly={!canEdit}
-              disabled={canEdit && !hydrated}
+              readOnly={!canRewrite}
+              disabled={canRewrite && !hydrated}
               rows={1}
               maxLength={TASK_TITLE_MAX}
               className={cn(
@@ -587,6 +602,18 @@ export function TaskPageView({
             <span className="text-[1.625rem] font-normal leading-tight tracking-[-0.015em] text-muted">{formatTaskNumber(task.number)}</span>
           </div>
           {!canEdit ? <p className="mt-2 text-xs text-muted">You can view this task; only its project&rsquo;s editors can change it.</p> : null}
+          {issue ? (
+            <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.8125rem] text-muted">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <GithubStateIcon kind="ISSUE" state={issue.state} className="h-4 w-4" />
+                <span className="min-w-0 wrap-anywhere">
+                  Follows issue #{issue.number}
+                  {github && github.projectId === task.projectId ? ` in ${github.repo}` : " on GitHub"}
+                </span>
+              </span>
+              <EditInGithub issue={issue} />
+            </p>
+          ) : null}
           {restored ? (
             <p className="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted">
               Restored changes that weren&rsquo;t saved.
@@ -616,7 +643,16 @@ export function TaskPageView({
         <aside aria-label="Properties" className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <div className="rounded-xl border border-line bg-surface p-2 shadow-card lg:sticky lg:top-20">
             <p className="px-2 pb-1 pt-1.5 text-xs font-semibold uppercase tracking-wider text-muted">Properties</p>
-            <Property label="Status">
+            <Property
+              label="Status"
+              issue={issue}
+              value={
+                <>
+                  <StatusIcon status={task.status} />
+                  {statusLabels[task.status]}
+                </>
+              }
+            >
               <PropertyPicker
                 label="Change status"
                 value={task.status}
@@ -641,7 +677,20 @@ export function TaskPageView({
                 </button>
               </PropertyPicker>
             </Property>
-            <Property label="Assignee">
+            <Property
+              label="Assignee"
+              issue={issue}
+              value={
+                task.assignee ? (
+                  <>
+                    <MemberAvatar id={task.assignee.id} name={task.assignee.name} />
+                    <span className="truncate">{task.assignee.name}</span>
+                  </>
+                ) : (
+                  <span className="text-muted">Unassigned</span>
+                )
+              }
+            >
               <PropertyPicker
                 label="Assign to"
                 heading={project ? `Members of ${project.name}` : undefined}
@@ -678,7 +727,21 @@ export function TaskPageView({
                 </button>
               </PropertyPicker>
             </Property>
-            <Property label="Labels">
+            <Property
+              label="Labels"
+              issue={issue}
+              value={
+                labels.length ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    {labels.map((label) => (
+                      <LabelChip key={label.id} label={label} />
+                    ))}
+                  </span>
+                ) : (
+                  <span className="text-muted">None</span>
+                )
+              }
+            >
               <div className="flex flex-wrap items-center gap-1 px-1 py-1">
                 {labels.map((label) => (
                   <LabelChip key={label.id} label={label} />
@@ -723,8 +786,10 @@ export function TaskPageView({
                 ]}
                 onSelect={(id) => {
                   const item = editableProjects.find((candidate) => candidate.id === id);
-                  // A task's assignee and labels belong to its project, so they reset when it moves.
-                  void save({ projectId: id, assigneeId: "", labelIds: [] }, item ? `Moved to ${item.name}` : undefined);
+                  // A task's assignee and labels belong to its project, so they reset when it moves. So does the issue it follows.
+                  const moved = item ? `Moved to ${item.name}` : undefined;
+                  if (issue) void save({ projectId: id, assigneeId: "", labelIds: [] }, moved ?? "Taken out of its project", `It no longer follows issue #${issue.number}.`);
+                  else void save({ projectId: id, assigneeId: "", labelIds: [] }, moved);
                 }}
               >
                 <button
@@ -859,18 +924,25 @@ export function TaskPageView({
             </Property>
 
             {/* The owner asked for a big, very green Mark done under "Blocked by": hard to miss, always in the same place. */}
-            {canEdit ? (
+            {canEdit && issue ? (
+              <>
+                <a href={issue.url} target="_blank" rel="noopener noreferrer" className={markDoneClass(done)}>
+                  {issue.state === "CLOSED" ? <RotateCcw aria-hidden="true" className="h-5 w-5" /> : <CircleCheck aria-hidden="true" className="h-5 w-5" />}
+                  {done ? "Done · " : ""}
+                  {issue.state === "CLOSED" ? "Reopen in GitHub" : "Close in GitHub"}
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+                <p className="px-2 pb-1 pt-2 text-center text-xs text-muted">
+                  {issue.state === "CLOSED" ? `Reopening issue #${issue.number} moves this task back to To do.` : done ? `Issue #${issue.number} is still open.` : `Closing issue #${issue.number} marks this task done.`}
+                </p>
+              </>
+            ) : canEdit ? (
               <button
                 type="button"
                 onClick={() => void save({ status: done ? "TODO" : "DONE" }, done ? "Task reopened" : "Task completed")}
                 disabled={busy}
                 aria-pressed={done}
-                className={cn(
-                  "mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-70",
-                  done
-                    ? "border-2 border-success bg-success-soft text-success hover:bg-success/15"
-                    : "bg-success text-success-ink shadow-[0_8px_20px_-8px_var(--success)] hover:bg-success/90",
-                )}
+                className={cn(markDoneClass(done), "disabled:opacity-70")}
               >
                 {done ? <RotateCcw aria-hidden="true" className="h-5 w-5" /> : <CircleCheck aria-hidden="true" className="h-5 w-5" />}
                 {done ? "Done · Reopen" : "Mark done"}
@@ -888,6 +960,7 @@ export function TaskPageView({
             key={`description-${task.id}`}
             description={task.description ?? ""}
             canEdit={canEdit}
+            editElsewhere={issue ? <EditInGithub issue={issue} /> : undefined}
             onSave={(next) => {
               setRestored(null);
               return save({ description: next });

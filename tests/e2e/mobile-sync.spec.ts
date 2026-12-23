@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { connectedProject, sync as syncGithub } from "./github-projects";
 import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { connectPhone, type Phone } from "./phone";
 import { realtimeStubPort } from "./realtime-stub";
@@ -500,6 +501,28 @@ test("a phone makes, assigns and moves tasks and subtasks by the web's rules, an
   const notInProject = ["refused", "You aren't in this task's project, so you can't change it."];
   expect(outside.results.map(({ status, reason }) => [status, reason])).toEqual([notInProject, notInProject]);
   await helperPage.context().close();
+});
+
+test("a task that follows a GitHub issue keeps what it has from there, and a phone that changes it hears why (#488)", async ({ page, context, request }) => {
+  const { projectId, github } = await connectedProject(page, context, "Phone follower");
+  await json(await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: true } }));
+  await github.issue("plans", { title: "Too bright", body: "At night.", labels: ["bug"] });
+  await syncGithub(page, projectId);
+  const phone = await connectPhone(page, request);
+  const { items, cursor } = await readAll(phone, null, KNOWS);
+  const task = [...items.values()].find((item) => item.kind === "task" && item.fields?.title === "Too bright")!;
+  expect(task.fields).toMatchObject({ description: "At night.", status: "TODO", projectId, labelIds: [expect.any(String)] });
+  const send = async (fields: Fields) => (await sync(phone, { knows: KNOWS, cursor, changes: [change("task", task.id, task.version, fields)] })).results[0];
+
+  for (const fields of [{ status: "DONE" }, { title: "Mine" }, { description: null }, { labelIds: [] }]) {
+    expect(await send(fields), JSON.stringify(fields)).toMatchObject({
+      status: "refused",
+      reason: "“Too bright” follows issue #1 on GitHub. Change its title, description, status, labels and assignee there.",
+    });
+  }
+  // The rest is people's. What it has from the issue can come along, as it is: all of it is saved the way it was sent.
+  expect(await send({ ...task.fields, priority: "HIGH", dueDate: "2026-12-30" })).toEqual({ kind: "task", id: task.id, status: "saved", version: expect.any(String) });
+  expect(await json(await page.request.get(`/api/tasks/${task.id}`))).toMatchObject({ title: "Too bright", status: "TODO", priority: "HIGH", dueDate: expect.stringMatching(/^2026-12-30/) });
 });
 
 test("a task, note or event deleted for good while the phone changed it goes back under the ID AI Multi gave it (#750)", async ({ page, request }) => {

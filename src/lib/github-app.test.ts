@@ -334,6 +334,42 @@ test("a page GitHub doesn't give is a problem, not an end", async (t) => {
   assert.deepEqual(log(), [["github_app_request_failed", { step: "installation-read", status: 502 }]]);
 });
 
+test("a repository's issues come without the pull requests GitHub lists among them (#488)", async () => {
+  // Every third one is a pull request, also the last of the second page.
+  const items = changedPulls(100).map(({ head, ...item }, index) => {
+    void head;
+    return { ...item, created_at: item.updated_at, ...(index % 3 === 2 ? { pull_request: { merged_at: null } } : {}) };
+  });
+  const github = installedGithub(() => NOON, (call) => {
+    const url = new URL(call.url);
+    if (url.pathname !== `${READ}/issues`) return undefined;
+    const [page, size] = [Number(url.searchParams.get("page")), Number(url.searchParams.get("per_page"))];
+    return { body: items.slice((page - 1) * size, page * size), headers: { etag: `W/"page-${page}"` } };
+  });
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const read = await installations.changes(CONNECTION, "ISSUE", { repo: "acme/secret-plans", etag: null, since: new Date(NOON - 58 * MINUTE), pages: 10 });
+  assert.ok("records" in read && read.records);
+  assert.deepEqual([read.records.length, read.complete, read.etag], [40, true, 'W/"page-1"']);
+  assert.deepEqual(read.records.slice(0, 3).map(({ kind, number, issue }) => [kind, number, issue?.openedAt.getTime()]), [
+    ["ISSUE", 100, NOON],
+    ["ISSUE", 99, NOON - MINUTE],
+    ["ISSUE", 97, NOON - 3 * MINUTE],
+  ]);
+  // The pull request at the end of the second page says that the third one is older than the last run.
+  assert.equal(github.to(`${READ}/issues`).length, 2);
+});
+
+test("a repository with its issues turned off has none, which is no problem", async (t) => {
+  const log = watchLog(t);
+  const github = installedGithub(() => NOON, ({ url }) => (new URL(url).pathname.startsWith(`${READ}/issues`) ? { status: 410, body: { message: "Issues are disabled for this repo" } } : undefined));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const read = await installations.changes(CONNECTION, "ISSUE", { repo: "acme/secret-plans", etag: 'W/"1"', since: null, pages: 10 });
+  assert.deepEqual(read, { records: [], etag: null, complete: true });
+  // One that was deleted, by its number.
+  assert.deepEqual(await installations.item(CONNECTION, "ISSUE", 7, "acme/secret-plans"), { problem: "unavailable" });
+  assert.deepEqual(log(), []);
+});
+
 test("one pull request or issue is read by its number, and an issue's address can be a pull request's (#283)", async () => {
   const [pull] = changedPulls(12);
   const issue = { number: 7, title: "Too bright", html_url: "https://github.com/acme/secret-plans/issues/7", user: { login: "hubot" }, state: "closed", closed_at: "2026-12-20T08:00:00Z", updated_at: "2026-12-21T08:00:00Z" };

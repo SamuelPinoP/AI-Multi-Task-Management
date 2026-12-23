@@ -659,8 +659,12 @@ model TaskLink {
   state        TaskLinkState?
   /// The pull request says "Fixes AM-142", so merging it finishes the task. Otherwise it's part of the task.
   closes       Boolean        @default(false)
-  /// Someone pasted its address, and nothing in it names the task: it stays until someone removes it.
+  /// Someone pasted its address, and nothing in it names the task: it stays until someone removes it. So does the issue of
+  /// a task that no longer follows it.
   pasted       Boolean        @default(false)
+  /// The task was made from this issue and follows it (#488): its title, description, status, labels and assignee are the
+  /// issue's, so nobody changes them here. Turning the project's switch off ends it.
+  follows      Boolean        @default(false)
   /// When it was merged, closed or, while open, last updated on GitHub.
   changedAt    DateTime?
   updatedAt    DateTime       @default(now()) @updatedAt
@@ -879,6 +883,9 @@ model Project {
   /// says "Fixes AM-142" moves that task to Done.
   githubStartOnOpen   Boolean   @default(true)
   githubFinishOnMerge Boolean   @default(true)
+  /// The switch "Sync new issues" (#488): when it was turned on, to the second, or null while it's off, as it starts.
+  /// Issues opened on GitHub since then become tasks that follow them (TaskLink.follows).
+  githubIssuesSince   DateTime?
 
   userId            String
   user              User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -895,6 +902,22 @@ model Project {
   labels            Label[]
   photo             ProjectPhoto?
   sections          ProjectSection[]
+  syncedIssues      SyncedIssue[]
+}
+
+/// An issue of the connected repository that became a task of the project (#488). It's written together with the task, so
+/// two runs at once can't make two, and it stays when the task leaves the project or is deleted for good, so no later run
+/// makes it again. It goes when the project gets another repository.
+model SyncedIssue {
+  projectId    String
+  /// The repository's own ID, as in Project.githubRepositoryId.
+  repositoryId String
+  number       Int
+  createdAt    DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, repositoryId, number])
 }
 
 /// A project's photo (#403), shown in Chats. A table of its own, so project queries never load the image.
