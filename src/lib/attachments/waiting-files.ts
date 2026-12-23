@@ -3,6 +3,7 @@ import "server-only";
 // Where attached files wait for the devices that need them (#743): in the R2 bucket, which devices reach with links
 // signed for one file and a few minutes, so the bytes never pass through the app. Which files wait, and for whom, is
 // in mailbox.ts.
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +13,7 @@ import { checkS3Upload, deleteS3File, directUploadTarget, signS3Download, signS3
 const WAITING_FILES_PREFIX = "waiting-files/";
 /** Every waiting file is stored as plain bytes, so nothing but the devices needs to know what it is. */
 const WAITING_FILE_TYPE = "application/octet-stream";
-/** How long the local folder's links count as working, like the bucket's. */
+/** How long the local folder's links work, as the bucket's do. */
 const LOCAL_LINK_SECONDS = 600;
 
 type WaitingFileBytes = { key: string; attachmentId: string; size: number };
@@ -57,11 +58,39 @@ function localPath(key: string) {
   return path.join(os.tmpdir(), "ai-multi-waiting-files", path.basename(key));
 }
 
-/** The same through the app itself (`/api/attachments/<id>/file`), so development and the e2e tests need no bucket. */
+/** What a link to the local folder is for: sending one file of so many bytes, or getting one, until `until`. */
+type LocalLink = { method: "PUT" | "GET"; attachmentId: string; size: number; until: number };
+
+// The key that signs them, for as long as the server runs: every route has the same one, also when development loads this
+// file again.
+const globalForLinks = globalThis as unknown as { waitingFilesKey?: Buffer };
+
+function signLocalLink({ method, attachmentId, size, until }: LocalLink) {
+  const key = (globalForLinks.waitingFilesKey ??= randomBytes(32));
+  return createHmac("sha256", key).update(JSON.stringify([method, attachmentId, size, until])).digest("base64url");
+}
+
+function localLink(method: LocalLink["method"], attachmentId: string, size = 0) {
+  const link = { method, attachmentId, size, until: Date.now() + LOCAL_LINK_SECONDS * 1000 };
+  return `/api/attachments/${attachmentId}/file?${new URLSearchParams({ size: String(size), until: String(link.until), signature: signLocalLink(link) })}`;
+}
+
+/** The link a request came with, or null when AI Multi didn't sign it for this, or it's too late. */
+export function readLocalLink(method: LocalLink["method"], attachmentId: string, address: string): LocalLink | null {
+  const asked = new URL(address).searchParams;
+  const link = { method, attachmentId, size: Number(asked.get("size")), until: Number(asked.get("until")) };
+  const [signature, expected] = [asked.get("signature") ?? "", signLocalLink(link)].map((text) => Buffer.from(text));
+  return signature.length === expected.length && timingSafeEqual(signature, expected) && link.until > Date.now() ? link : null;
+}
+
+/**
+ * The same through the app itself (`/api/attachments/<id>/file`), so development and the e2e tests need no bucket. Its
+ * links are signed too: whoever has one needs nothing else, as a phone does.
+ */
 const folderStore: WaitingFileStore = {
   linkSeconds: LOCAL_LINK_SECONDS,
-  uploadLink: async ({ attachmentId }) => ({ url: `/api/attachments/${attachmentId}/file`, headers: { "Content-Type": WAITING_FILE_TYPE } }),
-  downloadLink: async ({ attachmentId }) => `/api/attachments/${attachmentId}/file`,
+  uploadLink: async ({ attachmentId, size }) => ({ url: localLink("PUT", attachmentId, size), headers: { "Content-Type": WAITING_FILE_TYPE } }),
+  downloadLink: async ({ attachmentId }) => localLink("GET", attachmentId),
   hasArrived: async ({ key, size }) => (await stat(localPath(key)).catch(() => null))?.size === size,
   remove: (key) => rm(localPath(key), { force: true }),
 };

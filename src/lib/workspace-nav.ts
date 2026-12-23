@@ -1,6 +1,6 @@
 import "server-only";
 import { TaskStatus } from "@prisma/client";
-import { filesVersion } from "@/lib/attachments/mailbox";
+import { filesVersion } from "@/lib/attachments/reads";
 import { normalizeAuthEmail } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";

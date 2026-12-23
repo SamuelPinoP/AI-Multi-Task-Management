@@ -84,10 +84,14 @@ const NO_LIVE_HINTS: Record<string, string> = {
 const SHARED_WRITES =
   /\b(?:prisma|tx)\.(?:task|taskComment|taskLabel|taskLink|taskDependency|event|project|projectMember|projectSection|projectPhoto|projectComment|projectInvitation|directChat|directMessage|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
 /** An import of the shared write functions (not of their types only), whose follow-ups send the hint. */
-const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project|project-chat)-writes|task-comments-server|attachments\/(?:server|mailbox))";/m;
+const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project|project-chat)-writes|task-comments-server|attachments\/(?:api|server|mailbox))";/m;
 /** The project chats' shared functions (src/lib/project-chat-writes.ts), which send the hint themselves. */
 const CHAT_WRITES = ["chatMessageAdded", "editChatMessage", "deleteChatMessage"];
-const sendsHint = (source: string) => ["notifyLive", "runFollowUps", ...CHAT_WRITES].some((name) => source.includes(`${name}(`));
+/** The handlers that the website and the Android app share for attached files (#748), which do too. */
+const FILE_HANDLERS = ["attachedFile", "deletedFile", "checkedIn"];
+/** How many calls that send a hint are in the source. */
+const hintCalls = (source: string, ...others: string[]) =>
+  ["notifyLive", "runFollowUps", ...CHAT_WRITES, ...FILE_HANDLERS, ...others].reduce((count, name) => count + source.split(`${name}(`).length - 1, 0);
 
 test("every API route that changes what teammates see sends a live hint", () => {
   const root = path.join(process.cwd(), "src/app/api");
@@ -97,10 +101,15 @@ test("every API route that changes what teammates see sends a live hint", () => 
     if (!route.endsWith("route.ts") || route in NO_LIVE_HINTS) continue;
     const source = readFileSync(path.join(root, file), "utf8");
     const writes = SHARED_WRITES.test(source) || (SHARED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
-    if (writes && !sendsHint(source)) missing.push(route);
+    if (writes && hintCalls(source) === 0) missing.push(route);
   }
   assert.deepEqual(missing, [], "Call notifyLive after the change (or runFollowUps with the write's follow-up), or list the route in NO_LIVE_HINTS with the reason.");
   for (const route of Object.keys(NO_LIVE_HINTS)) assert.ok(existsSync(path.join(root, route)), `${route} no longer exists`);
+
+  const [helpers, ...handlers] = readFileSync(path.join(process.cwd(), "src/lib/attachments/api.ts"), "utf8").split("export async function ");
+  assert.match(helpers, /function tellDevices\([^}]*notifyLive\(/);
+  const silent = handlers.filter((handler) => !handler.includes("tellDevices(")).map((handler) => handler.slice(0, handler.indexOf("(")));
+  assert.deepEqual(silent, ["filesOnlyHere"], "which only reads");
 });
 
 test("every change of a project chat sends the hint itself, wherever it's made", () => {
@@ -121,13 +130,16 @@ test("every route of the Android app that sends a live hint says that the change
   for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
     if (!file.endsWith("route.ts")) continue;
     const source = readFileSync(path.join(root, file), "utf8");
-    const calls = ["notifyLive", "runFollowUps", "appliedProposal", ...CHAT_WRITES].reduce((count, name) => count + source.split(`${name}(`).length - 1, 0);
+    const calls = hintCalls(source, "appliedProposal");
     if (calls === 0) continue;
     hints.push(file.replaceAll("\\", "/"));
     if ((source.match(/\b(?:phone|fromPhone): /g) ?? []).length < calls) missing.push(file.replaceAll("\\", "/"));
   }
   assert.deepEqual(hints.sort(), [
     "agent/proposals/[id]/apply/route.ts",
+    "attachments/[id]/route.ts",
+    "attachments/device/route.ts",
+    "attachments/route.ts",
     "chats/[projectId]/messages/[messageId]/route.ts",
     "chats/[projectId]/messages/route.ts",
     "sync/route.ts",

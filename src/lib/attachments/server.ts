@@ -2,28 +2,16 @@ import "server-only";
 
 // Attachments in the database (#743): attaching a file to a note or a task, and deleting it. How the file gets to
 // everyone's devices is in mailbox.ts. The rules a request is read with are in core.ts, which the browser shares.
-import type { Prisma } from "@prisma/client";
 import type { AttachAnswer, NewAttachment } from "@/lib/attachments/core";
 import { attachmentRefusal } from "@/lib/attachments/core";
-import { type AttachedTo, ITEM_KINDS, itemOf, ON_ITEM, openAttachmentWhere, visibleAttachmentWhere } from "@/lib/attachments/items";
+import { type AttachedTo, ITEM_KINDS, itemOf, ON_ITEM, openAttachmentWhere } from "@/lib/attachments/items";
 import { type Device, makeRoom, stillNeeded, takeOut } from "@/lib/attachments/mailbox";
+import { VIEW } from "@/lib/attachments/reads";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { attachmentContentType, STANDARD_FILE_SIZE_LIMIT } from "@/lib/project-chat-attachment-validation";
 import { sniffProjectPhotoType } from "@/lib/project-photo";
 import { type FollowUp, refuse, type WriteActor, type WriteResult } from "@/lib/writes";
-
-/** An attachment as an `AttachmentView`. */
-const VIEW = { id: true, name: true, type: true, size: true, checksum: true, previewType: true, user: { select: { id: true, name: true } } } as const;
-
-/** The attachments this person gets with an item, as `AttachmentView`s, for any query that brings a note or a task. */
-export function attachmentsFor(userId: string) {
-  return {
-    where: visibleAttachmentWhere(userId),
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: VIEW,
-  } satisfies Prisma.Note$attachmentsArgs & Prisma.Task$attachmentsArgs;
-}
 
 /** Whose open pages and phones hear that an item's attachments changed. */
 function followUp(actor: WriteActor, parent: AttachedTo): FollowUp {
@@ -55,7 +43,7 @@ export async function addAttachment(actor: WriteActor, device: Device, input: Ne
   const preview = input.preview ? new Uint8Array(Buffer.from(input.preview, "base64")) : null;
   // Read from its bytes, so nothing that isn't a picture is ever sent back as one.
   const previewType = preview && sniffProjectPhotoType(preview);
-  const needed = await stillNeeded([{ item: parent, served: [device.sessionId] }]);
+  const needed = await stillNeeded([{ item: parent, served: [device.signIn] }]);
   const [attachment] = await prisma.$transaction([
     prisma.attachment.create({
       data: {
@@ -93,10 +81,4 @@ export async function deleteAttachment(actor: WriteActor, id: string): Promise<W
   await prisma.$transaction([prisma.attachment.deleteMany({ where: { id } }), ITEM_KINDS[parent.kind].touch(parent.id)]);
   if (attachment.waiting) await takeOut([attachment.waiting.key]);
   return { ok: true, value: { id }, followUp: followUp(actor, parent) };
-}
-
-/** An attachment's preview, for someone who gets the item's files. */
-export async function attachmentPreview(userId: string, id: string) {
-  const attachment = await prisma.attachment.findFirst({ where: { AND: [{ id }, openAttachmentWhere(userId)] }, select: { previewType: true, preview: true } });
-  return attachment?.preview && attachment.previewType ? { type: attachment.previewType, bytes: attachment.preview } : null;
 }

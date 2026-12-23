@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { Client } from "pg";
-import { fcmStubUrl, type PhoneMessage } from "./fcm-stub";
+import { fcmStubUrl } from "./fcm-stub";
 import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
-import { connectPhone, type Phone } from "./phone";
+import { connectPhone, messagesFor, newAddress, type Phone } from "./phone";
 import { realtimeStubPort } from "./realtime-stub";
 
 // Project chats for the Android app (#746): the requests the phone sends to /api/mobile/chats (SamuelPinoP/Multi#858 and
@@ -391,10 +391,10 @@ test("every new message reaches the other people's phones within seconds, with o
   /** A phone of theirs with an address, as its first sync gives it, and the messages Firebase took for it. */
   const withPush = async (page: Page) => {
     const phone = await connectPhone(page, request);
-    const address = `e2e-fid-${randomUUID()}`;
+    const address = newAddress();
     const synced = await request.post("/api/mobile/sync", { headers: { authorization: `Bearer ${phone.token}` }, data: { account: phone.userId, cursor: null, changes: [], push: address } });
     expect(await json(synced)).toMatchObject({ push: true });
-    return { phone, address, heard: async () => (await (await request.get(`${fcmStubUrl()}/test/messages?fid=${address}`)).json()) as PhoneMessage[] };
+    return { phone, address, heard: () => messagesFor(request, address) };
   };
   const [author, authorsTablet, reader, readersTablet] = [await withPush(member.page), await withPush(member.page), await withPush(owner.page), await withPush(owner.page)];
   const outsider = await browser.newContext();

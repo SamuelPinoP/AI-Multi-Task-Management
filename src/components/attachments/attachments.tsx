@@ -70,6 +70,10 @@ export function Attachments({
     return [...attachments, ...added.filter(({ id }) => !known.has(id))].filter(({ id }) => !deleted.includes(id));
   }, [added, attachments, deleted]);
   const files = useFiles(shown);
+  // What was added here is on this device, until someone deletes it for everyone: then it goes from the page too, which
+  // may never have heard of it from the server.
+  const still = added.filter(({ id }) => !files.held || files.held.has(id) || files.removed.has(id));
+  if (still.length < added.length) setAdded(still);
 
   function sayWhyNot(error: unknown, name: string) {
     if (error instanceof RequestProblem) {

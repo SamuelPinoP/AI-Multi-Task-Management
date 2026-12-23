@@ -59,6 +59,7 @@ type CleanupDb = Pick<
   | "mcpClient"
   | "mcpGrant"
   | "googleSignInNonce"
+  | "device"
   | "syncRecord"
   | "projectChatChange"
   | "githubRepositoryList"
@@ -91,6 +92,8 @@ export type DailyCleanupResult = {
   mcpGrants: number;
   /** Nonces for the Android app's Google sign-in (#725) that expired unused. */
   googleSignInNonces: number;
+  /** Phones that kept attached files (#748), and whose connection ran out. */
+  phones: number;
   /** The Android app's records of what changed (#688), a day after no cursor can need them. */
   syncRecords: number;
   chatChanges: number;
@@ -110,8 +113,8 @@ export type DailyCleanupResult = {
  *   assistant runs older than AGENT_RUN_DAYS, AI chats nobody opened for AGENT_CHAT_DAYS, AI
  *   proposals whose answer was never stored, after UNLINKED_PROPOSAL_DAYS, AI apps' MCP tool
  *   calls older than MCP_TOOL_CALL_DAYS, and sign-in's leftovers for AI apps: old consent codes,
- *   expired refresh tokens, registrations nobody connected with, grants long disconnected, and the
- *   Android app's Google sign-in nonces that expired unused;
+ *   expired refresh tokens, registrations nobody connected with, grants long disconnected, the
+ *   Android app's Google sign-in nonces that expired unused, and phones whose connection ran out;
  * - the Android app's records of what changed, in sync and in the project chats, older than any cursor that
  *   still works (SYNC_RECORD_DAYS, CHAT_CHANGE_DAYS);
  * - expired lists of the GitHub repositories someone could connect to a project;
@@ -200,6 +203,9 @@ async function cleanUpAppSignIns(db: CleanupDb, now: Date) {
   const codes = await db.mcpAuthorizationCode.deleteMany({ where: { expiresAt: { lt: daysAgo(USED_CODE_DAYS) } } });
   const refreshTokens = await db.mcpRefreshToken.deleteMany({ where: { expiresAt: { lt: now } } });
   const grants = await db.mcpGrant.deleteMany({ where: { revokedAt: { lt: daysAgo(MCP_REVOKED_GRANT_DAYS) } } });
+  // Without a refresh token, a phone can't come back on its connection: no attached file waits for it any more, and
+  // nobody asks it for one (#748).
+  const phones = await db.device.deleteMany({ where: { grant: { refreshTokens: { none: {} } } } });
   // A grant's client ID is either a registration's or a metadata document's address, so registrations
   // have no link to grants: look up the registered ones still in use.
   const inUse = await db.mcpGrant.findMany({
@@ -212,7 +218,14 @@ async function cleanUpAppSignIns(db: CleanupDb, now: Date) {
   });
   // A nonce goes when it's used; one that expired unused can't be used any more.
   const nonces = await db.googleSignInNonce.deleteMany({ where: { expiresAt: { lt: now } } });
-  return { mcpCodes: codes.count, mcpRefreshTokens: refreshTokens.count, mcpClients: clients.count, mcpGrants: grants.count, googleSignInNonces: nonces.count };
+  return {
+    mcpCodes: codes.count,
+    mcpRefreshTokens: refreshTokens.count,
+    mcpClients: clients.count,
+    mcpGrants: grants.count,
+    googleSignInNonces: nonces.count,
+    phones: phones.count,
+  };
 }
 
 async function deleteInactiveGuests({

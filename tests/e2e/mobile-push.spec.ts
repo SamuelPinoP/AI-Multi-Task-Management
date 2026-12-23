@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { expect, test, type APIResponse } from "@playwright/test";
 import { fcmStubUrl } from "./fcm-stub";
 import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
-import { connectPhone, type Phone } from "./phone";
+import { connectPhone, messagesFor, newAddress, type Phone } from "./phone";
 
 // Push messages to the Android app (#689): the address each phone sends with its sync (SamuelPinoP/Multi,
 // SyncServer.kt), and the messages that reach Firebase's stand-in (./fcm-stub.ts). The stand-in keeps only a message
@@ -28,16 +28,6 @@ async function sync(phone: Phone, body: { push?: string; changes?: unknown[]; kn
   const response = await post(phone, body);
   expect(response.status(), await response.text()).toBe(200);
   return (await response.json()) as Answer;
-}
-
-/** A Firebase installation ID of a phone of this test's own. */
-const newAddress = () => `e2e-fid-${randomUUID()}`;
-
-/** The messages Firebase took for an address, oldest first, with when each came. */
-async function messagesFor(request: APIRequestContext, address: string) {
-  const response = await request.get(`${fcmStubUrl()}/test/messages?fid=${address}`);
-  expect(response.ok()).toBe(true);
-  return (await response.json()) as { at: number }[];
 }
 
 /** What the server keeps for a connection: its address, and whether a message waits for the end of its half minute. */

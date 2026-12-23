@@ -345,11 +345,11 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
   app is on Google Play, and then add `.debug` to the ID.
   Sign-in treats such an app as the Android app, names it "AI Multi for Android"
   on the consent page and in Connected apps whatever name it registered with,
-  and says what it can do: see tasks, projects, labels, notes, events and
-  project chats and keep a copy on the phone, and, if the person allows, change
-  them and send messages. A
-  registration that mixes its addresses with others is refused, and each kind
-  of app gets 404 while its own switch is off.
+  and says what it can do: see tasks, projects, labels, notes, events, project
+  chats and attached files and keep a copy on the phone, and, if the person
+  allows, change them and send messages. A registration that mixes its addresses
+  with others is refused, and each kind of app gets 404 while its own switch is
+  off.
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
   `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
   at `/api/mobile`.
@@ -428,12 +428,12 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     deleted before the oldest of those records, or with its owner's account.
   - What a row's `updatedAt` can't show (an item deleted for good, moved out of a
     project or given other labels, a task whose assignee was removed from its
-    project, someone joining or leaving a project, a new name among its members)
-    the database's triggers record in `SyncRecord`, kept 90 days. A cursor reads the
-    last 30 seconds again, for changes still being saved, so an item can come
-    twice but never goes missing. When what the person can open changes, or the
-    cursor is older than 90 days, the answer is 410 and the phone reads
-    everything again.
+    project, a file deleted with the account that attached it, someone joining or
+    leaving a project, a new name among its members) the database's triggers
+    record in `SyncRecord`, kept 90 days. A cursor reads the last 30 seconds again,
+    for changes still being saved, so an item can come twice but never goes
+    missing. When what the person can open changes, or the cursor is older than 90
+    days, the answer is 410 and the phone reads everything again.
   - Members change a shared project's priority and its tasks; only its owner
     renames or deletes it. Subtasks and assignees pass the web's checks: a parent
     that isn't a subtask itself, an assignee from the task's project. A change AI
@@ -443,6 +443,23 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     named "via AI Multi for Android", but not in Activity, so a first upload of
     hundreds of items doesn't flood it.
   - Rate limits per person: 120 requests in 10 minutes and 1,000 a day.
+- **Files on tasks and notes** (#748) reach a phone as they reach a browser: see
+  "Attachments" below. The contract is #748's.
+  - An app that names `"attachments"` in `knows` gets each task's and note's
+    `attachments`: ID, name, type, size, SHA-256, and the preview in base64. The
+    phone only reads them there. Each answer also has `files`, the files' version
+    for this phone, which says when to check in.
+  - The phone attaches (`POST /api/mobile/attachments`), deletes (`DELETE
+    /api/mobile/attachments/{id}`), checks in (`POST
+    /api/mobile/attachments/device`) and asks which files only it has (`GET`, the
+    same address, before it's disconnected) as a browser does, with its token in
+    place of the session. Who gets a file, the types and sizes, the room in R2, the
+    rate limits and the answers are the same. Attaching and deleting need a token
+    that may make changes. The files go straight between the phone and R2.
+  - A note or task made on the phone syncs first, then its files are attached.
+    One that comes back as a new item (#750) has none.
+  - The items answered with `conflict` come without previews once they take as much
+    as a page, so that an answer always fits in what Vercel sends (4.5 MB).
 - **Push messages** (#689): after a change, the phones of the people it
   concerns hear that something changed, through Firebase Cloud Messaging, and
   sync. The contract is the app's (its `ARCHITECTURE.md`, "Push messages").
@@ -461,7 +478,8 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     whose item changed even when nobody else sees it, and a unit test checks
     that every route that changes what phones sync calls it. A change phones
     don't sync, such as a comment, sends a message too; that sync finds
-    nothing.
+    nothing. News of attached files, such as one that waits or that someone
+    needs, goes only to phones that keep files (`phones: "that keep files"`).
   - The message is data only, the same every time: `{"type": "changed"}`,
     collapse key `changed`, never a notification or what changed. A phone
     told in the last 30 seconds (`PHONE_PUSH_WINDOW_MS`) gets one more at
@@ -547,9 +565,11 @@ passes it on.
    link to upload it straight to the R2 bucket, signed for that one file and a
    few minutes, so the bytes never pass through Vercel.
 2. **Arriving.** Every other device downloads it the same way, and keeps it only
-   if its SHA-256 matches: within seconds where AI Multi is open and the project
-   is shared (see "Live updates" below), otherwise the next time AI Multi is
-   opened there. A phone leaves videos for Wi-Fi, or for a tap.
+   if its SHA-256 matches. Where AI Multi is open, that's within seconds when the
+   project is shared or the file comes from the person's own phone (see "Live
+   updates" below). Otherwise it's the next time AI Multi is opened there. The
+   Android app hears of it by push message. A phone leaves videos for Wi-Fi, or
+   for a tap.
 3. **Leaving the cloud.** A file is deleted from R2 as soon as every device has
    it. After 7 days it goes anyway: the daily cleanup deletes it, and a lifecycle
    rule on the bucket ([how to add it](docs/aws-s3-storage.md#attached-files-on-their-way))
@@ -572,8 +592,11 @@ Logging out deletes its files, and warns first when some are nowhere else yet. A
 session that ends by itself leaves them there for when its person logs in again.
 Browsers can clear a site's storage on their own (Safari does after 7 days of
 browsing without a visit, unless AI Multi is installed), so a device says each
-time which files it really has, and one it lost comes again when it's opened. The
-Android app doesn't keep attachments yet.
+time which files it really has, and one it lost comes again when it's opened. A
+phone with the Android app is one too (#748), with the app's connection
+(`McpGrant`) in place of a session, from its first check-in until it's
+disconnected. A version of the app that keeps no files never checks in, so nothing
+waits for its phone.
 
 **The check-in,** `POST /api/attachments/device`, is all a device asks to keep its
 files right: it says which files it has and what it sent, wants, removed or
@@ -581,7 +604,9 @@ couldn't use, and is told what to download, send and delete (`CheckIn` and
 `CheckInAnswer` in `src/lib/attachments/core.ts`). Every step can be repeated, so a
 lost answer or a closed tab is made good by the next check-in. A browser checks in
 when the files' version, which comes with the sidebar's counts, isn't the one its
-last check-in answered, so a page with nothing new asks nothing.
+last check-in answered, so a page with nothing new asks nothing. A phone does the
+same with the version its sync brings, through the app's own routes
+(`/api/mobile/attachments`), and `src/lib/attachments/api.ts` answers both.
 
 **Limits:** the project chat's types and sizes (videos up to 100 MB, other files
 up to 10 MB), and 20 files on a note or task. What waits in R2 counts toward the
@@ -595,8 +620,9 @@ parts: `src/lib/attachments/items.ts` lists what a new kind of item needs, and
 `<Attachments>` (`src/components/attachments/attachments.tsx`) brings the rest.
 
 Without a bucket, as in development and the e2e tests, files wait in a temporary
-folder that the app serves itself. On a Vercel preview with its own database they
-have nowhere to wait, so they stay on the device that added them.
+folder that the app serves itself, through links signed for one file, like the
+bucket's. On a Vercel preview with its own database they have nowhere to wait, so
+they stay on the device that added them.
 
 ## Project chat attachment storage
 
@@ -1043,6 +1069,8 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
   expire, expired refresh tokens, apps disconnected more than 30 days ago, and
   app registrations older than 30 days that no connection uses (see "AI apps
   over MCP" above);
+- what's known of the files on phones whose sign-in ran out, which aren't devices
+  any more (see "Attachments" above);
 - stored calendar feeds that no link points to any more (see "Calendar feeds"
   below; replacing or turning off a link normally deletes its feed at once);
 - the Android app's records of what changed, in the project chats too, after 91

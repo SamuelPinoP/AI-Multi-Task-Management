@@ -291,6 +291,8 @@ model McpGrant {
   authorizationCodes McpAuthorizationCode[]
   /// Where the Android app's push messages go (#689), while it's connected.
   phonePush          PhonePush?
+  /// The phone it's connected on, once that keeps attached files (#748).
+  device             Device?
 
   // One grant per app and account. Revoked ones stay, so the app can be connected again.
   @@unique([userId, clientId], where: raw("\"revokedAt\" IS NULL"))
@@ -1031,12 +1033,15 @@ model ProjectChatAttachmentUpload {
 model Device {
   id        String   @id @default(cuid())
   userId    String
-  /// The browser's sign-in: logging out takes the device with it, and what it had.
+  /// A browser's sign-in: logging out takes the device with it, and what it had.
   sessionId String?  @unique
+  /// A phone's: the Android app's connection (#748). Disconnecting it does the same.
+  grantId   String?  @unique
   createdAt DateTime @default(now())
 
   user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   session Session?         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  grant   McpGrant?        @relation(fields: [grantId], references: [id], onDelete: Cascade)
   copies  AttachmentCopy[]
   sending WaitingFile[]
 
@@ -1146,7 +1151,8 @@ model SyncRecord {
   id        BigInt   @id @default(autoincrement())
   /// "project", "label", "task", "note" or "event"; "access" when the access of `userId` to project `itemId` changed.
   /// Read only for an app that knows them (#742): "subtask"; "assignee", a task that lost its own; and "members", when
-  /// the people in project `itemId`, or a name among them, changed.
+  /// the people in project `itemId`, or a name among them, changed. So are "note_files", "task_files" and
+  /// "subtask_files" (#748): files were deleted from the item.
   kind      String
   itemId    String
   /// The person it concerns: the item's owner, or whose access changed.

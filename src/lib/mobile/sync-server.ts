@@ -3,6 +3,7 @@
 // route (src/app/api/mobile/sync/route.ts) checks the token, the rate limits and the request's shape first.
 import "server-only";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { attachmentsFor, phoneFilesVersion } from "@/lib/attachments/reads";
 import { calendarFeedUserIds } from "@/lib/calendar-feed-store";
 import { LABELS_PER_OWNER_MAX, labelNameKey, nextLabelColor } from "@/lib/labels";
 import { dropLabelsOutsideScope, labelScopeFor } from "@/lib/labels-server";
@@ -49,6 +50,7 @@ import {
   trashedAt,
   versionOf,
   withoutAssignee,
+  withoutPreviews,
   type Fields,
   type Knows,
   type ParsedChange,
@@ -121,6 +123,8 @@ const NOTE_SELECT = {
   userId: true,
   projectId: true,
 } satisfies Prisma.NoteSelect;
+/** A task's or a note's files, for apps that know them (#748). */
+const ATTACHMENT_SELECT = { id: true, name: true, type: true, size: true, checksum: true, previewType: true, preview: true } satisfies Prisma.AttachmentSelect;
 const EVENT_SELECT = {
   id: true,
   title: true,
@@ -141,8 +145,9 @@ const EVENT_SELECT = {
 
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof PROJECT_SELECT }> & { members?: SyncMember[] };
 type LabelRow = Prisma.LabelGetPayload<{ select: typeof LABEL_SELECT }>;
-type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }>;
-type NoteRow = Prisma.NoteGetPayload<{ select: typeof NOTE_SELECT }>;
+type Files = { attachments?: Prisma.AttachmentGetPayload<{ select: typeof ATTACHMENT_SELECT }>[] };
+type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }> & Files;
+type NoteRow = Prisma.NoteGetPayload<{ select: typeof NOTE_SELECT }> & Files;
 type EventRow = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
 type Rows = { project: ProjectRow; label: LabelRow; task: TaskRow; note: NoteRow; event: EventRow };
 type AnyRow = Rows[SyncKind];
@@ -150,14 +155,15 @@ type AnyRow = Rows[SyncKind];
 /** Whom the request is for, the projects they can open (their own and those they're a member of), and what their app knows. */
 type View = { userId: string; projects: Set<string>; knows: Knows };
 
-async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly string[], knows: Knows): Promise<Map<string, Rows[K]>> {
+async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly string[], { userId, knows }: View): Promise<Map<string, Rows[K]>> {
   if (!ids.length) return new Map();
   const where = { id: { in: [...new Set(ids)] } };
+  const files = knows.attachments ? { attachments: { ...attachmentsFor(userId), select: ATTACHMENT_SELECT } } : {};
   let rows: AnyRow[];
   if (kind === "project") rows = await db.project.findMany({ where, select: { ...PROJECT_SELECT, ...(knows.assignees ? { members: MEMBERS_SELECT } : {}) } });
   else if (kind === "label") rows = await db.label.findMany({ where, select: LABEL_SELECT });
-  else if (kind === "task") rows = await db.task.findMany({ where, select: TASK_SELECT });
-  else if (kind === "note") rows = await db.note.findMany({ where, select: NOTE_SELECT });
+  else if (kind === "task") rows = await db.task.findMany({ where, select: { ...TASK_SELECT, ...files } });
+  else if (kind === "note") rows = await db.note.findMany({ where, select: { ...NOTE_SELECT, ...files } });
   else rows = await db.event.findMany({ where, select: EVENT_SELECT });
   return new Map(rows.map((row) => [row.id, row as Rows[K]]));
 }
@@ -167,7 +173,7 @@ function fieldsOf(kind: SyncKind, row: AnyRow, knows: Knows): Fields {
   if (kind === "project") return projectFields(row as ProjectRow, knows.assignees ? ((row as ProjectRow).members ?? []) : undefined);
   if (kind === "label") return labelFields(row as LabelRow);
   if (kind === "task") return taskFields(row as TaskRow, (row as TaskRow).labels.map((label) => label.labelId), knows);
-  if (kind === "note") return noteFields(row as NoteRow);
+  if (kind === "note") return noteFields(row as NoteRow, knows);
   return eventFields(row as EventRow);
 }
 
@@ -219,6 +225,8 @@ class ChangeWriter {
   private labels: Map<string, LabelRow> | null = null;
   /** Whether the app knows more than the first versions, which get the answers they always got. */
   private readonly knowsMore: boolean;
+  /** The bytes of the items answered with `conflict` so far. */
+  private conflictBytes = 0;
 
   constructor(
     private readonly db: Db,
@@ -228,7 +236,7 @@ class ChangeWriter {
     count: number,
   ) {
     this.results = new Array<SyncResult>(count);
-    this.knowsMore = view.knows.subtasks || view.knows.assignees;
+    this.knowsMore = Object.values(view.knows).some(Boolean);
   }
 
   async apply(parsed: readonly ParsedChange[]) {
@@ -267,6 +275,15 @@ class ChangeWriter {
 
   private answer(entry: Pending, status: SyncStatus, extra: Partial<SyncResult> = {}) {
     this.results[entry.index] = { kind: entry.change.kind, id: entry.change.id, status, ...extra };
+  }
+
+  /**
+   * Answers a change to an item that has another version, which comes with it. Once these take as much as a page, their
+   * files come without previews: an answer over 4.5 MB never leaves Vercel, and the phone would send the same request forever.
+   */
+  private conflict(entry: Pending, item: SyncItem) {
+    this.conflictBytes += itemSize(item);
+    this.answer(entry, "conflict", { item: this.conflictBytes > SYNC_PAGE_BYTES ? withoutPreviews(item) : item });
   }
 
   private savedAs(entry: Pending, row: AnyRow) {
@@ -311,7 +328,7 @@ class ChangeWriter {
         continue;
       }
       const item = itemOf(kind, change.id, row, this.view);
-      if (change.version !== item.version) this.answer(entry, "conflict", { item });
+      if (change.version !== item.version) this.conflict(entry, item);
       else updates.push({ entry: { ...entry, had: entry.had ?? row }, row });
     }
     return { creates, updates };
@@ -337,15 +354,15 @@ class ChangeWriter {
   /** Answers a change whose write found the item changed (or made) by someone else meanwhile. */
   private async lost(entry: Pending) {
     const { kind, id } = entry.change;
-    const row = (await loadRows(this.db, kind, [id], this.view.knows)).get(id);
-    if (row && canSee(kind, row, this.view)) this.answer(entry, "conflict", { item: itemOf(kind, id, row, this.view) });
+    const row = (await loadRows(this.db, kind, [id], this.view)).get(id);
+    if (row && canSee(kind, row, this.view)) this.conflict(entry, itemOf(kind, id, row, this.view));
     else if (row && entry.change.version === null) this.answer(entry, "refused", { reason: UNREADABLE });
     else this.answer(entry, "gone");
   }
 
   /** Answers the changes that were saved, from their rows as they are now. */
   private async reread(kind: SyncKind, entries: readonly Pending[]) {
-    const rows = await loadRows(this.db, kind, entries.map((entry) => entry.change.id), this.view.knows);
+    const rows = await loadRows(this.db, kind, entries.map((entry) => entry.change.id), this.view);
     for (const entry of entries) {
       const row = rows.get(entry.change.id);
       if (row) this.savedAs(entry, row);
@@ -357,7 +374,7 @@ class ChangeWriter {
 
   private async projects(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id), this.view.knows);
+    const rows = await loadRows(this.db, "project", pending.map((entry) => entry.change.id), this.view);
     const { creates, updates } = await this.sort("project", pending, rows, false);
 
     const made: { entry: Pending; data: Prisma.ProjectCreateManyInput }[] = [];
@@ -464,7 +481,7 @@ class ChangeWriter {
   private async labelChanges(pending: readonly Pending[]) {
     const labels = await this.visibleLabels();
     const ids = pending.map((entry) => entry.change.id);
-    const others = await loadRows(this.db, "label", ids.filter((id) => !labels.has(id)), this.view.knows);
+    const others = await loadRows(this.db, "label", ids.filter((id) => !labels.has(id)), this.view);
     const rows = new Map<string, LabelRow>(ids.flatMap((id) => {
       const row = labels.get(id) ?? others.get(id);
       return row ? [[id, row] as const] : [];
@@ -580,7 +597,7 @@ class ChangeWriter {
 
   private async tasks(pending: readonly Pending[]) {
     const { knows } = this.view;
-    const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id), knows);
+    const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id), this.view);
     // The parent a change's task has, or is to go under.
     const parentOf = ({ change }: Pending) => {
       const row = rows.get(change.id);
@@ -591,8 +608,8 @@ class ChangeWriter {
     if (!subtasks.length) return;
     // Subtasks follow, whatever the order the phone sent them in: a new one needs its parent, which can be new too, and
     // the project its parent is in by now.
-    const parents = await loadRows(this.db, "task", subtasks.map((entry) => parentOf(entry)!), knows);
-    const after = await loadRows(this.db, "task", subtasks.map((entry) => entry.change.id), knows);
+    const parents = await loadRows(this.db, "task", subtasks.map((entry) => parentOf(entry)!), this.view);
+    const after = await loadRows(this.db, "task", subtasks.map((entry) => entry.change.id), this.view);
     await this.saveTasks(subtasks.map((entry) => this.afterMove(entry, rows.get(entry.change.id), after.get(entry.change.id))), after, parents);
   }
 
@@ -780,7 +797,7 @@ class ChangeWriter {
 
   private async notes(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id), this.view.knows);
+    const rows = await loadRows(this.db, "note", pending.map((entry) => entry.change.id), this.view);
     const { creates, updates } = await this.sort("note", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.NoteCreateManyInput }[] = [];
@@ -814,7 +831,7 @@ class ChangeWriter {
 
   private async events(pending: readonly Pending[]) {
     const { userId } = this.view;
-    const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id), this.view.knows);
+    const rows = await loadRows(this.db, "event", pending.map((entry) => entry.change.id), this.view);
     const { creates, updates } = await this.sort("event", pending, rows, true);
 
     const made: { entry: Pending; data: Prisma.EventCreateManyInput }[] = [];
@@ -890,11 +907,13 @@ type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
 const inTurn = (a: SyncItem, b: SyncItem) =>
   SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind) || Number(Boolean(a.fields?.parentId)) - Number(Boolean(b.fields?.parentId));
 
-/** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742) too, if it does. */
+/** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742, #748) too, if it does. */
 function recordKinds(knows: Knows): Map<string, SyncKind> {
   const kinds = new Map<string, SyncKind>(SYNC_KINDS.map((kind) => [kind, kind]));
   if (knows.subtasks) kinds.set("subtask", "task");
   if (knows.assignees) kinds.set("assignee", "task").set("members", "project");
+  if (knows.attachments) kinds.set("task_files", "task").set("note_files", "note");
+  if (knows.attachments && knows.subtasks) kinds.set("subtask_files", "task");
   return kinds;
 }
 
@@ -948,7 +967,7 @@ async function readPage(db: Db, view: View, cursor: SyncCursor, saved: Map<strin
   );
 
   const loaded = await Promise.all(
-    SYNC_KINDS.map((kind) => loadRows(db, kind, entries.filter((entry) => entry.value.kind === kind).map((entry) => entry.value.id), knows)),
+    SYNC_KINDS.map((kind) => loadRows(db, kind, entries.filter((entry) => entry.value.kind === kind).map((entry) => entry.value.id), view)),
   );
   const rows = new Map(SYNC_KINDS.map((kind, index) => [kind, loaded[index] as Map<string, AnyRow>]));
 
@@ -1068,6 +1087,8 @@ export async function runSync({
   if (request.changes.length) await writer.apply(request.changes);
   const push = await keepPushAddress(db, caller.grantId, request.push);
 
+  // Read before the items: of a file attached meanwhile, the phone hears with the next sync.
+  const files = request.knows.attachments ? { files: await phoneFilesVersion(userId, caller.grantId) } : {};
   const page = untold ? { items: await tasksWithoutAssignees(db, view), last: null, more: true } : await readPage(db, view, from, writer.saved);
   const cursorAfter = untold ? from : nextCursor(from, page.last, page.more, now.getTime(), accessTimes);
   return {
@@ -1081,6 +1102,7 @@ export async function runSync({
       more: page.more,
       push,
       ...knowsToo(request.knows),
+      ...files,
     },
     feeds: { userIds: [...writer.feeds.userIds], projectIds: [...writer.feeds.projectIds] },
     live: { userIds: [...writer.live.userIds], projectIds: [...writer.live.projectIds] },

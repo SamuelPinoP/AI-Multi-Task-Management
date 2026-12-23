@@ -6,7 +6,7 @@ import "server-only";
 // record. The rules are in mailbox-core.ts, and the bucket is in waiting-files.ts.
 import type { Prisma } from "@prisma/client";
 import type { CheckIn, CheckInAnswer, SendLink } from "@/lib/attachments/core";
-import { itemOf, ON_ITEM, visibleAttachmentsSql, visibleAttachmentWhere } from "@/lib/attachments/items";
+import { itemOf, ON_ITEM, visibleAttachmentWhere } from "@/lib/attachments/items";
 import {
   isStillNeeded,
   NO_ROOM_AGAIN_SECONDS,
@@ -18,6 +18,7 @@ import {
   WAITING_CLEANUP_MS,
   WAITING_DAYS,
 } from "@/lib/attachments/mailbox-core";
+import { deviceFilesVersion } from "@/lib/attachments/reads";
 import { waitingFileKey, waitingFileStore } from "@/lib/attachments/waiting-files";
 import { currentSessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -28,46 +29,62 @@ import type { LiveScope } from "@/lib/realtime-core";
 const GET_MAX = 20;
 const SEND_MAX = 5;
 
-/** A device that keeps files: a browser, for as long as it's signed in. */
-export type Device = { id: string; userId: string; sessionId: string | null };
+/**
+ * A device that keeps files, for as long as it's signed in: a browser, or a phone with the Android app (#748). `signIn` is
+ * the ID of its session, or of its connection.
+ */
+export type Device = { id: string; userId: string; signIn: string };
+
+/** A device's sign-in, for any query that brings devices: `signInOf` reads it. */
+const SIGN_IN = { sessionId: true, grantId: true } as const;
+const signInOf = (device: { sessionId: string | null; grantId: string | null }) => device.sessionId ?? device.grantId;
 
 /** An attachment's file, with what says who still needs it: the item it's on, and the sign-ins that have it or had it removed. */
 type FileInUse = { item: SharedItem; served: (string | null)[] };
+
+/** The device a sign-in is, made the first time it's asked for. */
+async function deviceOf(userId: string, signIn: { sessionId: string } | { grantId: string }, known: { id: string } | null): Promise<Device | null> {
+  let device = known;
+  if (!device) {
+    // Two requests at once make one.
+    await prisma.device.createMany({ data: [{ userId, ...signIn }], skipDuplicates: true });
+    device = await prisma.device.findUnique({ where: signIn, select: { id: true } });
+  }
+  return device && { id: device.id, userId, signIn: "sessionId" in signIn ? signIn.sessionId : signIn.grantId };
+}
 
 /** This browser, as a device that keeps files: it's one for as long as it's signed in. Null without a session. */
 export async function thisDevice(userId: string): Promise<Device | null> {
   const token = await currentSessionToken();
   const session = token ? await prisma.session.findFirst({ where: { token, userId }, select: { id: true, device: { select: { id: true } } } }) : null;
-  if (!session) return null;
-  if (session.device) return { id: session.device.id, userId, sessionId: session.id };
-  // Two requests at once make one.
-  await prisma.device.createMany({ data: [{ userId, sessionId: session.id }], skipDuplicates: true });
-  const device = await prisma.device.findUnique({ where: { sessionId: session.id }, select: { id: true } });
-  return device && { id: device.id, userId, sessionId: session.id };
+  return session && deviceOf(userId, { sessionId: session.id }, session.device);
 }
 
 /**
- * A short string that changes whenever this browser may have something to do: a file was attached, sent, asked for or
- * deleted, or its person can see others than before. It also changes with the sign-in, since a new one has said nothing
- * yet. Empty when there's nothing at all. The pages bring it with the sidebar's counts (src/lib/workspace-nav.ts), and a
- * browser checks in when it isn't the one its last check-in answered.
+ * The phone the Android app is connected on (#748), as a device that keeps files: it's one from its first check-in until
+ * it's disconnected. A version of the app that doesn't know files never checks in, so nothing waits for it.
  */
-export async function filesVersion(userId: string): Promise<string> {
-  const token = await currentSessionToken();
-  const [row] = await prisma.$queryRaw<Array<{ files: string | null; device: string | null }>>`
-    SELECT
-      (SELECT md5(string_agg("id" || extract(epoch FROM "changedAt"), ',' ORDER BY "id")) FROM (${visibleAttachmentsSql(userId)}) AS theirs) AS "files",
-      (SELECT d."id" FROM "Device" d JOIN "Session" s ON s."id" = d."sessionId" WHERE s."token" = ${token}) AS "device"`;
-  return row?.files || row?.device ? `${row.device ?? ""}.${row.files ?? ""}` : "";
+export async function phoneDevice({ userId, grantId }: { userId: string; grantId: string }): Promise<Device | null> {
+  return deviceOf(userId, { grantId }, await prisma.device.findUnique({ where: { grantId }, select: { id: true } }));
+}
+
+/** Where these people are signed in now: on every browser, and on every phone that keeps files and can still ask for them. */
+async function signInsOf(people: string[], now: Date) {
+  const theirs = { userId: { in: people } };
+  const [browsers, phones] = await Promise.all([
+    prisma.session.findMany({ where: { ...theirs, expiresAt: { gt: now } }, select: { id: true, userId: true } }),
+    prisma.mcpGrant.findMany({
+      where: { ...theirs, device: { isNot: null }, revokedAt: null, refreshTokens: { some: { expiresAt: { gt: now } } } },
+      select: { id: true, userId: true },
+    }),
+  ]);
+  return [...browsers, ...phones];
 }
 
 /** Those of these files that a device still needs: one where someone who gets the item's files is signed in, without the file. */
 export async function stillNeeded<File extends FileInUse>(files: File[]): Promise<File[]> {
   const people = files.map((file) => peopleWhoGet(file.item));
-  const signIns = await prisma.session.findMany({
-    where: { userId: { in: [...new Set(people.flat())] }, expiresAt: { gt: new Date() } },
-    select: { id: true, userId: true },
-  });
+  const signIns = await signInsOf([...new Set(people.flat())], new Date());
   return files.filter((file, index) => isStillNeeded(people[index], signIns, file.served));
 }
 
@@ -85,10 +102,10 @@ export async function takeOut(keys: string[]) {
 async function takeOutDelivered(where: Prisma.WaitingFileWhereInput) {
   const stored = await prisma.waitingFile.findMany({
     where: { ...where, storedAt: { not: null } },
-    select: { key: true, attachment: { select: { ...ON_ITEM, copies: { select: { device: { select: { sessionId: true } } } } } } },
+    select: { key: true, attachment: { select: { ...ON_ITEM, copies: { select: { device: { select: SIGN_IN } } } } } },
   });
   const files = stored.flatMap(({ key, attachment }) =>
-    attachment ? [{ key, item: itemOf(attachment), served: attachment.copies.map((copy) => copy.device.sessionId) }] : [],
+    attachment ? [{ key, item: itemOf(attachment), served: attachment.copies.map((copy) => signInOf(copy.device)) }] : [],
   );
   if (!files.length) return 0;
   const needed = new Set((await stillNeeded(files)).map((file) => file.key));
@@ -264,12 +281,12 @@ async function filesToSend(device: Device, now: Date) {
       askedById: true,
       waiting: { select: { deviceId: true, sendBy: true } },
       ...ON_ITEM,
-      copies: { select: { deviceId: true, removedAt: true, device: { select: { userId: true, sessionId: true } } } },
+      copies: { select: { deviceId: true, removedAt: true, device: { select: { userId: true, ...SIGN_IN } } } },
     },
   });
   if (!rows.length) return { send: [], noRoom: [], delays: [] };
 
-  const asked = rows.map((file) => ({ ...file, item: itemOf(file), served: file.copies.map((copy) => copy.device.sessionId) }));
+  const asked = rows.map((file) => ({ ...file, item: itemOf(file), served: file.copies.map((copy) => signInOf(copy.device)) }));
   const needed = await stillNeeded(asked);
   const forNobody = asked.filter((file) => !needed.includes(file)).map((file) => file.id);
   if (forNobody.length) await prisma.attachment.updateMany({ where: { id: { in: forNobody } }, data: { askedAt: null, askedById: null } });
@@ -290,7 +307,7 @@ async function filesToSend(device: Device, now: Date) {
 
 /**
  * A device says what it keeps and what it did, and gets everything it has to do (`CheckInAnswer`). `tell` is whose open
- * pages have something to do now. Every step can be repeated: a check-in whose answer got lost is made good by the next.
+ * pages and phones have something to do now. Every step can be repeated: a check-in whose answer got lost is made good by the next.
  */
 export async function checkIn(device: Device, said: CheckIn, now = new Date()): Promise<{ answer: CheckInAnswer; tell: LiveScope[] }> {
   const { visible, drop, gained } = await recordHeld(device, said);
@@ -305,12 +322,12 @@ export async function checkIn(device: Device, said: CheckIn, now = new Date()): 
   if (gained.length || removed.length) await takeOutDelivered({ attachmentId: { in: [...gained, ...removed] } });
 
   // Read before what there is to do, so anything that comes up meanwhile makes it another.
-  const version = await filesVersion(device.userId);
+  const version = await deviceFilesVersion(device);
   const [get, { send, noRoom, delays }] = await Promise.all([filesToGet(device, wanted, now), filesToSend(device, now)]);
   return { answer: { version, get, send, noRoom, drop, gone, last, again: soonest(delays) }, tell: [...sentTo, ...tell] };
 }
 
-/** The files no other device has, and the cloud doesn't either: logging out of this one loses them for everyone. */
+/** The files no other device has, and the cloud doesn't either: signing out of this one loses them for everyone. */
 export async function onlyOnDevice(device: Device) {
   return prisma.attachment.findMany({
     where: {
