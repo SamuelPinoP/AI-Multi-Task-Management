@@ -712,11 +712,11 @@ run Playwright against the build in UTC, like CI.
 The first job applies all migrations to an empty PostgreSQL database, fails if
 `prisma/schema.prisma` and the migrations disagree, then runs lint (no warnings
 allowed), typecheck, unit and storage tests, `npm audit` for high or critical
-advisories in production dependencies, and a build. Then two jobs split the
-Playwright tests between them (shards), each on its own runner against the
-production build with the server in UTC, on a desktop browser and a phone-sized
-one. A last job, the required `Playwright (server in UTC)` check, merges their
-reports and passes only when both shards did.
+advisories in production dependencies, and a build. At the same time, six jobs
+split the Playwright tests between them (shards), each on its own runner against
+the production build with the server in UTC, on a desktop browser and a
+phone-sized one. The required `Playwright (server in UTC)` check passes only
+when every shard did, and a last job merges their reports.
 
 Every CI run records a video, a trace and screenshots of each Playwright test
 and keeps the merged HTML report as a run artifact for 14 days; the run summary

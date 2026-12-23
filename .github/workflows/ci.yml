@@ -5,8 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to a pull request replaces its run. On main every merge keeps its own run to the
+# end, so each commit that went live was tested.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -62,21 +64,19 @@ jobs:
       - name: Fail if a function packs the docs, tests or CI files
         run: node scripts/check-function-traces.mjs
 
-  # Two runners split the suite, two tests at once on each (#596). From the shards' start, the
-  # check took 10.8 to 14.4 minutes in the runs measured for #596; one runner took 15.6 to 25.8
-  # (#582). The 45-minute limit stays: 30 minutes once cancelled passing runs as they uploaded
-  # their report (#580).
+  # Six runners split the suite, two tests at once on each, and start with the job above instead
+  # of waiting for it (#758). Six, because the free plan runs 20 jobs at once and a push starts
+  # about 10 (this workflow's 7, Visual regression and CodeQL's 2): two pushes at a time fit. The
+  # 45-minute limit stays: 30 minutes once cancelled passing runs as they uploaded their report (#580).
   e2e:
-    name: Playwright shard ${{ matrix.shardIndex }} of ${{ matrix.shardTotal }}
-    needs: checks
+    name: Playwright shard ${{ matrix.shard }} of ${{ strategy.job-total }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
-      # Both shards run to the end when one fails, so the merged report shows every test.
+      # Every shard runs to the end when one fails, so the merged report shows every test.
       fail-fast: false
       matrix:
-        shardIndex: [1, 2]
-        shardTotal: [2]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       TZ: UTC
       # Test the production build: faster and steadier than a cold dev server.
@@ -101,17 +101,21 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
-      - run: npx playwright install --with-deps chromium
-      - run: npm run build
+      # At the same time: the browser waits on the network, the build on the processor.
+      - name: Install Chromium and build the app
+        run: |
+          npx playwright install --with-deps chromium > "$RUNNER_TEMP/chromium.log" 2>&1 &
+          npm run build
+          wait $! || { cat "$RUNNER_TEMP/chromium.log"; exit 1; }
       # The blob report holds each test's result, video, trace and screenshot, for the last job to merge.
-      - run: npm run test:e2e -- --shard=${{ matrix.shardIndex }}/${{ matrix.shardTotal }} --reporter=list,github,blob
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=list,github,blob
       # Videos and traces are compressed already, so the uploads store them as they are (faster), and
       # a re-run replaces its shard's artifacts instead of failing on their names.
       - name: Upload the blob report
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: playwright-blob-report-${{ github.run_number }}-shard-${{ matrix.shardIndex }}
+          name: playwright-blob-report-${{ github.run_number }}-shard-${{ matrix.shard }}
           path: blob-report/
           retention-days: 14
           compression-level: 0
@@ -120,18 +124,36 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: playwright-test-results-${{ github.run_number }}-shard-${{ matrix.shardIndex }}
+          name: playwright-test-results-${{ github.run_number }}-shard-${{ matrix.shard }}
           path: test-results/
           retention-days: 14
           compression-level: 0
           overwrite: true
 
   # The check the "Protect main" ruleset requires. It runs when a shard fails or is skipped too, since
-  # a skipped job counts as passing, and merges the shards' reports into one.
-  e2e-report:
+  # a skipped job counts as passing.
+  e2e-result:
     name: Playwright (server in UTC)
     needs: e2e
     if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every shard passed
+        env:
+          SHARDS: ${{ needs.e2e.result }}
+        run: |
+          if [ "$SHARDS" != success ]; then
+            echo "::error::The Playwright shards' result is \"$SHARDS\": see the shard jobs, and the Playwright report job's report."
+            exit 1
+          fi
+
+  # Merges the shards' reports into one. It has a job of its own because that takes about two
+  # minutes, which the required check above doesn't have to wait for (#758).
+  e2e-report:
+    name: Playwright report
+    needs: e2e
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -147,8 +169,8 @@ jobs:
           pattern: playwright-blob-report-${{ github.run_number }}-shard-*
           path: blob-reports
           merge-multiple: true
-      # merge-reports exits 1 when a test failed, which the last step reports: here only a report
-      # that wasn't made fails.
+      # merge-reports exits 1 when a test failed, which the required check reports: here only a
+      # report that wasn't made fails.
       - name: Merge them into one HTML report
         id: merge
         run: |
@@ -175,16 +197,7 @@ jobs:
           {
             echo "### Playwright report"
             echo ""
-            echo "[Download the report with videos and traces](${{ steps.report.outputs.artifact-url }}) (kept 14 days): both shards in one."
+            echo "[Download the report with videos and traces](${{ steps.report.outputs.artifact-url }}) (kept 14 days): every shard in one."
             echo "Open the zip with \`npx playwright show-report <zip>\` from the repository, or unzip it and open \`index.html\`."
             echo "Each test's \`trace.zip\` is also in the shards' \`playwright-test-results\` artifacts, to drop on https://trace.playwright.dev."
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Fail unless both shards passed
-        if: always()
-        env:
-          SHARDS: ${{ needs.e2e.result }}
-        run: |
-          if [ "$SHARDS" != success ]; then
-            echo "::error::The Playwright shards' result is \"$SHARDS\": see the shard jobs, and the report if it was made."
-            exit 1
-          fi

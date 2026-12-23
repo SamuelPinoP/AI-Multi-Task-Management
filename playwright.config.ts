@@ -43,8 +43,10 @@ export default defineConfig({
   // run summary counts it, so it gets fixed rather than hidden (#466).
   // Locally, a failure fails at once.
   retries: isCI ? 1 : 0,
+  // A test.only left in by accident would skip every other test and still pass (#758).
+  forbidOnly: isCI,
   expect: { timeout: 10_000 },
-  // CI's Playwright check overrides these: each of its two shards writes a blob report
+  // CI's Playwright check overrides these: each of its shards writes a blob report
   // (--reporter=list,github,blob in ci.yml), and its last job merges them into one HTML report (#596).
   reporter: isCI
     ? [["list"], ["github"], ["html", { open: "never" }]]
