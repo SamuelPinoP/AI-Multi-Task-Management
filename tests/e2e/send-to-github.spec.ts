@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { activity, connectAccount, connectedProject, dueAgain, newProject, panel, pullRequests, setIssueSync, status, sync } from "./github-projects";
+import { activity, connectAccount, connectedProject, dueAgain, expectOpensOnGithub, newProject, panel, pullRequests, setIssueSync, status, sync } from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, middayTimeZone, queryDatabase, signUpAndLogIn } from "./helpers";
 
 // #490: "Send to GitHub" in a task's menu opens an issue from the task, in the repository its project is connected to, and
@@ -92,11 +92,7 @@ test("a task's menu opens an issue that says what the task says, and links the t
   await expect(row.getByRole("link")).toHaveAccessibleName("Dark mode #2 (open issue, opens GitHub in a new tab)");
   await expect(row).toContainText("ai-multi-e2e[bot] · updated today at");
   await expectAccessible(page, "a task that was sent");
-  // The page itself is GitHub's, which no test asks for.
-  await context.route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>The issue</title>" }));
-  const [opened] = await Promise.all([context.waitForEvent("page"), toast.getByRole("button", { name: "Open in GitHub" }).click()]);
-  expect(opened.url()).toBe(`https://github.com/${github.full("plans")}/issues/2`);
-  await opened.close();
+  await expectOpensOnGithub(context, toast.getByRole("button", { name: "Open in GitHub" }), `https://github.com/${github.full("plans")}/issues/2`);
 
   // The issue has the task's Markdown and its link, and of its labels the one GitHub has. GitHub would make the other.
   const { repositories, requests, installationTokens } = await github.state();

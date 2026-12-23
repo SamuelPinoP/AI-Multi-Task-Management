@@ -6,6 +6,7 @@ import {
   connectAccount,
   connectedProject,
   dueAgain,
+  expectOpensOnGithub,
   newProject,
   panel,
   pullRequests,
@@ -290,9 +291,7 @@ test("what a task takes from its issue is changed on GitHub only, wherever someo
   await page.getByRole("button", { name: "Mark done: Too bright" }).click();
   const toast = page.getByRole("listitem").filter({ hasText: "on GitHub" });
   await expect(toast).toContainText(refusal);
-  const [github1] = await Promise.all([context.waitForEvent("page"), toast.getByRole("button", { name: "Edit in GitHub" }).click()]);
-  expect(github1.url()).toBe(`https://github.com/${github.full("plans")}/issues/1`);
-  await github1.close();
+  await expectOpensOnGithub(context, toast.getByRole("button", { name: "Edit in GitHub" }), `https://github.com/${github.full("plans")}/issues/1`);
   // On a phone, holding a task selects it, and gives the others their boxes.
   if (isMobile) await longPress(page.getByRole("button", { name: "Too bright", exact: true }));
   else await page.getByRole("checkbox", { name: "Select Too bright" }).click();

@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page, type Request } from "@playwright/test";
 import { loginToGithub } from "./github-app-stub";
 import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
@@ -93,6 +93,16 @@ export async function setIssueSync(page: Page, projectId: string, on: boolean) {
   const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
   expect(response.ok(), await response.text()).toBe(true);
   expect(await response.json()).toMatchObject({ syncIssues: on });
+}
+
+/** Clicks what opens `address` on GitHub in a new tab. The page there is GitHub's own, which no test asks for, so an empty one stands in. */
+export async function expectOpensOnGithub(context: BrowserContext, button: Locator, address: string) {
+  const pages = "https://github.com/**";
+  await context.route(pages, (route) => route.fulfill({ contentType: "text/html", body: "<title>GitHub</title>" }));
+  const [opened] = await Promise.all([context.waitForEvent("page"), button.click()]);
+  expect(opened.url()).toBe(address);
+  await opened.close();
+  await context.unroute(pages);
 }
 
 /** Gives someone the GitHub username they'd have after connecting GitHub (#487). */
