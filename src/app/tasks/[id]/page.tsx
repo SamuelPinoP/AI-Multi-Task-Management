@@ -4,7 +4,7 @@ import Link from "next/link";
 import { TaskPageView } from "@/components/tasks/task-page-view";
 import type { Task } from "@/components/tasks/types";
 import { estimateButtonFor } from "@/lib/ai/estimate-server";
-import { attachmentsFor } from "@/lib/attachments/server";
+import { attachmentsFor } from "@/lib/attachments/reads";
 import { requirePageUser } from "@/lib/auth";
 import { hasEstimate } from "@/lib/estimates";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";

@@ -32,15 +32,17 @@ export const SYNC_RECORD_DAYS = 90;
 const DAY_MS = 86_400_000;
 
 /**
- * What only newer versions of the app know (#742). An app names what it knows in every request (`knows`), and gets it:
- * "subtasks", as tasks with a `parentId`, and "assignees", a task's `assigneeId` and the `members` of a project. The
- * answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets exactly the answers from before
- * these existed, so installed versions keep working: a new field would change the version of every item it has.
+ * What only newer versions of the app know. An app names what it knows in every request (`knows`), and gets it:
+ * "subtasks" (#742), as tasks with a `parentId`; "assignees" (#742), a task's `assigneeId` and the `members` of a
+ * project; and "attachments" (#748), the files on a task or a note, and when the phone has something to do about them
+ * (`files` in the answer). The answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets
+ * exactly the answers from before these existed, so installed versions keep working: a new field would change the
+ * version of every item it has.
  */
-export const SYNC_FEATURES = ["subtasks", "assignees"] as const;
+export const SYNC_FEATURES = ["subtasks", "assignees", "attachments"] as const;
 export type SyncFeature = (typeof SYNC_FEATURES)[number];
 export type Knows = Readonly<Record<SyncFeature, boolean>>;
-export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false };
+export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false, attachments: false };
 
 const namesOf = (knows: Knows) => SYNC_FEATURES.filter((name) => knows[name]);
 
@@ -55,7 +57,12 @@ export function knowsToo(knows: Knows): { knows?: SyncFeature[] } {
 
 /** Someone a project's tasks can be assigned to, as the phone gets them: never with an email address. */
 export type SyncMember = { id: string; name: string };
-export type FieldValue = string | string[] | SyncMember[] | null;
+/**
+ * A file on a task or a note, as the phone gets it: what it is, and a small picture in base64 to show until the phone has
+ * the file. That comes when the phone checks in (src/lib/attachments/mailbox.ts).
+ */
+export type SyncAttachment = { id: string; name: string; type: string; size: number; checksum: string; previewType: string | null; preview: string | null };
+export type FieldValue = string | string[] | SyncMember[] | SyncAttachment[] | null;
 export type Fields = Record<string, FieldValue>;
 
 /** An item as the phone reads it. `fields` (and `version`) are null when it's gone for good, or the person can't see it any more. */
@@ -94,6 +101,8 @@ export type SyncAnswer = {
   push: boolean;
   /** What AI Multi knows of what the app named, for an app that named something: `knowsToo`. */
   knows?: SyncFeature[];
+  /** For an app that knows attachments: the phone checks in when this isn't the version its last check-in answered. */
+  files?: string;
 };
 
 // ---------------------------------------------------------------------------------------------------------
@@ -164,7 +173,7 @@ export function parseSyncRequest(body: unknown): { ok: true; request: SyncReques
 function parseKnows(value: unknown): Knows | null {
   if (value === undefined || value === null) return KNOWS_NOTHING;
   if (!Array.isArray(value) || value.some((name) => typeof name !== "string")) return null;
-  return { subtasks: value.includes("subtasks"), assignees: value.includes("assignees") };
+  return { subtasks: value.includes("subtasks"), assignees: value.includes("assignees"), attachments: value.includes("attachments") };
 }
 
 function parseChange(change: Record<string, unknown>, kind: string, id: string): ParsedChange {
@@ -378,6 +387,18 @@ export function projectFields(
   };
 }
 
+type AttachmentRow = Omit<SyncAttachment, "preview"> & { preview: Uint8Array | null };
+
+/** An item's files for an app that knows them, read-only, in the order they were added; no such field for one that doesn't. */
+function filesOf(row: { attachments?: readonly AttachmentRow[] }, knows: Knows): { attachments?: SyncAttachment[] } {
+  if (!knows.attachments) return {};
+  return {
+    attachments: (row.attachments ?? []).map(({ id, name, type, size, checksum, previewType, preview }) => {
+      return { id, name, type, size, checksum, previewType, preview: preview && Buffer.from(preview).toString("base64") };
+    }),
+  };
+}
+
 export function labelFields(row: { name: string; color: string; projectId: string | null; createdAt: Date }): Fields {
   return { name: text(row.name), color: text(row.color), projectId: row.projectId, createdAt: instant(row.createdAt) };
 }
@@ -394,6 +415,7 @@ export function taskFields(
     createdAt: Date;
     parentId?: string | null;
     assigneeId?: string | null;
+    attachments?: readonly AttachmentRow[];
   },
   labelIds: readonly string[],
   knows: Knows = KNOWS_NOTHING,
@@ -410,11 +432,15 @@ export function taskFields(
     createdAt: instant(row.createdAt),
     ...(knows.subtasks ? { parentId: row.parentId ?? null } : {}),
     ...(knows.assignees ? { assigneeId: row.assigneeId ?? null } : {}),
+    ...filesOf(row, knows),
   };
 }
 
-export function noteFields(row: { title: string; content: string | null; createdAt: Date }): Fields {
-  return { title: text(row.title), content: text(row.content), createdAt: instant(row.createdAt) };
+export function noteFields(
+  row: { title: string; content: string | null; createdAt: Date; attachments?: readonly AttachmentRow[] },
+  knows: Knows = KNOWS_NOTHING,
+): Fields {
+  return { title: text(row.title), content: text(row.content), createdAt: instant(row.createdAt), ...filesOf(row, knows) };
 }
 
 /**
@@ -477,7 +503,16 @@ export function itemSize(item: SyncItem) {
   return Buffer.byteLength(JSON.stringify(item));
 }
 
-/** A field's value as the phone holds it: text, null, or a set (compared in order), of members too. */
+/**
+ * The same item, its version too, without the pictures of its files (#748), for an answer that would get too big with
+ * them: twenty to an item, they can take 200 KB.
+ */
+export function withoutPreviews(item: SyncItem): SyncItem {
+  const files = item.fields?.attachments as SyncAttachment[] | undefined;
+  return files ? { ...item, fields: { ...item.fields, attachments: files.map((file) => ({ ...file, preview: null })) } } : item;
+}
+
+/** A field's value as the phone holds it: text, null, or a set (compared in order): of members too, and of files, which never change. */
 function comparable(value: unknown): unknown {
   if (Array.isArray(value)) return [...new Set(value.map((entry) => (isRecord(entry) ? JSON.stringify([entry.id, entry.name]) : String(entry))))].sort();
   if (value === undefined || value === null) return null;

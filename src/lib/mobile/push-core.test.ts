@@ -100,14 +100,15 @@ test("Firebase's answers: an address that won't work again is forgotten; anythin
   assert.deepEqual(readSendAnswer(500, "<html>"), { outcome: "failed", code: null });
 });
 
-// Every API route that changes what a phone syncs (projects, labels, tasks, notes, events and a project's members)
-// tells the people's phones: notifyLive, which names them, or the follow-ups of the shared write functions, which
-// call it. One listed here says why its change reaches no phone.
+// Every API route that changes what a phone syncs (projects, labels, tasks and notes with their files, events and a
+// project's members) tells the people's phones: notifyLive, which names them, or the follow-ups of the shared write
+// functions and the handlers for attached files (#748), which call it. One listed here says why its change reaches no phone.
 const NO_PHONE_PUSH: Record<string, string> = {
   "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from a goal, which phones don't sync",
 };
-const SYNCED_WRITES = /\b(?:prisma|tx)\.(?:task|taskLabel|event|project|projectMember|note|label)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
-const SYNCED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:task|event|note|project)-writes";/m;
+const SYNCED_WRITES = /\b(?:prisma|tx)\.(?:task|taskLabel|event|project|projectMember|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
+const SYNCED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|project)-writes|attachments\/(?:api|server|mailbox))";/m;
+const TELLS_PHONES = /\b(?:notifyLive|runFollowUps|attachedFile|deletedFile|checkedIn)\(/;
 
 test("every API route that changes what a phone syncs tells the people's phones (#689)", () => {
   const root = path.join(process.cwd(), "src/app/api");
@@ -117,7 +118,7 @@ test("every API route that changes what a phone syncs tells the people's phones 
     if (!route.endsWith("route.ts") || route in NO_PHONE_PUSH) continue;
     const source = readFileSync(path.join(root, file), "utf8");
     const writes = SYNCED_WRITES.test(source) || (SYNCED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
-    if (writes && !source.includes("notifyLive(") && !source.includes("runFollowUps(")) missing.push(route);
+    if (writes && !TELLS_PHONES.test(source)) missing.push(route);
   }
   assert.deepEqual(missing, [], "Call notifyLive with the people whose items changed, or runFollowUps with the write's follow-up, or list the route in NO_PHONE_PUSH with the reason.");
   for (const route of Object.keys(NO_PHONE_PUSH)) assert.ok(existsSync(path.join(root, route)), `${route} no longer exists`);

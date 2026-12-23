@@ -1,14 +1,11 @@
-import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { addTask, attachments, file, inCloud, kept, letAWeekPass, listen, openTask, pick } from "./attached-files";
 import { continueAsGuest, logIn, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
-import { realtimeStubPort } from "./realtime-stub";
 
 // Files attached to notes and tasks (#743). Each device is a browser of its own, with its own storage, so what one has
 // another gets only through the cloud. Here that's a folder the app serves in place of the R2 bucket
 // (src/lib/attachments/waiting-files.ts), and the live-updates Worker's stand-in (tests/e2e/realtime-stub.ts) says when
 // there's something new.
-
-const fixture = (name: string) => path.join(process.cwd(), "tests", "fixtures", name);
 
 /** The browsers a test opens besides its own, closed after it. */
 const others: BrowserContext[] = [];
@@ -17,7 +14,7 @@ test.afterEach(async () => {
 });
 
 /**
- * For a page that waits for a file and that no live update may tell: its person's own devices get none on their own (#744),
+ * For a page that waits for a file and that no live update may tell: a person's browsers don't hear of what their others do,
  * and a page that has just opened may not be connected yet. It looks again by itself after 10 seconds, then 20 more.
  */
 const LOOKING_AGAIN = { timeout: 40_000 };
@@ -37,14 +34,6 @@ async function anotherDevice(browser: Browser, { email, password }: Person) {
   await logIn(page, email, password);
   await expect(page).toHaveURL(/\/$/);
   return page;
-}
-
-/** Opens a page, and waits until it hears of teammates' changes. */
-async function listen(page: Page, address: string) {
-  const userId = await sessionUserId(page.context());
-  await page.goto(address);
-  const sockets = async () => (await (await fetch(`http://127.0.0.1:${realtimeStubPort()}/test/sockets?user=${userId}`)).json()) as { open: number };
-  await expect.poll(async () => (await sockets()).open).toBeGreaterThan(0);
 }
 
 async function addProject(owner: Page) {
@@ -67,22 +56,6 @@ async function addNote(page: Page, data: Record<string, unknown> = {}) {
   return `/notes?openNote=${((await response.json()) as { id: string }).id}&focus=content`;
 }
 
-async function addTask(page: Page, data: Record<string, unknown> = {}) {
-  const response = await page.request.post("/api/tasks", { data: { title: uniqueName("Task with files"), ...data } });
-  expect(response.status()).toBe(201);
-  return `/tasks/${((await response.json()) as { id: string }).id}`;
-}
-
-/** Opens a task's page and waits until it listens: its title takes typing only then. */
-async function openTask(page: Page, address: string) {
-  await page.goto(address);
-  await expect(page.getByLabel("Title")).toBeEditable();
-}
-
-const attachments = (page: Page) => page.getByRole("region", { name: "Attachments" });
-const pick = (page: Page, ...names: string[]) => attachments(page).locator('input[type="file"]').setInputFiles(names.map(fixture));
-/** The button on a file that opens it, or gets it here first. */
-const file = (page: Page, action: "Open" | "Play" | "Get", name: string) => attachments(page).getByRole("button", { name: `${action} ${name}`, exact: true });
 /** How wide the picture on a photo's tile is, in its own pixels, once it's drawn. */
 const pictureWidth = (page: Page, source: string) =>
   attachments(page).locator(`img[src^="${source}"]`).last().evaluate((image) => (image as HTMLImageElement).naturalWidth);
@@ -92,31 +65,6 @@ async function choose(page: Page, name: string, action: string) {
   await attachments(page).getByRole("button", { name: `More actions for ${name}` }).click();
   await page.getByRole("menuitem", { name: action }).click();
 }
-
-/** The files a browser's private storage has for the site: their sizes, by attachment. */
-const kept = (page: Page) =>
-  page.evaluate(async () => {
-    const answer = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    const found: Record<string, number> = {};
-    for (const { name } of await indexedDB.databases()) {
-      if (!name?.startsWith("ai-multi-files:")) continue;
-      const database = await answer(indexedDB.open(name));
-      if (database.objectStoreNames.contains("files")) {
-        const files = database.transaction("files").objectStore("files");
-        const [ids, blobs] = await Promise.all([answer(files.getAllKeys()), answer(files.getAll() as IDBRequest<Blob[]>)]);
-        ids.forEach((id, index) => (found[String(id)] = blobs[index].size));
-      }
-      database.close();
-    }
-    return found;
-  });
-
-/** Whether a file waits in the cloud for a device. */
-const inCloud = async (page: Page, id: string) => (await page.request.get(`/api/attachments/${id}/file`)).status() === 200;
 
 test("a photo on a shared task is on every member's devices before anyone opens it, then leaves the cloud", async ({ page, browser }) => {
   test.setTimeout(120_000);
@@ -136,7 +84,7 @@ test("a photo on a shared task is on every member's devices before anyone opens 
   const [id] = Object.keys(files);
   expect(files).toEqual({ [id]: expect.any(Number) });
   await expect.poll(() => kept(member)).toEqual(files);
-  expect(await inCloud(member, id), "the phone still needs it").toBe(true);
+  expect(await inCloud(id), "the phone still needs it").toBe(true);
 
   // Opening the task shows it from the computer itself: neither the file nor its preview is asked for.
   const asked: string[] = [];
@@ -149,7 +97,7 @@ test("a photo on a shared task is on every member's devices before anyone opens 
 
   await phone.goto("/");
   await expect.poll(() => kept(phone)).toEqual(files);
-  await expect.poll(() => inCloud(page, id), "every device has it now").toBe(false);
+  await expect.poll(() => inCloud(id), "every device has it now").toBe(false);
 });
 
 test("after 7 days a file leaves the cloud, and a device that was off gets it from someone else's", async ({ page, browser }) => {
@@ -165,10 +113,9 @@ test("after 7 days a file leaves the cloud, and a device that was off gets it fr
   await expect(file(page, "Open", "sample-photo.png")).toBeEnabled();
   const files = await kept(page);
   const [id] = Object.keys(files);
-  await expect.poll(() => inCloud(page, id)).toBe(true);
-  await queryDatabase(`UPDATE "WaitingFile" SET "storedAt" = "storedAt" - interval '7 days' WHERE "attachmentId" = $1 AND "storedAt" IS NOT NULL`, [id]);
-  expect((await page.request.get("/api/cron/cleanup")).ok()).toBe(true);
-  expect(await inCloud(page, id)).toBe(false);
+  await expect.poll(() => inCloud(id)).toBe(true);
+  await letAWeekPass(page, id);
+  expect(await inCloud(id)).toBe(false);
 
   // With the owner's device off too, the note shows the small picture, and what it waits for.
   await page.goto("about:blank");
@@ -194,7 +141,7 @@ test("someone who joins gets the project's earlier files, and someone removed lo
   await expect(file(page, "Open", "sample-tasks.csv")).toBeEnabled();
   const files = await kept(page);
   const [id] = Object.keys(files);
-  expect(await inCloud(page, id), "nobody else needed it").toBe(false);
+  expect(await inCloud(id), "nobody else needed it").toBe(false);
 
   // The owner's device sends it as soon as the new member's asks, though nobody touches it.
   const { page: member } = await join(browser, page, projectId);
@@ -215,9 +162,7 @@ test("someone who joins gets the project's earlier files, and someone removed lo
   expect((await page.request.delete(`/api/projects/${projectId}/members/${membership.id}`)).ok()).toBe(true);
   await member.goto("/");
   await expect.poll(() => kept(member)).toEqual({});
-  for (const each of Object.keys(both)) {
-    for (const what of ["file", "preview"]) expect((await member.request.get(`/api/attachments/${each}/${what}`)).status()).toBe(404);
-  }
+  for (const each of Object.keys(both)) expect((await member.request.get(`/api/attachments/${each}/preview`)).status()).toBe(404);
   // Asking for them by name gets nothing either.
   const answer = await member.request.post("/api/attachments/device", { data: { held: [], wanted: Object.keys(both) } });
   expect(await answer.json()).toMatchObject({ get: [], send: [], gone: [] });
@@ -443,7 +388,8 @@ test("a file that doesn't get through is tried again less and less often, and go
     tries += 1;
     return tries <= 2 ? route.abort() : route.fulfill({ status: 200 });
   };
-  await page.route("**/api/attachments/*/file", lose);
+  const links = /\/api\/attachments\/[^/]+\/file\?/;
+  await page.route(links, lose);
   await pick(page, "sample-photo.png");
   await expect(file(page, "Open", "sample-photo.png")).toBeEnabled();
   await expect.poll(() => tries).toBe(1);
@@ -457,9 +403,9 @@ test("a file that doesn't get through is tried again less and less often, and go
 
   // Opened where AI Multi can't be reached, it says so, and a tap tries again.
   const id = Object.keys(await kept(page))[0];
-  await page.unroute("**/api/attachments/*/file", lose);
+  await page.unroute(links, lose);
   await page.clock.runFor(5 * 60_000);
-  await expect.poll(() => inCloud(page, id)).toBe(true);
+  await expect.poll(() => inCloud(id)).toBe(true);
   await member.route("**/api/attachments/device", (route) => route.abort());
   await member.goto(address);
   await expect(attachments(member).getByText("Couldn't reach AI Multi. Tap to try again")).toBeVisible();

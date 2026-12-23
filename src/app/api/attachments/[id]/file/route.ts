@@ -1,41 +1,32 @@
 import { NextResponse } from "next/server";
-import { visibleAttachmentWhere } from "@/lib/attachments/items";
-import { thisDevice } from "@/lib/attachments/mailbox";
-import { localWaitingFiles, waitsInFolder } from "@/lib/attachments/waiting-files";
-import { requireApiUser } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { localWaitingFiles, readLocalLink, waitingFileKey, waitsInFolder } from "@/lib/attachments/waiting-files";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 // Stands in for the R2 bucket where there's none, in development and the e2e tests (src/lib/attachments/waiting-files.ts).
-// In production devices use the bucket's own links, and this answers 404.
-const NOT_FOUND = { error: "File not found" };
+// Like the bucket, it asks for nothing but a link signed for this file and what's done with it, so a phone without the
+// website's cookie can use it too. In production devices use the bucket's own links, and this answers 404.
+const notFound = () => NextResponse.json({ error: "File not found" }, { status: 404 });
+const notSigned = () => NextResponse.json({ error: "This link isn't for that, or it's too old." }, { status: 403 });
 
-/** Takes a file's bytes from the device that has the link to send it. */
+/** Takes a file's bytes, all of them. */
 export async function PUT(req: Request, context: RouteContext) {
-  const user = await requireApiUser();
-  if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-
+  if (!waitsInFolder()) return notFound();
   const { id } = await context.params;
-  const device = waitsInFolder() ? await thisDevice(user.id) : null;
-  const file = device && (await prisma.waitingFile.findFirst({ where: { attachmentId: id, deviceId: device.id, storedAt: null, sendBy: { gt: new Date() } } }));
-  if (!file) return NextResponse.json(NOT_FOUND, { status: 404 });
+  const link = readLocalLink("PUT", id, req.url);
+  if (!link) return notSigned();
   const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length !== file.size) return NextResponse.json({ error: "That isn't the file the link is for." }, { status: 403 });
-  await localWaitingFiles.write(file.key, bytes);
+  if (bytes.length !== link.size) return NextResponse.json({ error: "That isn't the file the link is for." }, { status: 403 });
+  await localWaitingFiles.write(waitingFileKey(id), bytes);
   return new Response(null, { status: 200 });
 }
 
-/** Gives a waiting file's bytes to someone who gets the files of what it's attached to. */
-export async function GET(_req: Request, context: RouteContext) {
-  const user = await requireApiUser();
-  if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-
+/** Gives a waiting file's bytes. */
+export async function GET(req: Request, context: RouteContext) {
+  if (!waitsInFolder()) return notFound();
   const { id } = await context.params;
-  const file = waitsInFolder()
-    ? await prisma.waitingFile.findFirst({ where: { storedAt: { not: null }, attachment: { AND: [{ id }, visibleAttachmentWhere(user.id)] } } })
-    : null;
-  const bytes = file && (await localWaitingFiles.read(file.key));
-  if (!bytes) return NextResponse.json(NOT_FOUND, { status: 404 });
+  if (!readLocalLink("GET", id, req.url)) return notSigned();
+  const bytes = await localWaitingFiles.read(waitingFileKey(id));
+  if (!bytes) return notFound();
   return new Response(new Uint8Array(bytes), { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }

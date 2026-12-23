@@ -6,7 +6,9 @@ import "server-only";
 // 1. give it a column in the schema's `Attachment`, and put it in the check `Attachment_one_parent` (a migration);
 // 2. add its name to `ATTACHMENT_PARENTS` (core.ts); the type checker then asks for its line in every list below, and a
 //    unit test for its place in the workspace stamp (src/lib/workspace-stamp.ts);
-// 3. show `<Attachments parent={{ kind, id }} … />` where people edit it, with `attachmentsFor(userId)` in the query that brings it.
+// 3. show `<Attachments parent={{ kind, id }} … />` where people edit it, with `attachmentsFor(userId)` in the query that brings it;
+// 4. if the Android app syncs it, send its files with its fields to the versions that know them (src/lib/mobile/sync-core.ts),
+//    and give it its line in the trigger `sync_record_files_deleted`, in the same migration as 1.
 //
 // Picking, dropping and pasting, the preview, every device's copy, the cloud and the permissions then work as they do on
 // notes and tasks.

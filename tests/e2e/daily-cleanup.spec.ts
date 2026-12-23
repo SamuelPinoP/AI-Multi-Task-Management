@@ -1,16 +1,14 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { Pool } from "pg";
+import { WAITING_FILES_DIR } from "./attached-files";
 
 // Prisma's timestamps are UTC "timestamp without time zone" columns.
 const UTC_NOW = `(now() AT TIME ZONE 'utc')`;
 const LOCAL_UPLOAD_DIR = path.join(process.cwd(), "public", "uploads", "project-chat");
-// Where attached files wait for other devices when there's no bucket (src/lib/attachments/waiting-files.ts).
-const WAITING_FILES_DIR = path.join(os.tmpdir(), "ai-multi-waiting-files");
 
 test("the daily cleanup deletes only what nobody can use any more (#132)", async ({ request }) => {
   const run = randomUUID().slice(0, 8);
@@ -195,6 +193,16 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       );
     }
 
+    // Phones that keep attached files (#748): one whose connection ran out goes, and one that can still come back stays.
+    await addGrant("run-out-grant", "io.example.test.phone", null);
+    await sql(
+      `INSERT INTO "McpRefreshToken" (id, "grantId", "tokenHash", scopes, resource, "expiresAt") VALUES ($1, $2, $3, '{read}', 'http://localhost/api/mobile', ${UTC_NOW} - interval '1 day')`,
+      [id("run-out-refresh-token"), id("run-out-grant"), id("run-out-refresh-token-hash")],
+    );
+    for (const [name, grant] of [["run-out-phone", "run-out-grant"], ["live-phone", "live-grant"]] as const) {
+      await sql(`INSERT INTO "Device" (id, "userId", "grantId") VALUES ($1, $2, $3)`, [id(name), id("member"), id(grant)]);
+    }
+
     // The Android app's Google sign-in nonces (#725): one that expired goes, one still valid stays.
     for (const [name, expiresInMinutes] of [["expired-nonce", -1], ["live-nonce", 4]] as const) {
       await sql(`INSERT INTO "GoogleSignInNonce" ("nonceHash", "expiresAt") VALUES ($1, ${UTC_NOW} + make_interval(mins => $2))`, [id(name), expiresInMinutes]);
@@ -270,6 +278,9 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     expect(result.mcpRefreshTokens).toBeGreaterThanOrEqual(1);
     expect(await exists("McpRefreshToken", "id", id("expired-refresh-token"))).toBe(false);
     expect(await exists("McpRefreshToken", "id", id("live-refresh-token"))).toBe(true);
+    expect(result.phones).toBeGreaterThanOrEqual(1);
+    expect(await exists("Device", "id", id("run-out-phone"))).toBe(false);
+    expect(await exists("Device", "id", id("live-phone"))).toBe(true);
     expect(result.mcpGrants).toBeGreaterThanOrEqual(1);
     expect(await exists("McpGrant", "id", id("long-disconnected-grant"))).toBe(false);
     expect(await exists("McpGrant", "id", id("recently-disconnected-grant"))).toBe(true);

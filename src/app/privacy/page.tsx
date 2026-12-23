@@ -46,8 +46,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
-            your phone, with the names of the people in your projects, and changes them if you allow that. You can
-            disconnect it at any time.
+            your phone, with the files attached to them and the names of the people in your projects, and changes them if
+            you allow that. You can disconnect it at any time.
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
@@ -83,9 +83,10 @@ export default function PrivacyPage() {
         </p>
         <p>
           <strong>Files on notes and tasks.</strong> A file you attach to a note or a task is kept in the browsers of
-          everyone who can see it, not on AI Multi&apos;s servers. To reach them it waits in cloud storage until each
-          browser that is signed in has it, for 7 days at most. AI Multi keeps its name, type, size and SHA-256
-          fingerprint, a preview of a few kilobytes, and which signed-in browsers have it.
+          everyone who can see it, and on their phones if they connected AI Multi for Android, not on AI Multi&apos;s
+          servers. To reach them it waits in cloud storage until each browser that is signed in and each of those phones
+          has it, for 7 days at most. AI Multi keeps its name, type, size and SHA-256 fingerprint, a preview of a few
+          kilobytes, and which of those browsers and phones have it.
         </p>
         <p>
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
@@ -135,8 +136,8 @@ export default function PrivacyPage() {
         <p>
           <strong>AI Multi for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
           catch up, it also records, whether or not you use the app, when an item is deleted for good, moved out of a
-          project or given other labels, when a task loses its assignee, and when the people in a project change, never
-          what the item says. See{" "}
+          project or given other labels, when a task loses its assignee or an item a file, and when the people in a
+          project change, never what the item says. See{" "}
           <a href="#android" className={legalLinkClass}>
             AI Multi for Android
           </a>{" "}
@@ -221,9 +222,9 @@ export default function PrivacyPage() {
         <ul className={legalListClass}>
           <li>
             <strong>People you work with.</strong> Members of a project you share see your name, email address and what you
-            add to that project, and the files you attach to its notes and tasks are copied to their browsers. AI Multi
-            deletes those copies when someone leaves the project, but not one they saved somewhere else. People you invite
-            get an email with your name and the project&apos;s name.
+            add to that project, and the files you attach to its notes and tasks are copied to their browsers and phones.
+            AI Multi deletes those copies when someone leaves the project, but not one they saved somewhere else. People
+            you invite get an email with your name and the project&apos;s name.
           </li>
           <li>
             <strong>Your calendar link.</strong> If you make a calendar subscription link, anyone with that link can see your
@@ -239,7 +240,7 @@ export default function PrivacyPage() {
           <li>
             <strong>Service providers</strong> that process data for AI Multi, under their own privacy terms: Vercel hosts
             the app and counts visits (Web Analytics); Neon holds the database; Cloudflare R2 stores the files in project chats, those on notes and tasks while they wait for
-            people&apos;s browsers, the calendar copies behind calendar links, and database backups;
+            people&apos;s browsers and phones, the calendar copies behind calendar links, and database backups;
             Cloudflare Workers keeps a connection to your open pages so they show a teammate&apos;s changes within seconds,
             and those you make on your phone, passing on only which kind of thing changed and the IDs of the project and people
             concerned, never its content; Google sends email
@@ -266,9 +267,9 @@ export default function PrivacyPage() {
           <li>Your account and what you create: until you delete them or ask for your account to be deleted.</li>
           <li>Items you delete wait in Trash until you empty it or delete them for good.</li>
           <li>
-            Files on notes and tasks: in cloud storage until every browser that needs them has them, 7 days at most. In a
-            browser: until the file or its note or task is deleted for good, you can no longer see it, you remove it there,
-            or you log out there.
+            Files on notes and tasks: in cloud storage until every browser and phone that needs them has them, 7 days at
+            most. In a browser or on a phone: until the file or its note or task is deleted for good, you can no longer see
+            it, or you remove it there. Logging out of a browser deletes the ones in it.
           </li>
           <li>Guest workspaces: deleted 30 days after their last use.</li>
           <li>Sign-in sessions: they end 30 days after their last use, and a year after signing in at the latest.</li>
@@ -440,21 +441,23 @@ export default function PrivacyPage() {
         <ul className={legalListClass}>
           <li>
             <strong>What it keeps on your phone:</strong> your projects, labels, tasks and subtasks, notes and events,
-            including those in projects you share with other people and those in the Trash, the names of the people in
-            those projects, and whom each task is assigned to. It never gets your password or anyone&apos;s email address.
+            including those in projects you share with other people and those in the Trash, the files attached to tasks and
+            notes (with a version of the app that keeps files), the names of the people in those projects, and whom each
+            task is assigned to. It never gets your password or anyone&apos;s email address.
           </li>
           <li>
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
-            projects, labels, tasks, notes and events from your phone. Tasks, notes and events it deletes go to the Trash;
-            projects and labels are deleted for good, as they are in AI Multi. Its changes are made as you, and a
-            task&apos;s history names the app (&quot;via AI Multi for Android&quot;).
+            projects, labels, tasks, notes and events from your phone, and attach files to tasks and notes. Tasks, notes
+            and events it deletes go to the Trash; projects, labels and files are deleted for good, as they are in AI Multi.
+            Its changes are made as you, and a task&apos;s history names the app (&quot;via AI Multi for Android&quot;).
           </li>
           <li>
             <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps
-            above. So that phones can catch up, it also records, whether or not you use the app, when an item is deleted
-            for good, moved out of a project or given other labels, when a task loses its assignee, and when the people in
-            a project change: the kind of item, its ID, the IDs of the person and the project concerned, and the time,
-            never what the item says. These records are deleted after 91 days, and backups leave them out.
+            above, and which attached files your phone has, until you disconnect it. So that phones can catch up, it also
+            records, whether or not you use the app, when an item is deleted for good, moved out of a project or given other
+            labels, when a task loses its assignee or an item a file, and when the people in a project change: the kind of
+            item, its ID, the IDs of the person and the project concerned, and the time, never what the item says. These
+            records are deleted after 91 days, and backups leave them out.
           </li>
           <li>
             <strong>Telling your phone:</strong> when something you can see changes, AI Multi can tell your phone, so it

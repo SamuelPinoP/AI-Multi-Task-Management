@@ -503,30 +503,45 @@ test("files on tasks and notes: every member adds, gets and deletes them; outsid
     outsider: 404,
   });
 
-  // The owner's device sends one. Each member's gets a link to it, and an outsider's gets none, though it asks by name.
+  // The owner's device sends one. Its address takes the link signed for that, as the bucket's does (#748), and nothing
+  // else: being signed in isn't enough, whoever it is, and neither is the link to another file.
+  type SendLink = { url: string; headers: Record<string, string> };
   const id = randomUUID();
-  const { send } = await json<{ send: { url: string; headers: Record<string, string> } }>(await attach(api.owner, { kind: "task", id: projectTaskId }, id));
-  await expectStatuses("PUT file from another device", (client) => client.put(send.url, { data: bytes, headers: send.headers }), {
-    admin: 404,
-    editor: 404,
-    outsider: 404,
-    owner: 200,
-  });
+  const address = `/api/attachments/${id}/file`;
+  const { send } = await json<{ send: SendLink }>(await attach(api.owner, { kind: "task", id: projectTaskId }, id));
+  const { send: another } = await json<{ send: SendLink }>(await attach(api.owner, { kind: "task", id: projectTaskId }));
+  const refused = { owner: 403, admin: 403, editor: 403, outsider: 403 };
+  const put = (url: string) => (client: APIRequestContext) => client.put(url, { data: bytes, headers: send.headers });
+  await expectStatuses("PUT file without a link", put(address), refused);
+  await expectStatuses("PUT file with the link to another", put(another.url.replace(/^[^?]*/, address)), refused);
+  await expectStatuses("PUT file with its link", put(send.url), { owner: 200 });
   await json(await api.owner.post("/api/attachments/device", { data: { held: [id], sent: [id] } }));
-  for (const role of ["admin", "editor", "outsider"] as const) {
-    const answer = await json<{ get: { id: string }[] }>(await api[role].post("/api/attachments/device", { data: { held: [], wanted: [id] } }));
-    expect.soft(answer.get.some((file) => file.id === id), `a link for ${role}`).toBe(role !== "outsider");
+
+  // So what counts is who gets a link to download it: each member's device does, and an outsider's doesn't, though it asks by name.
+  const linkFor = async (role: Role) => {
+    const { get } = await json<{ get: { id: string; url: string }[] }>(await api[role].post("/api/attachments/device", { data: { held: [], wanted: [id] } }));
+    return get.find((file) => file.id === id)?.url;
+  };
+  for (const role of ["admin", "editor"] as const) {
+    const link = await linkFor(role);
+    expect(link, `a link for ${role}`).toBeTruthy();
+    expect.soft(await (await api[role].get(link!)).body(), `the file ${role} gets`).toEqual(bytes);
   }
-  await expectStatuses("GET file", (client) => client.get(`/api/attachments/${id}/file`), { owner: 200, admin: 200, editor: 200, outsider: 404 });
+  expect.soft(await linkFor("outsider"), "a link for outsider").toBeUndefined();
+  await expectStatuses("GET file without a link", (client) => client.get(address), refused);
+  await expectStatuses("GET file with the link to send it", (client) => client.get(send.url), refused);
   await expectStatuses("GET preview", (client) => client.get(`/api/attachments/${id}/preview`), { owner: 200, admin: 200, editor: 200, outsider: 404 });
   // An outsider who says they have it is told to delete it, and doesn't keep it waiting or stop anyone from getting it.
   expect(await json(await api.outsider.post("/api/attachments/device", { data: { held: [id], damaged: [id], removed: [id] } }))).toMatchObject({ drop: [id], get: [], send: [] });
-  expect((await api.editor.get(`/api/attachments/${id}/file`)).status()).toBe(200);
+  const link = (await linkFor("editor"))!;
+  expect((await api.editor.get(link)).status()).toBe(200);
 
   await expectStatuses("DELETE attachment", (client) => client.delete(`/api/attachments/${id}`), { outsider: 404 });
   await expectStatuses("DELETE someone else's attachment", (client) => client.delete(`/api/attachments/${id}`), { editor: 200 });
   await expectStatuses("DELETE deleted attachment", (client) => client.delete(`/api/attachments/${id}`), { owner: 404, admin: 404 });
-  await expectStatuses("GET deleted file", (client) => client.get(`/api/attachments/${id}/file`), { owner: 404, admin: 404, editor: 404 });
+  // A link from before still counts for a few minutes, but there's nothing behind it any more, and nobody gets a new one.
+  await expectStatuses("GET deleted file", (client) => client.get(link), { owner: 404, admin: 404, editor: 404, outsider: 404 });
+  for (const role of ROLES) expect.soft(await linkFor(role), `a link to the deleted file for ${role}`).toBeUndefined();
 });
 
 test("every member changes project tasks; outsiders can't", async () => {
@@ -713,7 +728,7 @@ test("the owner and admins connect and disconnect GitHub through the app (#487)"
 
 test("signed-out requests are rejected", async ({ baseURL }) => {
   const anonymous = await playwrightRequest.newContext({ baseURL });
-  const calls: [string, () => Promise<APIResponse>][] = [
+  const calls: [string, () => Promise<APIResponse>, number?][] = [
     ["GET /api/projects", () => anonymous.get("/api/projects")],
     ["GET project", () => anonymous.get(`/api/projects/${projectId}`)],
     ["PATCH project", () => anonymous.patch(`/api/projects/${projectId}`, { data: { name: "x" } })],
@@ -739,14 +754,15 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["POST attachment", () => anonymous.post("/api/attachments", { data: {} })],
     ["DELETE attachment", () => anonymous.delete(`/api/attachments/${randomUUID()}`)],
     ["GET attachment preview", () => anonymous.get(`/api/attachments/${randomUUID()}/preview`)],
-    ["GET attached file", () => anonymous.get(`/api/attachments/${randomUUID()}/file`)],
-    ["PUT attached file", () => anonymous.put(`/api/attachments/${randomUUID()}/file`, { data: "x" })],
+    // Where files wait, a signed link counts instead of a session (#748), and these have none.
+    ["GET attached file", () => anonymous.get(`/api/attachments/${randomUUID()}/file`), 403],
+    ["PUT attached file", () => anonymous.put(`/api/attachments/${randomUUID()}/file`, { data: "x" }), 403],
     ["POST device's files", () => anonymous.post("/api/attachments/device", { data: { held: [] } })],
     ["GET device's files", () => anonymous.get("/api/attachments/device")],
   ];
 
-  for (const [label, call] of calls) {
-    expect.soft((await call()).status(), label).toBe(401);
+  for (const [label, call, status = 401] of calls) {
+    expect.soft((await call()).status(), label).toBe(status);
   }
   await anonymous.dispose();
 });

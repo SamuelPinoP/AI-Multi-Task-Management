@@ -63,14 +63,16 @@ async function deliver(send: PushSender, phone: { grantId: string; address: stri
  * connection), which already has it. A phone not told for a window hears at once; one told less than a window ago
  * hears at the window's end, once, of every change in between: the first such change waits for it here, after the
  * response, and the rest find it waiting. The database's clock decides, and each step claims its row, so two
- * requests at once never send one phone two messages. Revoked connections get nothing.
+ * requests at once never send one phone two messages. Revoked connections get nothing. `thatKeepFiles` leaves out the
+ * phones that don't keep attached files (#748), such as those with an older version of the app.
  */
-export async function notifyPhones(people: readonly string[], { except }: { except?: string } = {}) {
+export async function notifyPhones(people: readonly string[], { except, thatKeepFiles = false }: { except?: string; thatKeepFiles?: boolean } = {}) {
   const send = firebase();
   if (!send || people.length === 0) return;
   const phones = await prisma.$queryRaw<{ grantId: string }[]>`
     SELECT p."grantId" FROM "PhonePush" p JOIN "McpGrant" g ON g.id = p."grantId"
-    WHERE g."userId" = ANY(${[...new Set(people)]}::text[]) AND g."revokedAt" IS NULL AND p."grantId" <> ${except ?? ""}`;
+    WHERE g."userId" = ANY(${[...new Set(people)]}::text[]) AND g."revokedAt" IS NULL AND p."grantId" <> ${except ?? ""}
+      ${thatKeepFiles ? Prisma.sql`AND EXISTS (SELECT 1 FROM "Device" d WHERE d."grantId" = p."grantId")` : Prisma.empty}`;
   if (phones.length === 0) return;
   const ids = phones.map((phone) => phone.grantId);
   const window = PHONE_PUSH_WINDOW_MS;

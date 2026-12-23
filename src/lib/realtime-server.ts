@@ -66,7 +66,8 @@ async function send(people: string[], hint: LiveHint, fromPhone: boolean) {
  * (`phone`), or one that AI Multi made for them there and the phone has yet to sync itself (`fromPhone`).
  *
  * A change the request only set off, as a sync with GitHub does (#283), isn't on the tab that sent it either:
- * `everyTab` tells that one too. `phones: false` is for a change phones don't show.
+ * `everyTab` tells that one too. `phones: false` is for a change phones don't show, and "that keep files" for news of
+ * where attached files are (#748), which only the phones that keep them need.
  */
 export function notifyLive(
   scope: LiveScope,
@@ -77,7 +78,7 @@ export function notifyLive(
     fromPhone = phone !== undefined,
     everyTab = false,
     phones: tellPhones = true,
-  }: { phone?: string; fromPhone?: boolean; everyTab?: boolean; phones?: boolean } = {},
+  }: { phone?: string; fromPhone?: boolean; everyTab?: boolean; phones?: boolean | "that keep files" } = {},
 ) {
   const tabs = realtimeSettings(process.env) !== null;
   // Phones sync what pages show, not chats.
@@ -92,7 +93,7 @@ export function notifyLive(
         const hint = readHint({ kind, ...details, from: everyTab ? undefined : await requestTab() }) ?? readHint({ kind, ...details });
         if (hint) await send(people, hint, fromPhone);
       }
-      if (phones) await notifyPhones(people, { except: phone });
+      if (phones) await notifyPhones(people, { except: phone, thatKeepFiles: tellPhones === "that keep files" });
     } catch (error) {
       console.error("live_notify_failed", { error: error instanceof Error ? error.name : "UnknownError" });
     }
