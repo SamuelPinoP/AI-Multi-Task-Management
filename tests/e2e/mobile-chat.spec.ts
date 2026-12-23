@@ -16,7 +16,7 @@ import { realtimeStubPort } from "./realtime-stub";
 type Author = { id: string; name: string };
 type File = { id: string; name: string; type: string; size: number };
 type Message = { id: string; author: Author; mine: boolean; text: string; pinned: boolean; createdAt: string; editedAt: string | null; files: File[] };
-type Page_ = { messages: Message[]; older: string | null };
+type OlderMessages = { messages: Message[]; older: string | null };
 type Chat = { reset: boolean; messages: Message[]; deleted: string[]; older?: string | null; cursor: string; newSince: string };
 type ChatRow = { projectId: string; name: string; people: number; unread: number; lastMessage: { id: string; text: string; files: number; mine: boolean; author: Author } | null };
 type Upload = { id: string; url: string; headers: Record<string, string>; expiresAt: string };
@@ -134,7 +134,7 @@ test("a chat opens with its newest messages, older ones come a page at a time, a
   expect(newest.messages).toHaveLength(50);
   const pages = [newest.messages];
   for (let older = newest.older; older; ) {
-    const page: Page_ = await json(await call(owner.phone, "GET", `/${projectId}?before=${older}`));
+    const page = await json<OlderMessages>(await call(owner.phone, "GET", `/${projectId}?before=${older}`));
     expect(Object.keys(page).sort()).toEqual(["messages", "older"]);
     pages.unshift(page.messages);
     older = page.older;
