@@ -208,9 +208,9 @@ test("The browser tab and the sidebar show the AI Multi logo", async ({ page, is
   expect(ico, icons.join(", ")).toBeTruthy();
   const icoResponse = await page.request.get(ico!);
   expect(icoResponse.ok()).toBe(true);
-  // An icon file (type 1) with ten images, 16 to 64 px.
+  // An icon file (type 1) with eight images, 16 to 64 px. Chrome reads no more, the largest first (#770).
   const icoFile = await icoResponse.body();
-  expect([icoFile.readUInt16LE(2), icoFile.readUInt16LE(4)]).toEqual([1, 10]);
+  expect([icoFile.readUInt16LE(2), icoFile.readUInt16LE(4)]).toEqual([1, 8]);
 
   test.skip(isMobile, "The sidebar is a menu sheet on phones.");
   // The logo is decorative; screen readers hear the name once, even with the sidebar collapsed.

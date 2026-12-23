@@ -562,7 +562,7 @@ function Sidebar({
 
           {collapsed ? (
             <>
-              {/* A square that matches the logo's; the tooltip names it and its key. */}
+              {/* The tooltip names it and its key. */}
               <Tooltip
                 content={
                   <>

@@ -886,9 +886,10 @@ start of each description, or none of it (#768), so a search offline doesn't
 look through the rest. Saving, signing in, uploads and downloads of chat
 attachments always go to the network; files on notes and tasks open offline
 too, from the browser's own copies (see "Attachments" above). Saved
-pages are deleted when you log out or open a signed-out page. Icons are drawn by
-`node scripts/generate-app-icons.mjs`. Playwright blocks the service worker
-except in `tests/e2e/pwa.spec.ts`, which runs against a production build.
+pages are deleted when you log out or open a signed-out page. Icons are drawn
+from `src/lib/brand.ts` by `node scripts/generate-app-icons.mjs`. Playwright
+blocks the service worker except in `tests/e2e/pwa.spec.ts`, which runs against
+a production build.
 
 ## Project templates
 
