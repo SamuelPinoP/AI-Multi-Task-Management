@@ -358,7 +358,7 @@ export function GithubPanel({
             {canConnect ? (
               <div className="grid justify-items-start gap-3">
                 <p className="text-sm text-muted">
-                  Connect a repository, private or public, to show its open pull requests and issues here, have pull requests move the tasks they name, and turn new issues into tasks.
+                  Connect a repository, private or public, to show its open pull requests, issues and failing checks here, have pull requests move the tasks they name, and turn new issues into tasks.
                 </p>
                 {connectButton("Connect GitHub", true)}
                 {noticeText}

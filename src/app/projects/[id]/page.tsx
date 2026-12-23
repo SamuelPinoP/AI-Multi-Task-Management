@@ -116,9 +116,12 @@ export default async function ProjectDetailPage({
   // Without the app's settings, a connected repository works as a public link (#487).
   const githubConnected = githubApp && githubConnection(project) !== null;
   if (githubConnected) await syncGithubAfter({ userId: user.id, projectId: project.id });
-  // An import that stopped halfway goes on from there (#489), for those who can import.
-  const issueImport = githubConnected && canConnectGithub(role) ? await loadIssueImport(project.id) : null;
-  const failingChecks = githubConnected && project.githubRepo ? await offeredChecks(project.id, project.githubRepo) : [];
+  const [issueImport, failingChecks] = await Promise.all([
+    // An import that stopped halfway goes on from there (#489), for those who can import.
+    githubConnected && canConnectGithub(role) ? loadIssueImport(project.id) : null,
+    // The checks that fail on the default branch, each with a task for whoever wants to fix it (#491).
+    githubConnected && project.githubRepo ? offeredChecks(project.id, project.githubRepo) : [],
+  ]);
   // People the owner or an admin could add from their other projects (#393).
   const candidates = canManageMembers(role) ? await getAddableTeammates(project.id, user.id) : [];
   const timeZone = await getUserTimeZone();

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
-import { addTask, connectedProject, dueAgain, panel, readTask, settled, sync, type Github } from "./github-projects";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { listen } from "./attached-files";
+import { addTask, connectedProject, dueAgain, panel, readTask, settled, sync, synced, type Github } from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, middayTimeZone, queryDatabase } from "./helpers";
 
 // #491: when a workflow's last run on the default branch of a project's connected repository failed, the project offers a
@@ -9,6 +10,18 @@ test.use({ timezoneId: middayTimeZone() });
 
 const failingChecks = (page: Page) => panel(page).getByRole("list", { name: "Failing checks" });
 const offer = (page: Page, check: string) => failingChecks(page).getByRole("listitem").filter({ hasText: `Fix failing check: ${check}` });
+
+/**
+ * Someone new, whose project is connected and has had the sync that connecting sets off, on a page that they opened since. So
+ * only the test's own syncs find what its runs do.
+ */
+async function syncedProject(page: Page, context: BrowserContext, label: string) {
+  const connected = await connectedProject(page, context, label);
+  await synced(connected.projectId);
+  await page.goto(`/projects/${connected.projectId}`);
+  return connected;
+}
+
 /** The panel is there, with nothing on offer. */
 async function expectNoOffers(page: Page) {
   await expect(panel(page).getByRole("button", { name: "Sync now" })).toBeVisible();
@@ -22,7 +35,7 @@ async function askedForRuns(github: Github) {
 
 test("a check that fails on the default branch comes with a task, which links to the run and names the commit", async ({ page, context }) => {
   test.setTimeout(120_000);
-  const { projectId, github } = await connectedProject(page, context, "GitHub checks owner");
+  const { projectId, github } = await syncedProject(page, context, "GitHub checks owner");
   await github.run("plans", { workflow: "CI" });
   const failed = await github.run("plans", { workflow: "CI", conclusion: "failure", message: "Make *every* page blue (#12)\n\nIt was green." });
   // None of these says that the default branch passes, or that it doesn't.
@@ -70,7 +83,7 @@ test("a check that fails on the default branch comes with a task, which links to
 
 test("a later failure comes with a task of its own, until the check passes", async ({ page, context }) => {
   test.setTimeout(120_000);
-  const { projectId, github } = await connectedProject(page, context, "GitHub checks later");
+  const { projectId, github } = await syncedProject(page, context, "GitHub checks later");
   const checks = `/api/projects/${projectId}/github/checks`;
   const first = await github.run("plans", { workflow: "CI", conclusion: "failure" });
   await sync(page, projectId);
@@ -118,7 +131,7 @@ test("a later failure comes with a task of its own, until the check passes", asy
 
 test("dismissing a check is for everyone in the project and for good, and two people at once make one task", async ({ page, context, browser }) => {
   test.setTimeout(120_000);
-  const { projectId, github } = await connectedProject(page, context, "GitHub checks pair");
+  const { projectId, github } = await syncedProject(page, context, "GitHub checks pair");
   const editor = await addEditor(browser, page, projectId, "GitHub checks editor");
   // A run's own name can say little about its workflow, and a long one has to fit a phone.
   const workflow = "Build-and-publish-the-documentation-website-for-every-supported-language";
@@ -127,8 +140,9 @@ test("dismissing a check is for everyone in the project and for good, and two pe
   await github.run("plans", { workflow: "CI" });
   expect(await sync(page, projectId)).toMatchObject({ message: "2 failing checks found." });
 
+  // Both hear at once what the other one does.
   for (const tab of [page, editor]) {
-    await tab.goto(`/projects/${projectId}`);
+    await listen(tab, `/projects/${projectId}`);
     await expect(failingChecks(tab).getByRole("listitem")).toHaveCount(2);
   }
   await expectAccessible(page, "two failing checks");
@@ -145,7 +159,7 @@ test("dismissing a check is for everyone in the project and for good, and two pe
   expect(await sync(page, projectId)).toMatchObject({ changed: false });
   await github.run("plans", { workflow: "CodeQL", conclusion: "failure" });
   expect(await sync(page, projectId)).toMatchObject({ message: "1 failing check found." });
-  await page.reload();
+  await listen(page, `/projects/${projectId}`);
   await expect(offer(page, "CodeQL")).toContainText("Run #2");
 
   const address = `/api/projects/${projectId}/github/checks/${long.id}`;
@@ -155,7 +169,9 @@ test("dismissing a check is for everyone in the project and for good, and two pe
   const { rows } = await queryDatabase(`SELECT title FROM "Task" WHERE "projectId" = $1`, [projectId]);
   expect(rows).toEqual([{ title: `Fix failing check: ${workflow}` }]);
 
-  // Someone took care of it a moment ago, which this page doesn't know yet.
+  // Someone took care of the other one a moment ago, which this page doesn't know yet.
+  await expect(offer(page, workflow)).toHaveCount(0);
+  await settled(page);
   await queryDatabase(`UPDATE "FailingCheck" SET state = 'DISMISSED' WHERE "projectId" = $1 AND name = 'CodeQL'`, [projectId]);
   await offer(page, "CodeQL").getByRole("button", { name: "Create task" }).click();
   await expect(page.getByText("Someone already took care of this check, or it has run again since.")).toBeVisible();
@@ -165,7 +181,7 @@ test("dismissing a check is for everyone in the project and for good, and two pe
 
 test("a sync asks for the runs once, and goes on without them when GitHub doesn't answer", async ({ page, context }) => {
   test.setTimeout(120_000);
-  const { projectId, github } = await connectedProject(page, context, "GitHub checks requests");
+  const { projectId, github } = await syncedProject(page, context, "GitHub checks requests");
   await settled(page);
   const before = (await askedForRuns(github)).length;
   await github.run("plans", { workflow: "CI", conclusion: "failure" });
@@ -199,7 +215,7 @@ test("a sync asks for the runs once, and goes on without them when GitHub doesn'
 
 test("a project follows its repository to another default branch", async ({ page, context }) => {
   test.setTimeout(120_000);
-  const { projectId, github } = await connectedProject(page, context, "GitHub checks branch");
+  const { projectId, github } = await syncedProject(page, context, "GitHub checks branch");
   await settled(page);
   const branch = async () => (await queryDatabase<{ branch: string | null }>(`SELECT "githubDefaultBranch" AS branch FROM "Project" WHERE id = $1`, [projectId])).rows[0].branch;
   expect(await branch()).toBe("main");
