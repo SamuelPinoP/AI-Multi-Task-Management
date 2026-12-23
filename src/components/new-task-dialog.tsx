@@ -482,7 +482,7 @@ export function NewTaskDialog({
                 onSelect={setPriority}
               >
                 <Chip icon={<Flag />} empty={priority === "NONE"} aria-label={`Priority: ${priorityLabels[priority]}`}>
-                  {priority === "NONE" ? "Priority" : <PriorityBadge priority={priority} />}
+                  {priority === "NONE" ? "Priority" : <PriorityBadge priority={priority} full />}
                 </Chip>
               </PropertyPicker>
 

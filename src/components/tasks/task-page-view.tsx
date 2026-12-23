@@ -637,7 +637,7 @@ export function TaskPageView({
                 onSelect={(priority) => void save({ priority })}
               >
                 <button type="button" disabled={!canEdit || busy} className={valueClass} aria-label={`Priority: ${priorityLabels[task.priority]}`}>
-                  {task.priority === "NONE" ? <span className="text-muted">No priority</span> : <PriorityBadge priority={task.priority} className="text-xs" />}
+                  {task.priority === "NONE" ? <span className="text-muted">No priority</span> : <PriorityBadge priority={task.priority} full className="text-xs" />}
                 </button>
               </PropertyPicker>
             </Property>

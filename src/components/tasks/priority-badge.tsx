@@ -4,9 +4,20 @@ import { priorityBadgeLabels, priorityLabels, type Priority } from "@/lib/priori
 /**
  * A task's priority as a small badge (#361): Urgent filled red, High outlined
  * red, Medium and Low quiet. No priority shows nothing. `muted` greys it out,
- * for tasks that are done.
+ * for tasks that are done. `full` writes "Medium" out instead of "Med", for a
+ * button that's named by the priority: what it shows must be in its name (#751).
  */
-export function PriorityBadge({ priority, muted = false, className }: { priority: Priority; muted?: boolean; className?: string }) {
+export function PriorityBadge({
+  priority,
+  muted = false,
+  full = false,
+  className,
+}: {
+  priority: Priority;
+  muted?: boolean;
+  full?: boolean;
+  className?: string;
+}) {
   if (priority === "NONE") return null;
   return (
     <span
@@ -21,7 +32,7 @@ export function PriorityBadge({ priority, muted = false, className }: { priority
         className,
       )}
     >
-      {priorityBadgeLabels[priority]}
+      {(full ? priorityLabels : priorityBadgeLabels)[priority]}
       <span className="sr-only"> priority</span>
     </span>
   );

@@ -2,7 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { ACCENTS } from "../../src/lib/accent";
-import { continueAsGuest, holdGuestStart, openAccountMenu, refuseGuestStart, signUpAndLogIn, signUpAsAppAdmin, uniqueName } from "./helpers";
+import { PRIORITIES, priorityLabels } from "../../src/lib/priority";
+import { continueAsGuest, holdGuestStart, openAccountMenu, plusTab, refuseGuestStart, signUpAndLogIn, signUpAsAppAdmin, uniqueName } from "./helpers";
 
 // TEST-04 (#140) and DES-06 (#134): every page passes axe's WCAG 2.1 A and AA rules.
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -490,6 +491,32 @@ for (const theme of ["light", "dark"] as const) {
     expect(found).toEqual([]);
   });
 }
+
+// Someone who controls the computer by voice says the word they read, so a button's name has to have it (#751).
+test("a task's priority button has no WCAG A/AA violations, whichever the priority", async ({ page, isMobile }) => {
+  await signUpAndLogIn(page, "A11y priorities");
+  const found: string[] = [];
+  for (const priority of PRIORITIES) {
+    const word = priorityLabels[priority];
+    const { id } = (await (await page.request.post("/api/tasks", { data: { title: `${word} task`, priority } })).json()) as { id: string };
+    await page.goto(`/tasks/${id}`);
+    await expect(page.getByLabel("Title")).toHaveValue(`${word} task`);
+    await expect(page.getByRole("button", { name: `Priority: ${word}` })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText("created the task");
+    found.push(...(await violations(page, `a task's page (${word})`)));
+  }
+
+  // The New task pop-up names the same button the same way.
+  await page.goto("/tasks");
+  if (isMobile) await plusTab(page).click();
+  else await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "New task", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByRole("button", { name: "Priority: No priority" }).click();
+  await page.getByRole("option", { name: "Medium" }).click();
+  await expect(dialog.getByRole("button", { name: "Priority: Medium" })).toBeVisible();
+  found.push(...(await violations(page, "the New task pop-up (Medium)")));
+  expect(found).toEqual([]);
+});
 
 for (const theme of ["light", "dark"] as const) {
   test(`files on tasks and notes have no WCAG A/AA violations (${theme})`, async ({ page }) => {
