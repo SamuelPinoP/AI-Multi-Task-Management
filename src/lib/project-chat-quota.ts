@@ -7,8 +7,20 @@ export const DEFAULT_PROJECT_CHAT_S3_QUOTA_BYTES = 8 * 1024 ** 3;
 export const DEFAULT_PROJECT_CHAT_USER_QUOTA_BYTES = 500 * 1024 ** 2;
 
 /**
+ * A message can bring an upload along for this long after asking for it, on the
+ * website and in the Android app. That's longer than its URL works (10 minutes
+ * by default), because the bucket checks the URL when the PUT starts, and large
+ * videos take a while on a slow connection: five of 100 MB need 1.2 Mbit/s to
+ * make it in an hour.
+ */
+export const CHAT_UPLOAD_KEEP_SECONDS = 60 * 60;
+export const CHAT_UPLOAD_TOO_SLOW_MESSAGE =
+  "Uploading these files took over an hour, so the message wasn't sent. Send fewer files at a time, or smaller ones.";
+
+/**
  * Expired direct uploads keep counting for this long before cleanup deletes
- * them, so a PUT that started just before its URL expired is still covered.
+ * them: a slow PUT may still be arriving, and a file that comes after its row
+ * is gone would stay in the bucket without counting.
  */
 export const EXPIRED_UPLOAD_CLEANUP_GRACE_MS = 60 * 60 * 1000;
 const EXPIRED_UPLOAD_CLEANUP_BATCH_SIZE = 25;

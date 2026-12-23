@@ -200,6 +200,25 @@ test("confirms direct S3 uploads before attachment metadata is persisted", async
   await assert.rejects(() => confirmProjectChatDirectUploadedAttachment(attachment), /uploaded attachment could not be verified/i);
 });
 
+test("a file that isn't what was announced is deleted, and one the bucket couldn't be asked about is kept", async (t) => {
+  configureHybrid();
+  t.mock.method(console, "error", () => undefined);
+  const attachment = { fileName: "project-chat/video.mp4", originalName: "video.mp4", fileType: "video/mp4", fileSize: 5, url: "s3://project-chat/video.mp4", storageProvider: "AWS_S3" as const, storageKey: "project-chat/video.mp4" };
+  const deletedAfter = async (answer: () => unknown) => {
+    const deleted: unknown[] = [];
+    mockS3(async (command) => {
+      if (command instanceof DeleteObjectCommand) return deleted.push(command.input.Key);
+      return answer();
+    });
+    await assert.rejects(confirmProjectChatDirectUploadedAttachment(attachment), /uploaded attachment could not be verified/i);
+    return deleted;
+  };
+  assert.deepEqual(await deletedAfter(() => ({ ContentLength: 4, ContentType: "video/mp4" })), ["project-chat/video.mp4"], "not all of it");
+  assert.deepEqual(await deletedAfter(() => ({ ContentLength: 5, ContentType: "text/html" })), ["project-chat/video.mp4"], "another type");
+  assert.deepEqual(await deletedAfter(() => { throw Object.assign(new Error("Outage"), { name: "ServiceUnavailable" }); }), [], "an outage");
+  assert.deepEqual(await deletedAfter(() => { throw Object.assign(new Error("No answer"), { name: "TimeoutError" }); }), [], "no answer");
+});
+
 test("a check of an upload tells a file that isn't there from a bucket that couldn't say", async () => {
   configureHybrid();
   const saysMissing = async (send: () => Promise<unknown>) => {

@@ -13,6 +13,7 @@ import {
 import {
   assertProjectChatGuestUploadsAllowed,
   assertProjectChatS3Quota,
+  CHAT_UPLOAD_TOO_SLOW_MESSAGE,
   isProjectChatQuotaConfigError,
   isProjectChatQuotaError,
   lockProjectChatQuota,
@@ -109,7 +110,7 @@ async function confirmedPreparedAttachments({
     throw new ProjectChatCommentRequestError("Prepared attachment upload was not found.");
   }
   if (uploads.some((upload) => upload.expiresAt <= new Date())) {
-    throw new ProjectChatCommentRequestError("Prepared attachment upload expired. Attach the file again.");
+    throw new ProjectChatCommentRequestError(CHAT_UPLOAD_TOO_SLOW_MESSAGE);
   }
 
   const attachments = uploads.map(uploadedFile);
