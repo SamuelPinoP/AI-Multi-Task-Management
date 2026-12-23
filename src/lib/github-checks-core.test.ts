@@ -145,14 +145,17 @@ test("the task links to the run and names the commit", () => {
 });
 
 test("someone else's words show in the task as they wrote them", () => {
+  /** Text of the HTML that React writes, as people see it. */
+  const read = (escaped: string) => escaped.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&");
   /** What the task's page shows in the section, and where its links go. */
   const shown = (words: Partial<CheckRun>) => {
     const { intro, sections } = parseDescription(checkTaskDescription({ ...RUN, ...words }, "acme/secret-plans"));
     assert.deepEqual([intro, ...sections.map((section) => section.title)], ["", "Failed run"]);
     const html = renderToStaticMarkup(createElement(MarkdownText, { text: sections[0].body }));
     assert.doesNotMatch(html, /<(?:img|b|strong|em|del|code|br|script)\b/);
-    const text = html.replace(/<[^>]+>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&");
-    return { text: text.trim(), links: [...html.matchAll(/href="([^"]*)"/g)].map(([, href]) => href) };
+    // React escapes every < and > of a text, so a text is all there is between two tags.
+    const text = [...html.matchAll(/>([^<>]+)</g)].map(([, part]) => read(part)).join("");
+    return { text: text.trim(), links: [...html.matchAll(/href="([^"]*)"/g)].map(([, href]) => read(href)) };
   };
   const links = [checkRunUrl("acme/secret-plans", RUN.runId), `https://github.com/acme/secret-plans/commit/${SHA}`];
   for (const words of [
@@ -173,11 +176,13 @@ test("someone else's words show in the task as they wrote them", () => {
   const evil = "https://evil.example/a_b?c=1&d=2";
   const { text, links: found } = shown({ commitTitle: `![pic](${evil}) [click](${evil}) ${evil}` });
   assert.ok(text.endsWith(`: ![pic](${evil}) [click](${evil}) ${evil}`), text);
-  assert.deepEqual(new Set(found), new Set([...links, evil.replace("&", "&amp;")]));
+  assert.deepEqual(new Set(found), new Set([...links, evil]));
   // Most titles need no backslash, which people would see when they edit the task.
   const title = "Rename user_id (#12): docs & tests, a -> b";
   assert.ok(checkTaskDescription({ ...RUN, commitTitle: title }, "acme/secret-plans").endsWith(`: ${title}`));
-  // Lists show it on one line, without any.
+  // The app shows a tag as it's written anyway. GitHub, where a task can be sent as an issue (#490), wouldn't.
+  assert.ok(checkTaskDescription({ ...RUN, commitTitle: "Add <img> tags" }, "acme/secret-plans").endsWith(": Add \\<img> tags"));
+  // Lists show it on one line, without any backslash.
   const commitTitle = "Escape <b> & &amp; in [names]";
   assert.equal(descriptionPreview(checkTaskDescription({ ...RUN, commitTitle }, "acme/secret-plans")), `CI #812 failed on main, at commit 598b4ae: ${commitTitle}`);
 });
