@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import test from "node:test";
 import { fcmSender } from "./fcm";
-import { FCM_SCOPE, type PushSettings } from "./push-core";
+import { changedMessage, chatMessage, FCM_SCOPE, type PushSettings } from "./push-core";
 
 // A fake Firebase (#689): Google's token endpoint and FCM's send, as fetch sees them. The key is made for this test only.
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -16,6 +16,7 @@ const SETTINGS: PushSettings = {
 };
 const SEND = "https://fcm.googleapis.com/v1/projects/multi-push-test/messages:send";
 const ADDRESS = "cXN2bWZ1bmtmYWtlLWZpZA";
+const MESSAGE = changedMessage(ADDRESS);
 
 type Call = { url: string; headers: Record<string, string>; body: string };
 type Answer = { status: number; body?: unknown };
@@ -42,7 +43,7 @@ test("the service account signs its request for a token, and the token is kept u
   const firebase = fakeFirebase();
   const send = fcmSender(SETTINGS, { fetch: firebase.fetch, now: () => now });
 
-  assert.equal(await send(ADDRESS), "sent");
+  assert.equal(await send(MESSAGE), "sent");
   const [asked] = firebase.tokenCalls();
   assert.equal(asked.headers["content-type"], "application/x-www-form-urlencoded");
   const form = new URLSearchParams(asked.body);
@@ -65,10 +66,10 @@ test("the service account signs its request for a token, and the token is kept u
   assert.deepEqual(JSON.parse(sent.body), { message: { fid: ADDRESS, data: { type: "changed" }, android: { collapse_key: "changed" } } });
 
   now += 58 * 60_000;
-  assert.equal(await send(ADDRESS), "sent");
+  assert.equal(await send(MESSAGE), "sent");
   assert.equal(firebase.tokenCalls().length, 1, "the same token, 58 minutes on");
   now += 60_000;
-  assert.equal(await send(ADDRESS), "sent");
+  assert.equal(await send(MESSAGE), "sent");
   assert.equal(firebase.tokenCalls().length, 2, "a new one in its last minute");
   assert.equal(firebase.sendCalls().at(-1)?.headers.authorization, "Bearer token-2");
 });
@@ -76,25 +77,29 @@ test("the service account signs its request for a token, and the token is kept u
 test("messages sent at once share one request for a token", async () => {
   const firebase = fakeFirebase();
   const send = fcmSender(SETTINGS, { fetch: firebase.fetch });
-  assert.deepEqual(await Promise.all([send(ADDRESS), send("second-fid"), send("third-fid")]), ["sent", "sent", "sent"]);
+  assert.deepEqual(await Promise.all([send(MESSAGE), send(changedMessage("second-fid")), send(changedMessage("third-fid"))]), ["sent", "sent", "sent"]);
   assert.equal(firebase.tokenCalls().length, 1);
   assert.equal(firebase.sendCalls().length, 3);
+
+  // Whatever the message, it goes out as it is.
+  assert.equal(await send(chatMessage(ADDRESS, "p1")), "sent");
+  assert.deepEqual(JSON.parse(firebase.sendCalls()[3].body), { message: { fid: ADDRESS, data: { type: "chat", projectId: "p1" }, android: { priority: "high" } } });
 });
 
 test("an address Firebase says is unregistered is gone; a token Google stopped taking is replaced once", async () => {
   const gone = fakeFirebase({ sends: [unregistered] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: gone.fetch })(ADDRESS), "gone");
+  assert.equal(await fcmSender(SETTINGS, { fetch: gone.fetch })(MESSAGE), "gone");
 
   const unauthorized = { status: 401, body: { error: { code: 401, status: "UNAUTHENTICATED", details: [] } } };
   const renewed = fakeFirebase({ sends: [unauthorized] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: renewed.fetch })(ADDRESS), "sent");
+  assert.equal(await fcmSender(SETTINGS, { fetch: renewed.fetch })(MESSAGE), "sent");
   assert.deepEqual(
     renewed.sendCalls().map((call) => call.headers.authorization),
     ["Bearer token-1", "Bearer token-2"],
   );
 
   const refused = fakeFirebase({ sends: [unauthorized, unauthorized] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: refused.fetch })(ADDRESS), "failed", "only one more try");
+  assert.equal(await fcmSender(SETTINGS, { fetch: refused.fetch })(MESSAGE), "failed", "only one more try");
   assert.equal(refused.sendCalls().length, 2);
 });
 
@@ -103,14 +108,14 @@ test("an outage, a quota or a token Google won't give fails without a word of th
   t.mock.method(console, "error", (...args: unknown[]) => logged.push(args));
 
   const outage = fakeFirebase({ sends: [{ status: 503 }] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: outage.fetch })(ADDRESS), "failed");
+  assert.equal(await fcmSender(SETTINGS, { fetch: outage.fetch })(MESSAGE), "failed");
   const quota = fakeFirebase({ sends: [{ status: 429, body: { error: { status: "RESOURCE_EXHAUSTED", details: [{ errorCode: "QUOTA_EXCEEDED" }] } } }] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: quota.fetch })(ADDRESS), "failed");
+  assert.equal(await fcmSender(SETTINGS, { fetch: quota.fetch })(MESSAGE), "failed");
   const noToken = fakeFirebase({ tokens: [{ status: 400, body: { error: "invalid_grant" } }] });
-  assert.equal(await fcmSender(SETTINGS, { fetch: noToken.fetch })(ADDRESS), "failed");
+  assert.equal(await fcmSender(SETTINGS, { fetch: noToken.fetch })(MESSAGE), "failed");
   assert.equal(noToken.sendCalls().length, 0, "nothing sent without a token");
   const offline = fcmSender(SETTINGS, { fetch: (async () => Promise.reject(new TypeError("fetch failed"))) as typeof globalThis.fetch });
-  assert.equal(await offline(ADDRESS), "failed");
+  assert.equal(await offline(MESSAGE), "failed");
 
   assert.deepEqual(logged, [
     ["phone_push_failed", { status: 503, code: null }],

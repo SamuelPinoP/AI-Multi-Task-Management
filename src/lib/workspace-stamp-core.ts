@@ -71,6 +71,7 @@ export const STAMP_SKIPPED: Record<string, string> = {
   SignupSummary: "Which weeks' sign-up summaries were emailed to the admins (#699), never shown.",
   RecentShortcut: "Fetched each time the search opens.",
   SyncRecord: "Read only by the Android app's sync (#688), never by a page.",
+  ProjectChatChange: "Read only by the Android app's chats (#746), never by a page: each row comes with a change to a message, which counts.",
   PhonePush: "Where the Android app's push messages go (#689), read only to send them; no page shows it.",
   GithubRepositoryList: "What the GitHub picker offers (#487): read once, by the page that opens it right after it's written.",
   GoogleSignInNonce: "One-time values for the Android app's Google sign-in (#725), never shown.",

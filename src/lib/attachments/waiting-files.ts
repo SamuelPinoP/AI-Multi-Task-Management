@@ -7,7 +7,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkS3Upload, deleteS3File, projectChatS3Target, signS3Download, signS3Upload, type S3Target } from "@/lib/project-chat-storage";
+import { checkS3Upload, deleteS3File, directUploadTarget, signS3Download, signS3Upload, type S3Target } from "@/lib/project-chat-storage";
 
 /** The bucket's folder for them. Its lifecycle rule deletes whatever is a week old (docs/aws-s3-storage.md). */
 const WAITING_FILES_PREFIX = "waiting-files/";
@@ -113,8 +113,7 @@ export const localWaitingFiles = {
  * wait, a file stays on the device it was added on, as when there's no room.
  */
 export function findWaitingFileStore(): WaitingFileStore | null {
-  const previewDatabase = process.env.VERCEL_ENV === "preview" && Boolean(process.env.PREVIEW_DATABASE_URL?.trim());
-  const target = previewDatabase ? null : projectChatS3Target();
+  const target = directUploadTarget();
   if (target) return bucketStore(target);
   return process.env.VERCEL ? null : folderStore;
 }

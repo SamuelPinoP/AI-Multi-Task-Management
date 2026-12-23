@@ -1,11 +1,8 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
-import { createActivity } from "@/lib/activity";
 import { chatVersion } from "@/lib/chat-checks-core";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
-import { markChatsRead } from "@/lib/project-chat-unread";
-import { notifyMentions } from "@/lib/notifications";
 import {
   confirmProjectChatDirectUploadedAttachment,
   isProjectChatStorageConfigError,
@@ -21,13 +18,8 @@ import {
   lockProjectChatQuota,
   projectChatQuotaConfig,
 } from "@/lib/project-chat-quota";
-import {
-  attachmentSizeLimit,
-  formatAttachmentSize,
-  MAX_FILES_PER_MESSAGE,
-  validateProjectChatAttachment,
-} from "@/lib/project-chat-attachment-validation";
-import { notifyLive } from "@/lib/realtime-server";
+import { attachmentsRefusal } from "@/lib/project-chat-attachment-validation";
+import { addChatMessage, chatMessageAdded, findChatUploads, takeChatUploads, uploadedFile } from "@/lib/project-chat-writes";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -112,32 +104,15 @@ async function confirmedPreparedAttachments({
     throw new ProjectChatCommentRequestError("Duplicate prepared attachments are not allowed.");
   }
 
-  const uploads = await prisma.projectChatAttachmentUpload.findMany({
-    where: { id: { in: uploadIds }, projectId, userId },
-  });
-  const uploadById = new Map(uploads.map((upload) => [upload.id, upload]));
-  const orderedUploads = uploadIds.map((uploadId) => uploadById.get(uploadId));
-
-  if (orderedUploads.some((upload) => !upload)) {
+  const uploads = (await findChatUploads({ projectId, userId }, uploadIds)).filter((upload) => upload !== null);
+  if (uploads.length !== uploadIds.length) {
     throw new ProjectChatCommentRequestError("Prepared attachment upload was not found.");
   }
-  if (orderedUploads.some((upload) => upload && upload.expiresAt <= new Date())) {
+  if (uploads.some((upload) => upload.expiresAt <= new Date())) {
     throw new ProjectChatCommentRequestError("Prepared attachment upload expired. Attach the file again.");
   }
 
-  const attachments = orderedUploads.map((upload) => {
-    if (!upload) throw new ProjectChatCommentRequestError("Prepared attachment upload was not found.");
-    return {
-      fileName: upload.fileName,
-      originalName: upload.originalName,
-      fileType: upload.fileType,
-      fileSize: upload.fileSize,
-      url: upload.url,
-      storageProvider: upload.storageProvider,
-      storageKey: upload.storageKey,
-    };
-  });
-
+  const attachments = uploads.map(uploadedFile);
   await Promise.all(attachments.map(confirmProjectChatDirectUploadedAttachment));
   return attachments;
 }
@@ -198,22 +173,8 @@ export async function POST(req: Request, context: RouteContext) {
       return NextResponse.json({ error: "Message or attachment is required" }, { status: 400 });
     }
 
-    if (files.length + preparedAttachmentIds.length > MAX_FILES_PER_MESSAGE) {
-      return NextResponse.json({ error: `Please attach ${MAX_FILES_PER_MESSAGE} files or fewer per message.` }, { status: 400 });
-    }
-
-    const oversizedFile = files.find((file) => validateProjectChatAttachment(file) === "too-large");
-    if (oversizedFile) {
-      return NextResponse.json(
-        { error: `${oversizedFile.name} is ${formatAttachmentSize(oversizedFile.size)} and exceeds the ${formatAttachmentSize(attachmentSizeLimit(oversizedFile))} limit for this file type.` },
-        { status: 400 },
-      );
-    }
-
-    const unsafeFile = files.find((file) => validateProjectChatAttachment(file));
-    if (unsafeFile) {
-      return NextResponse.json({ error: `${unsafeFile.name} is not an allowed attachment type.` }, { status: 400 });
-    }
+    const refusal = attachmentsRefusal(files, files.length + preparedAttachmentIds.length);
+    if (refusal) return NextResponse.json({ error: refusal }, { status: 400 });
 
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -233,11 +194,8 @@ export async function POST(req: Request, context: RouteContext) {
       await assertProjectChatS3Quota(prisma, { userId: user.id, incomingBytes: incomingS3Bytes, config: quotaConfig });
     }
 
-    const preparedAttachments = await confirmedPreparedAttachments({
-      projectId: project.id,
-      userId: user.id,
-      uploadIds: preparedAttachmentIds,
-    });
+    const inChat = { projectId: project.id, userId: user.id };
+    const preparedAttachments = await confirmedPreparedAttachments({ ...inChat, uploadIds: preparedAttachmentIds });
 
     const comment = await uploadAndPersistProjectChatAttachments(
       files,
@@ -248,44 +206,14 @@ export async function POST(req: Request, context: RouteContext) {
           await lockProjectChatQuota(tx);
           await assertProjectChatS3Quota(tx, { userId: user.id, incomingBytes: incomingS3Bytes, config: quotaConfig });
         }
-        const createdComment = await tx.projectComment.create({
-          data: {
-            projectId: project.id,
-            userId: user.id,
-            message,
-            attachments: {
-              create: storedAttachments.map((attachment) => ({ ...attachment, userId: user.id })),
-            },
-          },
-          include: {
-            user: { select: { name: true, email: true } },
-            attachments: { orderBy: { createdAt: "asc" } },
-          },
-        });
-        if (preparedAttachmentIds.length > 0) {
-          await tx.projectChatAttachmentUpload.deleteMany({
-            where: { id: { in: preparedAttachmentIds }, projectId: project.id, userId: user.id },
-          });
-        }
+        const createdComment = await addChatMessage(tx, inChat, { text: message, files: storedAttachments });
+        await takeChatUploads(tx, inChat, preparedAttachmentIds);
         return createdComment;
       }),
       preparedAttachments,
     );
 
-    // Posting means the author has read the chat so far.
-    await markChatsRead(user.id, [project.id]);
-
-    await createActivity({
-      userId: user.id,
-      projectId: project.id,
-      action: "COMMENTED",
-      entityType: "PROJECT",
-      entityId: project.id,
-      message: `Added a discussion comment in project \"${project.name}\".`,
-    });
-    // "@Name" mentions reach the inbox (SMART-08) after the response.
-    if (comment.message) after(() => notifyMentions({ project, author: user, message: comment.message }));
-    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
+    await chatMessageAdded({ project, author: user, text: comment.message });
 
     return NextResponse.json(
       {

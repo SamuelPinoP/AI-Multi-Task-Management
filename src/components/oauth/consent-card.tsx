@@ -25,7 +25,10 @@ export type ConsentApp = {
 /** What an app may do, as the page's two choices say it. */
 function abilities(app: ConsentApp) {
   return app.mobile
-    ? { read: "See your tasks, projects, labels, notes, events and attached files, and keep a copy on your phone", write: "Create, change and delete them from your phone" }
+    ? {
+        read: "See your tasks, projects, labels, notes, events, project chats and attached files, and keep a copy on your phone",
+        write: "Create, change and delete them, and send messages, from your phone",
+      }
     : { read: "See your tasks, projects, calendar, notes and goals", write: "Create, change and delete tasks, events and notes" };
 }
 

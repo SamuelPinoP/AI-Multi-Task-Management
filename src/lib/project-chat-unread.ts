@@ -34,12 +34,19 @@ export async function getChatUnreadCounts(userId: string, projectIds: string[]):
 }
 
 /** When the user last read a project's chat, or null if never. */
-export async function getChatLastRead(userId: string, projectId: string) {
+async function getChatLastRead(userId: string, projectId: string) {
   const read = await prisma.projectChatRead.findUnique({
     where: { userId_projectId: { userId, projectId } },
     select: { lastReadAt: true },
   });
   return read?.lastReadAt ?? null;
+}
+
+/** Up to when the user had read a project's chat, or the start of the unread window: its new messages begin there. With `read`, the chat is read from now on. */
+export async function chatNewSince(userId: string, projectId: string, { read }: { read: boolean }) {
+  const previousRead = await getChatLastRead(userId, projectId);
+  if (read) await markChatsRead(userId, [projectId]);
+  return previousRead ?? new Date(Date.now() - UNREAD_CHAT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 }
 
 /** Marks these projects' chats as read up to now. Never moves a mark back. */

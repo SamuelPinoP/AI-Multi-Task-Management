@@ -11,9 +11,9 @@ export const BACKUP_MIN_INTERVAL_MS = 20 * 60 * 60 * 1000;
  * Tables left out of backups: Prisma's own migration log (restores start from
  * `prisma migrate deploy`), short-lived secrets that are useless after a
  * restore (login sessions, password reset tokens, pending upload slots), the
- * Android app's records of what changed (#688): the database's triggers write
- * some as the restore adds rows, and the restore makes every phone read
- * everything again; where phones' push messages go (#689), which each phone
+ * Android app's records of what changed (#688, and #746 for the project chats):
+ * the database's triggers write some as the restore adds rows, and the restore
+ * makes every phone read everything again; where phones' push messages go (#689), which each phone
  * sends again with its next sync; the GitHub repositories someone was about
  * to choose from (#487), which last an hour; the nonces of Google sign-ins
  * from the app (#725), which last minutes; and which devices keep attached
@@ -26,6 +26,7 @@ export const BACKUP_EXCLUDED_TABLES = new Set([
   "PasswordResetToken",
   "ProjectChatAttachmentUpload",
   "SyncRecord",
+  "ProjectChatChange",
   "PhonePush",
   "GithubRepositoryList",
   "GoogleSignInNonce",

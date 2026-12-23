@@ -3,12 +3,14 @@ import "server-only";
 // Push messages to the Android app (#689), wired to the database: the address each phone sends with its sync, kept
 // with its connection (PhonePush), and the "changed" messages a change sends the phones of the people it concerns.
 // notifyLive (src/lib/realtime-server.ts) calls notifyPhones after the response, with the same people as its hint
-// to their open tabs, so every route that tells tabs tells phones too. The rules are in push-core.ts; Firebase's API
-// is fcm.ts. While FIREBASE_SERVICE_ACCOUNT is unset, nothing here runs and sync answers `push: false`.
+// to their open tabs, so every route that tells tabs tells phones too. A new message in a project's chat (#746) has a
+// message of its own, notifyChatPhones, which src/lib/project-chat-writes.ts calls. The rules are in push-core.ts;
+// Firebase's API is fcm.ts. While FIREBASE_SERVICE_ACCOUNT is unset, nothing here runs and sync answers `push: false`.
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { fcmSender, type PushSender } from "@/lib/mobile/fcm";
-import { PHONE_PUSH_WINDOW_MS, pushSettings, readPushAddress } from "@/lib/mobile/push-core";
+import { changedMessage, chatMessage, PHONE_PUSH_WINDOW_MS, pushSettings, readPushAddress, type PushMessage } from "@/lib/mobile/push-core";
 import { prisma } from "@/lib/prisma";
+import { liveAudienceWhere } from "@/lib/realtime-core";
 
 let sender: { settings: string; send: PushSender } | null = null;
 
@@ -53,9 +55,9 @@ export async function keepPushAddress(db: PushDb, grantId: string, sent: string 
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Sends one phone the message, and forgets its address if Firebase says it won't work again. */
-async function deliver(send: PushSender, phone: { grantId: string; address: string }) {
-  if ((await send(phone.address)) === "gone") await prisma.phonePush.deleteMany({ where: phone });
+/** Sends one phone a message, and forgets its address if Firebase says it won't work again. */
+async function deliver(send: PushSender, { grantId, address }: { grantId: string; address: string }, message: PushMessage = changedMessage(address)) {
+  if ((await send(message)) === "gone") await prisma.phonePush.deleteMany({ where: { grantId, address } });
 }
 
 /**
@@ -102,4 +104,24 @@ export async function notifyPhones(people: readonly string[], { except, thatKeep
       if (claimed) await deliver(send, { grantId, address: claimed.address });
     }),
   ]);
+}
+
+/**
+ * Tells the phones of a project's people about a new message in its chat (#746), except its author's own. Each message
+ * goes out at once, also in the middle of a conversation: the phone shows a notification for it, so it can't wait for
+ * the window that `notifyPhones` keeps. Revoked connections get nothing.
+ */
+export async function notifyChatPhones({ projectId, authorId }: { projectId: string; authorId: string }) {
+  const send = firebase();
+  const people = liveAudienceWhere({ projectIds: [projectId] });
+  if (!send || !people) return;
+  try {
+    const phones = await prisma.phonePush.findMany({
+      where: { grant: { revokedAt: null, userId: { not: authorId }, user: people } },
+      select: { grantId: true, address: true },
+    });
+    await Promise.all(phones.map((phone) => deliver(send, phone, chatMessage(phone.address, projectId))));
+  } catch (error) {
+    console.error("phone_push_failed", { error: error instanceof Error ? error.name : "UnknownError" });
+  }
 }

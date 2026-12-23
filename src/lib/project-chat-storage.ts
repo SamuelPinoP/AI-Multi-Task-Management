@@ -11,7 +11,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { del, head, put } from "@vercel/blob";
-import { mkdir, readFile, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "fs/promises";
 import path from "path";
 import {
   attachmentContentType,
@@ -55,7 +55,7 @@ export type ProjectChatAttachmentUploadPlan =
 
 export type ProjectChatAttachmentReadResult =
   | { kind: "body"; body: BodyInit; contentType: string }
-  | { kind: "redirect"; url: string };
+  | { kind: "redirect"; url: string; expiresIn: number };
 
 export type ProjectChatAttachmentDisposition = "inline" | "attachment";
 
@@ -122,7 +122,18 @@ export function projectChatS3Target(): S3Target | null {
   return { bucket, client, expiresIn };
 }
 
+/**
+ * The bucket for files that browsers and phones send it themselves (#743, #746), or null without one, or on a preview with
+ * a database of its own, which must not write to production's bucket.
+ */
+export function directUploadTarget(): S3Target | null {
+  const previewDatabase = process.env.VERCEL_ENV === "preview" && Boolean(process.env.PREVIEW_DATABASE_URL?.trim());
+  return previewDatabase ? null : projectChatS3Target();
+}
+
 type S3File = { key: string; type: string; size: number };
+
+class UploadMismatchError extends Error {}
 
 /**
  * A link a browser can PUT exactly this file to. Its type and its number of bytes are signed into the link, so
@@ -142,11 +153,16 @@ export function signS3Download({ bucket, client, expiresIn }: S3Target, key: str
 /** Throws unless all of a file sent with `signS3Upload` arrived, as the type it was signed for. */
 export async function checkS3Upload({ bucket, client }: S3Target, file: S3File) {
   const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: file.key }));
-  if (result.ContentLength !== file.size) throw new Error("Uploaded attachment size did not match.");
+  if (result.ContentLength !== file.size) throw new UploadMismatchError("Uploaded attachment size did not match.");
   const storedContentType = result.ContentType?.split(";")[0]?.trim().toLowerCase();
   if (storedContentType && storedContentType !== file.type.toLowerCase()) {
-    throw new Error("Uploaded attachment content type did not match.");
+    throw new UploadMismatchError("Uploaded attachment content type did not match.");
   }
+}
+
+/** Whether an error of `checkS3Upload` says that the file isn't there, or not all of it, rather than that the bucket couldn't say. */
+export function saysUploadIsMissing(error: unknown) {
+  return error instanceof UploadMismatchError || (error instanceof Error && error.name === "NotFound");
 }
 
 /** Deletes a stored file. One that's gone already is no error. */
@@ -295,18 +311,39 @@ type StorageAdapter = {
   delete(attachment: ProjectChatStoredAttachmentReference): Promise<void>;
 };
 
-const localAdapter: StorageAdapter = {
-  async upload(file) {
-    await mkdir(LOCAL_UPLOAD_DIR, { recursive: true });
+/** The local folder, one step at a time: the Android app sends a file's bytes on their own where there's no bucket (src/lib/mobile/chat-files.ts). */
+export const localChatFiles = {
+  /** What a file will be stored as. */
+  plan(file: Pick<File, "name" | "size">): ProjectChatStoredAttachment {
     const originalName = sanitizeAttachmentName(file.name);
     const key = `${randomUUID()}${path.extname(originalName).toLowerCase()}`;
-    await writeFile(path.join(LOCAL_UPLOAD_DIR, key), Buffer.from(await file.arrayBuffer()));
     const publicPath = `/${(process.env.PROJECT_CHAT_PUBLIC_UPLOAD_PATH || DEFAULT_PUBLIC_UPLOAD_PATH).trim().replace(/^\/+|\/+$/g, "")}`;
     return { fileName: key, originalName, fileType: attachmentContentType(file), fileSize: file.size, url: `${publicPath}/${key}`, storageProvider: "LOCAL", storageKey: key };
   },
+  async write(key: string, bytes: Uint8Array) {
+    assertLocalKey(key);
+    await mkdir(LOCAL_UPLOAD_DIR, { recursive: true });
+    await writeFile(path.join(LOCAL_UPLOAD_DIR, key), bytes);
+  },
+  async read(key: string) {
+    assertLocalKey(key);
+    return readFile(path.join(LOCAL_UPLOAD_DIR, key));
+  },
+  /** How many bytes of a file are there, or null when it isn't. */
+  async size(key: string) {
+    assertLocalKey(key);
+    return (await stat(path.join(LOCAL_UPLOAD_DIR, key)).catch(() => null))?.size ?? null;
+  },
+};
+
+const localAdapter: StorageAdapter = {
+  async upload(file) {
+    const stored = localChatFiles.plan(file);
+    await localChatFiles.write(stored.storageKey, new Uint8Array(await file.arrayBuffer()));
+    return stored;
+  },
   async read(attachment) {
-    assertLocalKey(attachment.storageKey);
-    return { kind: "body", body: await readFile(path.join(LOCAL_UPLOAD_DIR, attachment.storageKey)), contentType: attachment.fileType };
+    return { kind: "body", body: await localChatFiles.read(attachment.storageKey), contentType: attachment.fileType };
   },
   async delete(attachment) {
     assertLocalKey(attachment.storageKey);
@@ -378,7 +415,7 @@ const s3Adapter: StorageAdapter = {
         disposition: projectChatAttachmentContentDisposition(options?.fileName || path.basename(attachment.storageKey), options?.disposition || "inline"),
         type: attachment.fileType,
       });
-      return { kind: "redirect", url };
+      return { kind: "redirect", url, expiresIn: config.expiresIn };
     } catch (error) {
       console.error("project_chat_storage_download_url_failed", { provider: "aws-s3", operation: "GetObjectPresign", errorName: error instanceof Error ? error.name : "UnknownError" });
       throw new Error("A secure attachment download could not be prepared.");
@@ -402,12 +439,13 @@ export function resolveProjectChatStorageProvider(provider: StorageProvider) {
   return PROVIDERS[provider];
 }
 
-export async function createProjectChatAttachmentUploadPlan(file: Pick<File, "name" | "type" | "size">): Promise<ProjectChatAttachmentUploadPlan> {
+/** How a file gets to where it's kept: straight to the bucket with a signed link, or with the message. `provider` is where the website keeps such files, unless it's named. */
+export async function createProjectChatAttachmentUploadPlan(
+  file: Pick<File, "name" | "type" | "size">,
+  provider: StorageProvider = selectUploadProvider({ mimeType: attachmentContentType(file), ...configuredUploadProviders() }),
+): Promise<ProjectChatAttachmentUploadPlan> {
   const invalid = validateProjectChatAttachment(file);
   if (invalid) throw new Error("Attachment validation failed before storage.");
-
-  const type = attachmentContentType(file);
-  const provider = selectUploadProvider({ mimeType: type, ...configuredUploadProviders() });
   if (provider !== "aws-s3") return { strategy: "multipart", provider };
 
   const config = s3Config();

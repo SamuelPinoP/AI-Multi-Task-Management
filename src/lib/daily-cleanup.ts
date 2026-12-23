@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { CLIENT_ID_PREFIX, USED_CODE_DAYS } from "@/lib/mcp/oauth";
+import { CHAT_CHANGE_DAYS } from "@/lib/mobile/chat-core";
 import { SYNC_RECORD_DAYS } from "@/lib/mobile/sync-core";
 import { cleanupExpiredProjectChatUploads } from "@/lib/project-chat-quota";
 import type { ProjectChatStoredAttachmentReference } from "@/lib/project-chat-storage";
@@ -60,6 +61,7 @@ type CleanupDb = Pick<
   | "googleSignInNonce"
   | "device"
   | "syncRecord"
+  | "projectChatChange"
   | "githubRepositoryList"
 >;
 
@@ -94,6 +96,7 @@ export type DailyCleanupResult = {
   phones: number;
   /** The Android app's records of what changed (#688), a day after no cursor can need them. */
   syncRecords: number;
+  chatChanges: number;
   /** Expired lists of the GitHub repositories someone could connect (#487), an hour after they came back from GitHub. */
   githubRepositoryLists: number;
   guests: number;
@@ -112,7 +115,8 @@ export type DailyCleanupResult = {
  *   calls older than MCP_TOOL_CALL_DAYS, and sign-in's leftovers for AI apps: old consent codes,
  *   expired refresh tokens, registrations nobody connected with, grants long disconnected, the
  *   Android app's Google sign-in nonces that expired unused, and phones whose connection ran out;
- * - the Android app's records of what changed, older than any cursor that still works (SYNC_RECORD_DAYS);
+ * - the Android app's records of what changed, in sync and in the project chats, older than any cursor that
+ *   still works (SYNC_RECORD_DAYS, CHAT_CHANGE_DAYS);
  * - expired lists of the GitHub repositories someone could connect to a project;
  * - guest workspaces older than INACTIVE_GUEST_DAYS without a valid session (a guest has no
  *   password, so once its session is gone nobody can reach it), with their data and stored files;
@@ -159,6 +163,7 @@ export async function runDailyCleanup({
   });
   const mcp = await cleanUpAppSignIns(db, now);
   const syncRecords = await db.syncRecord.deleteMany({ where: { at: { lt: new Date(now.getTime() - (SYNC_RECORD_DAYS + 1) * 86_400_000) } } });
+  const chatChanges = await db.projectChatChange.deleteMany({ where: { at: { lt: new Date(now.getTime() - (CHAT_CHANGE_DAYS + 1) * 86_400_000) } } });
   const githubRepositoryLists = await db.githubRepositoryList.deleteMany({ where: { expiresAt: { lt: now } } });
   const guests = await deleteInactiveGuests({ db, deleteStoredObjects, now });
 
@@ -183,6 +188,7 @@ export async function runDailyCleanup({
     mcpToolCalls: mcpToolCalls.count,
     ...mcp,
     syncRecords: syncRecords.count,
+    chatChanges: chatChanges.count,
     githubRepositoryLists: githubRepositoryLists.count,
     guests: guests.deleted,
     guestsSkipped: guests.skipped,

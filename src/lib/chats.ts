@@ -126,8 +126,18 @@ export const CHATS_LIST_WIDTH_COOKIE = "chats-list-width";
 /** "1" while the desktop Chats list is shrunk to its column of photos (#416). */
 export const CHATS_LIST_COMPACT_COOKIE = "chats-list-compact";
 
+/** A message on one line, cut short, for a list of chats. */
+export function messagePreview(text: string) {
+  return text.replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+/** Whether a message's text was edited: it's a second or more newer than the message. Pinning one doesn't count. */
+export function messageWasEdited({ createdAt, updatedAt }: { createdAt: Date | string; updatedAt: Date | string }) {
+  return new Date(updatedAt).getTime() - new Date(createdAt).getTime() > 1000;
+}
+
 /** Unread chats first, then the newest message; chats without messages last, by name. */
-export function sortChatSummaries(chats: ChatSummary[]) {
+export function sortChatSummaries<Chat extends { name: string; unread: number; lastMessage: { at: string } | null }>(chats: Chat[]) {
   return [...chats].sort((a, b) => {
     const unread = Number(b.unread > 0) - Number(a.unread > 0);
     if (unread) return unread;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { mintAccessToken } from "../../src/lib/mcp/access-token";
 import { MOBILE_APP_IDS, MOBILE_APP_NAME } from "../../src/lib/mobile/app";
-import { fcmStubUrl } from "./fcm-stub";
+import { fcmStubUrl, type PhoneMessage } from "./fcm-stub";
 import { queryDatabase, sessionUserId } from "./helpers";
 
 // A phone connected to an account, for the Android app's API (#688, #715): a token the test mints and a grant put
@@ -52,5 +52,5 @@ export const newAddress = () => `e2e-fid-${randomUUID()}`;
 export async function messagesFor(request: APIRequestContext, address: string) {
   const response = await request.get(`${fcmStubUrl()}/test/messages?fid=${address}`);
   expect(response.ok()).toBe(true);
-  return (await response.json()) as { at: number }[];
+  return (await response.json()) as PhoneMessage[];
 }

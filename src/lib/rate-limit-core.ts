@@ -89,6 +89,10 @@ export const RATE_LIMITS = {
   mobileSyncUser: { name: "mobile-sync-user", limit: 120, windowMs: 10 * MINUTE },
   /** And per day, so a phone stuck in a loop can't use up the free plan's server time. */
   mobileSyncDay: { name: "mobile-sync-day", limit: 1000, windowMs: 24 * 60 * MINUTE },
+  /** The Android app's project chats (#746) per person: a request for each message sent or shown fits a lively conversation on several phones. */
+  mobileChatUser: { name: "mobile-chat-user", limit: 300, windowMs: 10 * MINUTE },
+  /** And per day, as for sync. */
+  mobileChatDay: { name: "mobile-chat-day", limit: 3000, windowMs: 24 * 60 * MINUTE },
 } as const satisfies Record<string, RateLimitRule>;
 
 /** Start of the fixed window that `nowMs` falls in. */

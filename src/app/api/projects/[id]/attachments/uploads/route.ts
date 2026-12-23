@@ -1,29 +1,17 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
-import {
-  createProjectChatAttachmentUploadPlan,
-  deleteProjectChatAttachments,
-  isProjectChatStorageConfigError,
-} from "@/lib/project-chat-storage";
+import { createProjectChatAttachmentUploadPlan, isProjectChatStorageConfigError } from "@/lib/project-chat-storage";
 import {
   assertProjectChatGuestUploadsAllowed,
-  assertProjectChatS3Quota,
-  cleanupExpiredProjectChatUploads,
   isProjectChatQuotaConfigError,
   isProjectChatQuotaError,
-  lockProjectChatQuota,
   projectChatQuotaConfig,
 } from "@/lib/project-chat-quota";
-import {
-  attachmentSizeLimit,
-  formatAttachmentSize,
-  MAX_FILES_PER_MESSAGE,
-  validateProjectChatAttachment,
-} from "@/lib/project-chat-attachment-validation";
+import { attachmentsRefusal } from "@/lib/project-chat-attachment-validation";
+import { reserveChatUploads } from "@/lib/project-chat-writes";
 
 type RouteContext = { params: Promise<{ id: string }> };
 type AttachmentUploadRequestFile = {
@@ -62,22 +50,8 @@ export async function POST(req: Request, context: RouteContext) {
     if (files.length === 0) {
       return NextResponse.json({ error: "At least one attachment is required." }, { status: 400 });
     }
-    if (files.length > MAX_FILES_PER_MESSAGE) {
-      return NextResponse.json({ error: `Please attach ${MAX_FILES_PER_MESSAGE} files or fewer per message.` }, { status: 400 });
-    }
-
-    const oversizedFile = files.find((file) => validateProjectChatAttachment(file) === "too-large");
-    if (oversizedFile) {
-      return NextResponse.json(
-        { error: `${oversizedFile.name} is ${formatAttachmentSize(oversizedFile.size)} and exceeds the ${formatAttachmentSize(attachmentSizeLimit(oversizedFile))} limit for this file type.` },
-        { status: 400 },
-      );
-    }
-
-    const unsafeFile = files.find((file) => validateProjectChatAttachment(file));
-    if (unsafeFile) {
-      return NextResponse.json({ error: `${unsafeFile.name} is not an allowed attachment type.` }, { status: 400 });
-    }
+    const refusal = attachmentsRefusal(files);
+    if (refusal) return NextResponse.json({ error: refusal }, { status: 400 });
 
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -96,56 +70,30 @@ export async function POST(req: Request, context: RouteContext) {
       file,
       plan: await createProjectChatAttachmentUploadPlan(file),
     })));
-    const incomingBytes = preparedFiles.reduce(
-      (total, { plan }) => (plan.strategy === "direct-s3" ? total + plan.storedAttachment.fileSize : total),
-      0,
+    const now = Date.now();
+    const expiresAt = (plan: { expiresIn: number }) => new Date(now + plan.expiresIn * 1000);
+    // One ID for each file that goes straight to the bucket, in their order.
+    const uploadIds = await reserveChatUploads(
+      { projectId, userId: user.id },
+      preparedFiles.flatMap(({ plan }) => (plan.strategy === "direct-s3" ? [{ stored: plan.storedAttachment, expiresAt: expiresAt(plan) }] : [])),
+      quotaConfig,
     );
 
-    if (incomingBytes > 0) {
-      await cleanupExpiredProjectChatUploads({ db: prisma, deleteStoredObjects: deleteProjectChatAttachments }).catch((error) => {
-        console.error("project_chat_expired_upload_cleanup_failed", { errorName: error instanceof Error ? error.name : "UnknownError" });
-      });
-    }
-
-    const plans = await prisma.$transaction(async (tx) => {
-      if (incomingBytes > 0) {
-        await lockProjectChatQuota(tx);
-        await assertProjectChatS3Quota(tx, { userId: user.id, incomingBytes, config: quotaConfig });
-      }
-
-      return Promise.all(preparedFiles.map(async ({ file, plan }) => {
-        if (plan.strategy === "multipart") {
-          return {
-            clientId: file.clientId,
-            strategy: "multipart" as const,
-            provider: plan.provider,
-          };
-        }
-
-        const expiresAt = new Date(Date.now() + plan.expiresIn * 1000);
-        const upload = await tx.projectChatAttachmentUpload.create({
-          data: {
-            projectId,
-            userId: user.id,
-            ...plan.storedAttachment,
-            expiresAt,
-          },
-          select: { id: true },
-        });
-
-        return {
-          clientId: file.clientId,
-          strategy: "direct-s3" as const,
-          uploadId: upload.id,
-          uploadUrl: plan.uploadUrl,
-          uploadMethod: plan.uploadMethod,
-          uploadHeaders: plan.uploadHeaders,
-          expiresAt: expiresAt.toISOString(),
-        };
-      }));
+    return NextResponse.json({
+      files: preparedFiles.map(({ file, plan }) =>
+        plan.strategy === "multipart"
+          ? { clientId: file.clientId, strategy: plan.strategy, provider: plan.provider }
+          : {
+              clientId: file.clientId,
+              strategy: plan.strategy,
+              uploadId: uploadIds.shift(),
+              uploadUrl: plan.uploadUrl,
+              uploadMethod: plan.uploadMethod,
+              uploadHeaders: plan.uploadHeaders,
+              expiresAt: expiresAt(plan).toISOString(),
+            },
+      ),
     });
-
-    return NextResponse.json({ files: plans });
   } catch (error) {
     if (isProjectChatQuotaError(error)) {
       return NextResponse.json({ error: error.message }, { status: error.status });

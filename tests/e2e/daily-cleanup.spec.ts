@@ -238,6 +238,11 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
       needed: await addWaitingFile("still-needed", { storedHoursAgo: 24, sendByHours: -24 }),
     };
 
+    // What changed in a project's chat (#746) is kept a day longer than the 90 days the Android app can ask about.
+    for (const [name, daysOld] of [["old-chat-change", 92], ["recent-chat-change", 90]] as const) {
+      await sql(`INSERT INTO "ProjectChatChange" ("projectId", "messageId", at) VALUES ($1, $2, ${UTC_NOW} - make_interval(days => $3))`, [id("member-project"), id(name), daysOld]);
+    }
+
     // The GitHub repositories someone could connect (#487) last an hour: an expired list goes, a live one stays.
     await addUser("picking-member", false, 1);
     for (const [user, expiresInMinutes] of [["member", -1], ["picking-member", 30]] as const) {
@@ -304,6 +309,10 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     }
     expect(await exists("Attachment", "id", id("waited-long")), "the attachment itself stays, for a device that has the file").toBe(true);
 
+    expect(result.chatChanges).toBeGreaterThanOrEqual(1);
+    expect(await exists("ProjectChatChange", "messageId", id("old-chat-change"))).toBe(false);
+    expect(await exists("ProjectChatChange", "messageId", id("recent-chat-change"))).toBe(true);
+
     expect(result.githubRepositoryLists).toBeGreaterThanOrEqual(1);
     expect(await exists("GithubRepositoryList", "userId", id("member"))).toBe(false);
     expect(await exists("GithubRepositoryList", "userId", id("picking-member"))).toBe(true);
@@ -346,8 +355,9 @@ test("the daily cleanup deletes only what nobody can use any more (#132)", async
     for (const file of files) rmSync(file, { force: true });
     await sql(`DELETE FROM "EmailHourlyCount" WHERE hour = ANY($1::timestamp[])`, [emailHours]);
     await sql(`DELETE FROM "RateLimit" WHERE key LIKE $1`, [`e2e-cleanup-${run}-%`]);
-    // Registrations belong to no account, so they don't go with the users below.
+    // Registrations and chat changes belong to no account, so they don't go with the users below.
     await sql(`DELETE FROM "McpClient" WHERE id LIKE $1`, [`aim_ci_e2e-cleanup-${run}-%`]);
+    await sql(`DELETE FROM "ProjectChatChange" WHERE "messageId" LIKE $1`, [`e2e-cleanup-${run}-%`]);
     await sql(`DELETE FROM "User" WHERE id LIKE $1`, [`e2e-cleanup-${run}-%`]);
     await sql(`DELETE FROM "WaitingFile" WHERE key LIKE $1`, [`waiting-files/e2e-cleanup-${run}-%`]);
     await pool.end();

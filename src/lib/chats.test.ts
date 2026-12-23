@@ -7,6 +7,8 @@ import {
   directChatPreview,
   formatChatTime,
   formatUnreadCount,
+  messagePreview,
+  messageWasEdited,
   projectChatKey,
   searchTarget,
   sortChatSummaries,
@@ -50,6 +52,18 @@ test("unread chats come first, then the newest message, then chats without messa
     "Alpha quiet",
     "Zeta quiet",
   ]);
+});
+
+test("a list of chats shows a message on one line, cut short", () => {
+  assert.equal(messagePreview("  Two lines\nand\ta tab  "), "Two lines and a tab");
+  assert.equal(messagePreview("x".repeat(200)).length, 160);
+});
+
+test("a message counts as edited once its text changed, not from being saved", () => {
+  const createdAt = "2026-10-21T09:00:00.000Z";
+  assert.equal(messageWasEdited({ createdAt, updatedAt: "2026-10-21T09:00:01.000Z" }), false);
+  assert.equal(messageWasEdited({ createdAt, updatedAt: "2026-10-21T09:00:01.001Z" }), true);
+  assert.equal(messageWasEdited({ createdAt: new Date(createdAt), updatedAt: new Date("2026-10-21T10:00:00.000Z") }), true);
 });
 
 function direct(name: string, unread: number, at: string, text = "Hi", author = name.split(" ")[0]): DirectChatSummary {

@@ -1,4 +1,4 @@
-// Push messages to the Android app (#689), the rules: Firebase's settings, the one message AI Multi sends, how long
+// Push messages to the Android app (#689), the rules: Firebase's settings, the two messages AI Multi sends, how long
 // a phone waits for the next one, and what Firebase's answers mean. No server imports, so it's unit tested with plain
 // Node; src/lib/mobile/fcm.ts talks to Firebase, and push-server.ts keeps the addresses and sends. The app's side of
 // the contract is its ARCHITECTURE.md, "Push messages" (SamuelPinoP/Multi#742).
@@ -11,6 +11,9 @@ export const PHONE_PUSH_WINDOW_MS = 30_000;
 
 /** The message's `type`, which the app syncs for, and its collapse key: a phone that was off gets one, not all it missed. */
 export const CHANGED = "changed";
+
+/** The `type` of the message about a new message in a project's chat (#746). */
+export const CHAT = "chat";
 
 /** What the service account may do with its access token: send messages, nothing else. */
 export const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
@@ -76,9 +79,21 @@ export function readPushAddress(value: string | null) {
   return value !== null && ADDRESS.test(value) ? value : null;
 }
 
-/** What AI Multi sends a phone: that something changed, never what, and no notification (the app's ARCHITECTURE.md). */
-export function changedMessage(address: string) {
+/** A message for FCM's send. Neither kind has a notification part, or anything a person wrote: the app decides what to show. */
+export type PushMessage = { message: { fid: string; data: Record<string, string>; android: { collapse_key: string } | { priority: "high" } } };
+
+/** What AI Multi sends a phone when something that syncs changed: only that, never what, and no notification (the app's ARCHITECTURE.md). */
+export function changedMessage(address: string): PushMessage {
   return { message: { fid: address, data: { type: CHANGED }, android: { collapse_key: CHANGED } } };
+}
+
+/**
+ * What it sends for each new message in a project's chat (#746): whose chat it is, never the message or who wrote it. The
+ * app shows a notification for it, so its priority is high, which reaches a sleeping phone. It has no collapse key:
+ * Firebase slows messages that have one down to one every 3 minutes after the first 20, and people chat faster.
+ */
+export function chatMessage(address: string, projectId: string): PushMessage {
+  return { message: { fid: address, data: { type: CHAT, projectId }, android: { priority: "high" } } };
 }
 
 /** The claims of the service account's signed request for an access token (RFC 7523), good for an hour. */
@@ -105,7 +120,7 @@ export function readSendAnswer(status: number, body: unknown): { outcome: "sent"
   const code = details.map((detail) => detail.errorCode).find((value): value is string => typeof value === "string") ?? (typeof error.status === "string" ? error.status : null);
   if (status === 401) return { outcome: "unauthorized", code };
   if (code === "UNREGISTERED") return { outcome: "gone", code };
-  // INVALID_ARGUMENT means a bad address only when the field it names is the address: the message itself never changes.
+  // INVALID_ARGUMENT means a bad address only when the field it names is the address: the messages themselves are fixed.
   const badAddress = details.some(
     (detail) => Array.isArray(detail.fieldViolations) && detail.fieldViolations.some((violation) => isRecord(violation) && (violation.field === "message.fid" || violation.field === "message.token")),
   );

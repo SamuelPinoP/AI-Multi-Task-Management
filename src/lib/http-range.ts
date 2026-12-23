@@ -26,3 +26,16 @@ export function parseByteRange(header: string | null, size: number): ByteRange |
   if (start >= size || end < start) return "unsatisfiable";
   return { start, end };
 }
+
+/** Answers with a file's bytes, or the part of them the request asks for (Range), so videos can seek (Safari won't play video at all without it). */
+export function bytesResponse(req: Pick<Request, "headers">, body: Uint8Array, contentHeaders: Record<string, string>) {
+  const size = body.byteLength;
+  const headers = { ...contentHeaders, "Accept-Ranges": "bytes" };
+  const range = parseByteRange(req.headers.get("range"), size);
+  if (range === "unsatisfiable") return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
+  if (!range) return new Response(body as Uint8Array<ArrayBuffer>, { headers: { ...headers, "Content-Length": String(size) } });
+  return new Response(body.subarray(range.start, range.end + 1) as Uint8Array<ArrayBuffer>, {
+    status: 206,
+    headers: { ...headers, "Content-Length": String(range.end - range.start + 1), "Content-Range": `bytes ${range.start}-${range.end}/${size}` },
+  });
+}
