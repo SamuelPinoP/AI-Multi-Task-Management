@@ -35,7 +35,7 @@ test.describe("the page", () => {
   /**
    * Opens a new project's chat, and answers for the bucket, where videos go; other files go with their message. `log` is
    * what the page asks for: links for files, uploads and messages. Uploads are called after their file, with a number that
-   * counts all of them: "one.webm#1".
+   * counts all of them: "one.webm#1". Those that start together can arrive in any order, so the log has them by number (#774).
    */
   async function openChat(page: Page) {
     const projectId = await newProject(page);
@@ -82,6 +82,8 @@ test.describe("the page", () => {
     await page.route("**/e2e-bucket/*", (route) => {
       const name = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop()!);
       log.push(`upload ${name}`);
+      const together = log.splice(log.findLastIndex((entry) => !entry.startsWith("upload ")) + 1);
+      log.push(...together.sort((a, b) => Number(a.split("#")[1]) - Number(b.split("#")[1])));
       return chat.bucket(route, name);
     });
     await page.route(`**/api/projects/${projectId}/comments`, (route) => {
@@ -137,7 +139,9 @@ test.describe("the page", () => {
     await attach("one.webm", "two.webm", "three.webm");
     await send();
     await expectBack("The upload was interrupted. Check your connection and try again.", 3);
-    expect(log.splice(0)).toEqual(["links for one.webm, two.webm, three.webm", "upload one.webm#1", "upload two.webm#2", "upload three.webm#3"]);
+    // The message can be back before the last upload has arrived.
+    await expect.poll(() => log).toEqual(["links for one.webm, two.webm, three.webm", "upload one.webm#1", "upload two.webm#2", "upload three.webm#3"]);
+    log.splice(0);
     await send();
     await expect.poll(() => log).toEqual(["links for two.webm", "upload two.webm#4"]);
     // The message waits for the file that's still on its way.
@@ -160,7 +164,8 @@ test.describe("the page", () => {
     await attach("one.webm", "two.webm");
     await send();
     await expectBack("The upload was interrupted. Check your connection and try again.", 2);
-    expect(log.splice(0)).toEqual(["links for one.webm, two.webm", "upload one.webm#1", "upload two.webm#2"]);
+    await expect.poll(() => log).toEqual(["links for one.webm, two.webm", "upload one.webm#1", "upload two.webm#2"]);
+    log.splice(0);
     chat.beforeLinks = async () => {
       const failed = page.waitForEvent("requestfailed", (request) => request.url().includes("two.webm"));
       cutOff();
