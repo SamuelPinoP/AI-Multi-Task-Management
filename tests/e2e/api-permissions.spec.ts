@@ -720,6 +720,15 @@ test("the owner and admins connect and disconnect GitHub through the app (#487)"
     admin: 409,
     owner: 409,
   });
+  // Importing its issues (#489) is theirs too, once there's a repository.
+  for (const method of ["get", "post", "patch", "delete"] as const) {
+    await expectStatuses(`${method.toUpperCase()} GitHub import`, (client) => client[method](`${github}/import`, method === "get" ? {} : { data: {} }), {
+      editor: 403,
+      outsider: 404,
+      admin: 409,
+      owner: 409,
+    });
+  }
   for (const role of ["admin", "owner"]) {
     await queryDatabase(`UPDATE "Project" SET "githubRepo" = 'acme/plans', "githubInstallationId" = '1', "githubRepositoryId" = '2' WHERE id = $1`, [projectId]);
     await expectStatuses("DELETE a connected repository", (client) => client.delete(github), { editor: 403, outsider: 404, [role]: 200 });
@@ -741,6 +750,7 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["DELETE member", () => anonymous.delete(`/api/projects/${projectId}/members/${editorMemberId}`)],
     ["PUT GitHub repository", () => anonymous.put(`/api/projects/${projectId}/github`, { data: { repo: "a/b" } })],
     ["POST GitHub connect", () => anonymous.post(`/api/projects/${projectId}/github/connect`, { data: {} })],
+    ["POST GitHub import", () => anonymous.post(`/api/projects/${projectId}/github/import`, { data: {} })],
     ["GET my GitHub repositories", () => anonymous.get("/api/github/repositories")],
     ["POST section", () => anonymous.post(`/api/projects/${projectId}/sections`, { data: { name: "x" } })],
     ["GET tasks", () => anonymous.get("/api/tasks")],

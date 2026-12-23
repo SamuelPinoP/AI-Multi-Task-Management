@@ -7,7 +7,7 @@ import { describeImportProgress, describeImportResult, ImportProgress, ImportSum
 import { useImport } from "@/components/import/use-import";
 import { changeGithub } from "@/components/projects/github-change";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { describeIssueCount, describeTooManyIssues, ISSUE_SCOPES, issuesIn, type IssueCounts, type IssueScope } from "@/lib/github-import-core";
@@ -94,137 +94,134 @@ export function GithubImport({
   const which = `${SCOPE_ISSUES[shownRun.scope as IssueScope] ?? "Issues"} from ${repo}`;
 
   return (
-    <>
-      <button type="button" onClick={() => change(true)} className={cn(uiButtonClass, "px-3 py-1.5")}>
+    <Dialog open={open} onOpenChange={change}>
+      <DialogTrigger className={cn(uiButtonClass, "px-3 py-1.5")}>
         <Import aria-hidden="true" className="h-4 w-4 text-muted" />
         {run && !run.finished ? "Resume import" : "Import issues"}
-      </button>
-
-      <Dialog open={open} onOpenChange={change}>
-        <DialogContent
-          className="max-w-md grid-cols-1"
-          hideClose={running}
-          onInteractOutside={(event) => {
-            if (running) event.preventDefault();
-          }}
-        >
-          <p role="status" className="sr-only">
-            {view === "running" ? "Importing issues" : view === "stopped" ? `Import stopped: ${describeImportProgress(shownRun, "issues")}` : view === "finished" ? describeImportResult(shownRun) : ""}
-          </p>
-          {view === "choose" ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>Import issues</DialogTitle>
-                <DialogDescription className="wrap-anywhere">
-                  Each issue in {repo} becomes a task in this project, a closed one as Done. Issues that already did are skipped.
-                </DialogDescription>
-              </DialogHeader>
-              <fieldset>
-                <legend className="sr-only">Issues to import</legend>
-                <div className="flex rounded-[0.625rem] bg-sunken p-[0.1875rem]">
-                  {SCOPES.map(([value, label]) => (
-                    <label
-                      key={value}
-                      className={cn(
-                        "flex-1 cursor-pointer rounded-[0.4375rem] px-3 py-1.5 text-center text-sm font-medium transition-colors max-sm:py-2.5",
-                        "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent",
-                        scope === value ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink",
-                      )}
-                    >
-                      <input type="radio" name="import-issues" value={value} checked={scope === value} onChange={() => setScope(value)} autoFocus={scope === value} className="sr-only" />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-              <div className="grid gap-1.5 text-sm">
-                <p role="status" className="font-medium">
-                  {known ? describeIssueCount(known, scope) : counts ? "" : "Counting the issues..."}
-                </p>
-                {counts && "problem" in counts ? (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <p role="alert">{counts.problem}</p>
-                    <button type="button" onClick={() => void count()} className={cn(uiButtonClass, "px-3 py-1.5")}>
-                      Count again
-                    </button>
-                  </div>
-                ) : null}
-                <p className="text-muted">
-                  {tooMany ??
-                    (syncIssues
-                      ? "“Sync new issues” is on, so the tasks follow their issues from then on."
-                      : "“Sync new issues” is off, so the tasks don't follow their issues. They only link to them.")}
-                </p>
-                {problem ? (
-                  <p role="alert" className="text-danger">
-                    {problem}
-                  </p>
-                ) : null}
+      </DialogTrigger>
+      <DialogContent
+        className="max-w-md grid-cols-1"
+        hideClose={running}
+        onInteractOutside={(event) => {
+          if (running) event.preventDefault();
+        }}
+      >
+        <p role="status" className="sr-only">
+          {view === "running" ? "Importing issues" : view === "stopped" ? `Import stopped: ${describeImportProgress(shownRun, "issues")}` : view === "finished" ? describeImportResult(shownRun) : ""}
+        </p>
+        {view === "choose" ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Import issues</DialogTitle>
+              <DialogDescription className="wrap-anywhere">
+                Issues in {repo} become tasks in this project, closed ones as Done. Those that already did are skipped.
+              </DialogDescription>
+            </DialogHeader>
+            <fieldset>
+              <legend className="sr-only">Issues to import</legend>
+              <div className="flex rounded-[0.625rem] bg-sunken p-[0.1875rem]">
+                {SCOPES.map(([value, label]) => (
+                  <label
+                    key={value}
+                    className={cn(
+                      "flex-1 cursor-pointer rounded-[0.4375rem] px-3 py-1.5 text-center text-sm font-medium transition-colors max-sm:py-2.5",
+                      "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent",
+                      scope === value ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink",
+                    )}
+                  >
+                    <input type="radio" name="import-issues" value={value} checked={scope === value} onChange={() => setScope(value)} autoFocus={scope === value} className="sr-only" />
+                    {label}
+                  </label>
+                ))}
               </div>
-              <DialogFooter>
-                <button type="button" onClick={() => change(false)} className={uiButtonClass}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => start(() => send("POST", { scope }, "Couldn't start the import. Try again."))}
-                  disabled={total === 0 || Boolean(tooMany)}
-                  className={uiPrimaryButtonClass}
-                >
-                  Import
-                </button>
-              </DialogFooter>
-            </>
-          ) : view === "running" ? (
-            <>
-              <DialogHeader className="pr-0">
-                <DialogTitle>Importing issues</DialogTitle>
-                <DialogDescription>Keep this page open until it&apos;s done. If you leave, you can resume it later.</DialogDescription>
-              </DialogHeader>
-              <ImportProgress run={shownRun} items="issues" />
-              <DialogFooter>
-                <button type="button" autoFocus onClick={cancel} disabled={state === "stopping"} className={uiButtonClass}>
-                  {state === "stopping" ? "Stopping..." : "Cancel"}
-                </button>
-              </DialogFooter>
-            </>
-          ) : view === "stopped" ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>Import not finished</DialogTitle>
-                <DialogDescription className="wrap-anywhere">{which}. The tasks made so far stay, and Resume goes on from there.</DialogDescription>
-              </DialogHeader>
-              <ImportProgress run={shownRun} items="issues" />
+            </fieldset>
+            <div className="grid gap-1.5 text-sm">
+              <p role="status" className="font-medium">
+                {known ? describeIssueCount(known, scope) : counts ? "" : "Counting the issues..."}
+              </p>
+              {counts && "problem" in counts ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <p role="alert">{counts.problem}</p>
+                  <button type="button" onClick={() => void count()} className={cn(uiButtonClass, "px-3 py-1.5")}>
+                    Count again
+                  </button>
+                </div>
+              ) : null}
+              <p className="text-muted">
+                {tooMany ??
+                  (syncIssues
+                    ? "“Sync new issues” is on, so the tasks follow their issues."
+                    : "“Sync new issues” is off, so the tasks link to their issues but don't follow them.")}
+              </p>
               {problem ? (
-                <p role="alert" className="text-sm text-danger">
+                <p role="alert" className="text-danger">
                   {problem}
                 </p>
               ) : null}
-              <DialogFooter>
-                <button type="button" onClick={() => void startOver()} className={uiButtonClass}>
-                  Start over
-                </button>
-                <button type="button" autoFocus onClick={resume} className={uiPrimaryButtonClass}>
-                  Resume
-                </button>
-              </DialogFooter>
-            </>
-          ) : (
-            <>
-              <DialogHeader>
-                <DialogTitle>Import finished</DialogTitle>
-                <DialogDescription className="wrap-anywhere">{which}.</DialogDescription>
-              </DialogHeader>
-              <ImportSummary run={shownRun} items="issues" />
-              <DialogFooter>
-                <button type="button" autoFocus onClick={() => change(false)} className={uiPrimaryButtonClass}>
-                  Done
-                </button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
-    </>
+            </div>
+            <DialogFooter>
+              <button type="button" onClick={() => change(false)} className={uiButtonClass}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => start(() => send("POST", { scope }, "Couldn't start the import. Try again."))}
+                disabled={total === 0 || Boolean(tooMany)}
+                className={uiPrimaryButtonClass}
+              >
+                Import
+              </button>
+            </DialogFooter>
+          </>
+        ) : view === "running" ? (
+          <>
+            <DialogHeader className="pr-0">
+              <DialogTitle>Importing issues</DialogTitle>
+              <DialogDescription>Keep this page open until it&apos;s done. If you leave, you can resume it later.</DialogDescription>
+            </DialogHeader>
+            <ImportProgress run={shownRun} items="issues" />
+            <DialogFooter>
+              <button type="button" autoFocus onClick={cancel} disabled={state === "stopping"} className={uiButtonClass}>
+                {state === "stopping" ? "Stopping..." : "Cancel"}
+              </button>
+            </DialogFooter>
+          </>
+        ) : view === "stopped" ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Import not finished</DialogTitle>
+              <DialogDescription className="wrap-anywhere">{which}. The tasks made so far stay, and Resume goes on from there.</DialogDescription>
+            </DialogHeader>
+            <ImportProgress run={shownRun} items="issues" />
+            {problem ? (
+              <p role="alert" className="text-sm text-danger">
+                {problem}
+              </p>
+            ) : null}
+            <DialogFooter>
+              <button type="button" onClick={() => void startOver()} className={uiButtonClass}>
+                Start over
+              </button>
+              <button type="button" autoFocus onClick={resume} className={uiPrimaryButtonClass}>
+                Resume
+              </button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Import finished</DialogTitle>
+              <DialogDescription className="wrap-anywhere">{which}.</DialogDescription>
+            </DialogHeader>
+            <ImportSummary run={shownRun} items="issues" />
+            <DialogFooter>
+              <button type="button" autoFocus onClick={() => change(false)} className={uiPrimaryButtonClass}>
+                Done
+              </button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

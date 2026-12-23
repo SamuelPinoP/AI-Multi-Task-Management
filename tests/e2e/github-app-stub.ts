@@ -30,7 +30,7 @@ type Item = {
   merged_at: string | null;
 };
 /** What a test opens or changes: a pull request or an issue of its own, or with `number`, one that's there. */
-type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "labels" | "assignees" | "draft">> & { close?: boolean; merge?: boolean; reopen?: boolean };
+type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "labels" | "assignees" | "draft" | "created_at">> & { close?: boolean; merge?: boolean; reopen?: boolean };
 type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[] };
 type Account = {
   login: string;
@@ -114,20 +114,34 @@ const newItem = (number: number, title: string): Item => ({
   merged_at: null,
 });
 
-/** Opens or changes one of `items` now, in whole seconds like GitHub's times. */
-function changeItem(items: Item[], first: number, { number, close, merge, reopen, ...fields }: ItemChange) {
+/** Pull requests are numbered from 21 and issues from 1, and none gets another's number, which they share on GitHub. */
+const FIRST = { pulls: 21, issues: 1 };
+
+function addItems(repository: Repository, kind: "pulls" | "issues", titles: string[]) {
+  const taken = new Set([...repository.pulls, ...repository.issues].map((item) => item.number));
+  let number = FIRST[kind];
+  for (const title of titles) {
+    while (taken.has(number)) number += 1;
+    taken.add(number);
+    repository[kind].push(newItem(number, title));
+  }
+}
+
+/** Opens or changes one of a repository's pull requests or issues now, in whole seconds like GitHub's times. */
+function changeItem(repository: Repository, kind: "pulls" | "issues", { number, close, merge, reopen, ...fields }: ItemChange) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-  let item = items.find((existing) => existing.number === number);
-  if (!item) items.push((item = { ...newItem(first + items.length, "A change"), created_at: now }));
+  let item = repository[kind].find((existing) => existing.number === number);
+  if (!item) {
+    addItems(repository, kind, ["A change"]);
+    item = repository[kind].at(-1)!;
+    item.created_at = now;
+  }
   Object.assign(item, fields, { updated_at: now });
   if (close || merge) Object.assign(item, { state: "closed", closed_at: now });
   if (merge) item.merged_at = now;
   if (reopen) Object.assign(item, { state: "open", closed_at: null });
   return item;
 }
-
-/** Pull requests are numbered from 21 and issues from 1, so none has another's number. */
-const FIRST = { pulls: 21, issues: 1 };
 
 const apiItem = (name: string, item: Item, kind: "pull" | "issues") => ({
   number: item.number,
@@ -146,12 +160,25 @@ const apiPull = (name: string, item: Item) => ({ ...apiItem(name, item, "pull"),
 /** As an issue, which GitHub counts pull requests as too: no branch, and the merge is told elsewhere. */
 const apiPullAsIssue = (name: string, item: Item) => ({ ...apiItem(name, item, "pull"), draft: item.draft, pull_request: { merged_at: item.merged_at } });
 
-/** A page of a list as GitHub gives it: the open ones unless asked for all, the last changed first. */
-function pageOf<T extends { state: string; updated_at: string }>(items: T[], params: URLSearchParams) {
+/**
+ * A page of a list as GitHub gives it: the open ones unless asked for others, the last changed first, or the oldest first
+ * for an import (#489). `next` is what asks for the page after it: its number, with a cursor that holds on to its place
+ * while issues come and go, or null on the last page.
+ */
+function pageOf<T extends { number: number; state: string; created_at: string; updated_at: string }>(items: T[], params: URLSearchParams) {
   const size = Number(params.get("per_page") ?? 30);
-  const first = (Number(params.get("page") ?? 1) - 1) * size;
-  const listed = items.filter((item) => params.get("state") === "all" || item.state === "open");
-  return listed.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(first, first + size);
+  const number = Number(params.get("page") ?? 1);
+  const state = params.get("state") ?? "open";
+  const oldestFirst = params.get("sort") === "created" && params.get("direction") === "asc";
+  const listed = items
+    .filter((item) => state === "all" || item.state === state)
+    .sort((a, b) => (oldestFirst ? a.created_at.localeCompare(b.created_at) || a.number - b.number : b.updated_at.localeCompare(a.updated_at)));
+  const cursorOf = (item: T) => Buffer.from(`${item.created_at} ${item.number}`).toString("base64");
+  const after = params.get("after");
+  const first = after === null ? (number - 1) * size : listed.findIndex((item) => cursorOf(item) === after) + 1;
+  const page = listed.slice(first, first + size);
+  const next = first + size < listed.length ? new URLSearchParams({ ...Object.fromEntries(params), page: String(number + 1), after: cursorOf(page.at(-1)!) }) : null;
+  return { page, next };
 }
 
 /** Answers the App's part of GitHub; false when the request isn't part of it. */
@@ -183,13 +210,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
   if (testLogin) {
     if (request.method === "PUT") {
       const { repositories, installed, authorized = false, needsApproval = false } = JSON.parse(body) as AccountOptions;
-      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [] }) => ({
-        id: (lastId += 1),
-        name,
-        private: isPrivate,
-        pulls: pulls.map((title, index) => newItem(FIRST.pulls + index, title)),
-        issues: issues.map((title, index) => newItem(FIRST.issues + index, title)),
-      }));
+      const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [] }) => {
+        const repository: Repository = { id: (lastId += 1), name, private: isPrivate, pulls: [], issues: [] };
+        addItems(repository, "issues", issues);
+        addItems(repository, "pulls", pulls);
+        return repository;
+      });
       accounts.set(testLogin, {
         login: testLogin,
         authorized,
@@ -217,7 +243,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       const { repository: name, to, ...change } = JSON.parse(body) as ItemChange & { repository: string; to?: string };
       const repository = account.repositories.find((existing) => existing.name === name);
       if (!repository) return json(404, {});
-      if (testAction !== "rename") return json(200, changeItem(repository[testAction], FIRST[testAction], change));
+      if (testAction !== "rename") return json(200, changeItem(repository, testAction, change));
       repository.name = to ?? name;
     }
     return json(200, { ...account, waiting: held.get(testLogin)?.length ?? 0 });
@@ -334,6 +360,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     };
     if (!repository || !account.installation?.repositories.includes(repository.id)) return answer(404, { message: "Not Found" });
     const { id, name, pulls, issues } = repository;
+    if (url.pathname === "/search/issues") {
+      // Only the repository's name as it is now finds anything.
+      const [, asked, state] = /^repo:(\S+) is:issue state:(open|closed)$/.exec(url.searchParams.get("q") ?? "") ?? [];
+      if (asked !== name) return answer(422, { message: "Validation Failed" });
+      return answer(200, { total_count: issues.filter((item) => item.state === state).length, incomplete_results: false, items: [] });
+    }
     if (url.pathname === `/repositories/${id}`) return answer(200, apiRepository(repository));
     const base = [`/repositories/${id}`, `/repos/${name}`].find((start) => url.pathname.startsWith(`${start}/`));
     const [, kind, number] = /^\/(pulls|issues)(?:\/(\d+))?$/.exec(base ? url.pathname.slice(base.length) : "") ?? [];
@@ -344,9 +376,10 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       return found ? answer(200, found) : answer(404, { message: "Not Found" });
     }
     // While nothing on the page changed, whoever sends its tag back gets only that.
-    const page = pageOf(all, url.searchParams);
+    const { page, next } = pageOf(all, url.searchParams);
     const tag = `W/"${createHash("sha256").update(JSON.stringify(page)).digest("hex")}"`;
     response.setHeader("ETag", tag);
+    if (next) response.setHeader("Link", `<https://api.github.com/repositories/${id}/${kind}?${next}>; rel="next"`);
     return request.headers["if-none-match"] === tag ? answer(304, null) : answer(200, page);
   }
   return false;

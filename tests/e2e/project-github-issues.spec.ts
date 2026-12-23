@@ -152,7 +152,7 @@ test("the ? beside the switch says what it does, from the keyboard too", async (
   await expect(text).toContainText(
     `When this is on, each new issue opened in ${github.full("plans")} becomes a task in this project, and its title, description, status, labels and assignee keep following GitHub. AI Multi checks GitHub when someone opens this project or clicks Sync now, so a change made on GitHub shows up on the next visit.`,
   );
-  await expect(text).toContainText("Issues that already exist aren’t added. Turning sync off keeps the tasks and stops updating them.");
+  await expect(text).toContainText("Issues that already exist aren’t added; use Import issues for those. Turning sync off keeps the tasks and stops updating them.");
   await expectAccessible(page, "the switch's help");
   // All of it on the screen, a phone's too.
   const [box, screen] = [(await text.boundingBox())!, page.viewportSize()!];
