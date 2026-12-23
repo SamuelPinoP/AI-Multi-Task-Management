@@ -1,8 +1,9 @@
 import "server-only";
 
-// Tasks that follow a connected repository's issues (#488), in the database. A sync calls these inside its transaction,
-// which holds the project locked, and the tasks that follow the issues (src/lib/github-sync.ts). What a task takes from its
-// issue is in github-issues-core.ts, and the writes to the tasks in task-writes.ts.
+// Tasks made of a connected repository's issues (#488), in the database. A sync calls these inside its transaction, which
+// holds the project locked, and the tasks that follow the issues (src/lib/github-sync.ts), and so does an import
+// (src/lib/github-import.ts). What a task takes from its issue is in github-issues-core.ts, and the writes to the tasks in
+// task-writes.ts.
 import type { Prisma } from "@prisma/client";
 import type { GithubIssue } from "@/lib/github-issues-core";
 import { issueAssignee, issueDescription, issueLabelNames, issueTitle } from "@/lib/github-issues-core";
@@ -13,7 +14,7 @@ import { createIssueTasks, matchTasksToIssues, type IssueTaskFields } from "@/li
 type Tx = Prisma.TransactionClient;
 /** The project and the repository it's connected to. */
 type Connected = { projectId: string; repositoryId: string };
-type IssueRecord = GithubRecord & { issue: GithubIssue };
+export type IssueRecord = GithubRecord & { issue: GithubIssue };
 
 /** The project's label for each name, in lower case (`labelNameKey`). It makes the missing ones, as far as a project may have more. */
 async function projectLabels(tx: Tx, projectId: string, names: readonly string[]) {
@@ -60,8 +61,16 @@ async function matchIssues(tx: Tx, projectId: string, records: readonly IssueRec
 /**
  * Makes a task of each of `records` that never became one in this project. Each issue's row in `SyncedIssue` says that it
  * did, even once the task is gone, and the database keeps it to one, so no run makes a second one. Gives how many it made.
+ *
+ * The tasks follow their issues, unless someone imports them (#489) into a project that doesn't sync them: those are people's
+ * to change from the start, and keep their issue as one someone pasted, like the tasks left once the switch is turned off.
  */
-export async function addIssueTasks(tx: Tx, { projectId, repositoryId }: Connected, records: readonly IssueRecord[]) {
+export async function addIssueTasks(
+  tx: Tx,
+  { projectId, repositoryId }: Connected,
+  records: readonly IssueRecord[],
+  { follow = true, importedBy = null }: { follow?: boolean; importedBy?: string | null } = {},
+) {
   if (records.length === 0) return 0;
   const keys = await tx.syncedIssue.createManyAndReturn({
     data: records.map(({ number }) => ({ projectId, repositoryId, number })),
@@ -78,9 +87,9 @@ export async function addIssueTasks(tx: Tx, { projectId, repositoryId }: Connect
     openedAt: record.issue.openedAt,
     closedAt: record.state === "CLOSED" ? record.changedAt : null,
     fields: fieldsOf(record),
-    link: { ...githubLinkFields(record), repositoryId },
+    link: { ...githubLinkFields(record), repositoryId, follows: follow, pasted: !follow },
   }));
-  await createIssueTasks(issues, { userId, projectId }, tx);
+  await createIssueTasks(issues, { userId, projectId, importedBy }, tx);
   return added.length;
 }
 

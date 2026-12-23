@@ -22,6 +22,7 @@ import { getAddableTeammates } from "@/lib/project-people";
 import { canConnectGithub, canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { readGithubArrival } from "@/lib/github-connect-core";
+import { loadIssueImport } from "@/lib/github-import";
 import { followedIssue } from "@/lib/github-links";
 import { syncGithubAfter } from "@/lib/github-sync";
 import { markProjectOpened } from "@/lib/recent-shortcuts";
@@ -114,6 +115,8 @@ export default async function ProjectDetailPage({
   // Without the app's settings, a connected repository works as a public link (#487).
   const githubConnected = githubApp && githubConnection(project) !== null;
   if (githubConnected) await syncGithubAfter({ userId: user.id, projectId: project.id });
+  // An import that stopped halfway goes on from there (#489), for those who can import.
+  const issueImport = githubConnected && canConnectGithub(role) ? await loadIssueImport(project.id) : null;
   // People the owner or an admin could add from their other projects (#393).
   const candidates = canManageMembers(role) ? await getAddableTeammates(project.id, user.id) : [];
   const timeZone = await getUserTimeZone();
@@ -235,6 +238,7 @@ export default async function ProjectDetailPage({
           connected={githubConnected}
           rules={{ syncIssues: project.githubIssuesSince !== null, startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}
           followers={project.tasks.filter((task) => followedIssue(task.links)).length}
+          unfinishedImport={issueImport?.finished ? null : issueImport}
           syncedAt={project.githubSyncedAt?.toISOString() ?? null}
           canLink={isOwner}
           canConnect={githubApp && canConnectGithub(role)}

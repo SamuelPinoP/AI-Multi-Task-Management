@@ -15,6 +15,7 @@ import { refreshCalendarFeeds, requestAppUrl } from "@/lib/calendar-feed-store";
 import type { GithubConnection } from "@/lib/github-app";
 import { getGithubApp, getGithubInstallations } from "@/lib/github-connect";
 import type { GithubProblem } from "@/lib/github-core";
+import { GITHUB_IMPORT } from "@/lib/github-import-core";
 import { addIssueTasks, updateIssueTasks } from "@/lib/github-issues";
 import { issuesSince, wholeSecond } from "@/lib/github-issues-core";
 import {
@@ -30,6 +31,7 @@ import {
   type GithubSyncRules,
   type LinkableTask,
 } from "@/lib/github-sync-core";
+import { forgetImport } from "@/lib/import/store";
 import { prisma } from "@/lib/prisma";
 import { notifyLive } from "@/lib/realtime-server";
 import { moveTasksForGithub } from "@/lib/task-writes";
@@ -48,7 +50,7 @@ const LATER_RUN_PAGES = 10;
 const MAX_ASKED_ALONE = 20;
 /** How long coming back to a tab waits for a run. A slower one goes on by itself. */
 const RETURN_WAIT_MS = 3_000;
-const TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
+export const TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
 
 /** A project's run, taken by this request, with what the run before it left. */
 type Run = GithubConnection & {
@@ -207,7 +209,7 @@ type Connected = GithubConnection & { projectId: string };
 type Rules = GithubSyncRules & { startedAt: Date | null; issuesSince: Date | null };
 
 /** Locks the project for this transaction, and reads its switches; null when it's no longer connected to the repository. */
-async function lockConnection(tx: Tx, { projectId, repositoryId }: Connected): Promise<Rules | null> {
+export async function lockConnection(tx: Tx, { projectId, repositoryId }: Connected): Promise<Rules | null> {
   const [project] = await tx.$queryRaw<(Omit<Rules, "floor"> & { syncedAt: Date | null; connectedAt: Date | null })[]>`
     SELECT "githubStartOnOpen" AS "startOnOpen", "githubFinishOnMerge" AS "finishOnMerge", "githubSyncStartedAt" AS "startedAt",
       "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt", "githubIssuesSince" AS "issuesSince"
@@ -313,6 +315,7 @@ export async function setProjectRepository(tx: Tx, projectId: string, repository
   if (count === 0) return false;
   await tx.taskLink.deleteMany({ where: { repositoryId: { not: null }, task: { projectId } } });
   await tx.syncedIssue.deleteMany({ where: { projectId } });
+  await forgetImport({ projectId, source: GITHUB_IMPORT }, tx);
   return true;
 }
 

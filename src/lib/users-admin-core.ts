@@ -18,6 +18,7 @@ export type ActivityActionName =
   | "CREATED_TASK"
   | "COMPLETED_TASK"
   | "UPDATED_TASK"
+  | "IMPORTED_TASKS"
   | "CREATED_EVENT"
   | "CREATED_PROJECT"
   | "COMMENTED"
@@ -80,6 +81,7 @@ const ACTIVITY_LABELS: Record<ActivityActionName, { one: string; count: (n: numb
   CREATED_TASK: { one: "Created a task", count: (n) => `Created ${plural(n, "task")}` },
   COMPLETED_TASK: { one: "Completed a task", count: (n) => `Completed ${plural(n, "task")}` },
   UPDATED_TASK: { one: "Changed a task", count: (n) => `Changed ${plural(n, "task")}` },
+  IMPORTED_TASKS: { one: "Imported tasks", count: (n) => (n === 1 ? "Imported tasks once" : `Imported tasks ${n.toLocaleString("en-US")} times`) },
   CREATED_NOTE: { one: "Created a note", count: (n) => `Created ${plural(n, "note")}` },
   CREATED_EVENT: { one: "Created an event", count: (n) => `Created ${plural(n, "event")}` },
   CREATED_PROJECT: { one: "Created a project", count: (n) => `Created ${plural(n, "project")}` },

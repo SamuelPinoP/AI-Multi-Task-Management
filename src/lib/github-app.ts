@@ -13,8 +13,10 @@ import {
   type GithubProblem,
   type GithubSummary,
 } from "@/lib/github-core";
+import type { IssueCounts, IssueScope } from "@/lib/github-import-core";
 import { readGithubRecord, type GithubItemKind, type GithubRecord } from "@/lib/github-sync-core";
 import { pkceChallenge } from "@/lib/google-auth-core";
+import { IMPORT_PAGE_SIZE } from "@/lib/import/core";
 
 /** Vercel functions have short time limits, and someone is waiting: give up on a slow answer. */
 const TIMEOUT_MS = 8_000;
@@ -91,6 +93,18 @@ const CHANGES_PER_PAGE = 30;
 /** Whether one of GitHub's issues is a pull request, which it says on those alone. */
 const isPullRequest = (issue: unknown) => Boolean((issue as { pull_request?: unknown } | null)?.pull_request);
 
+/**
+ * What asks for the page after this one, out of the address GitHub gives for it, or null on the last page: a cursor, which
+ * holds on to its place while issues come and go, with a page number. Nothing else of the address counts, so an answer can't
+ * send the token elsewhere.
+ */
+function nextPage(link: string | null) {
+  const [, address] = /<([^<>]*)>\s*;\s*rel="next"/.exec(link ?? "") ?? [];
+  if (!address || !URL.canParse(address)) return null;
+  const given = new URL(address).searchParams;
+  return new URLSearchParams(["after", "page"].flatMap((name) => (given.has(name) ? [[name, given.get(name)!]] : []))).toString() || null;
+}
+
 type Token = { value: string; mintedAt: number; expiresAt: number };
 type Answer<T> = T | { problem: GithubProblem };
 type InstallationOptions = { fetch?: typeof globalThis.fetch; now?: () => number; wait?: (ms: number) => Promise<unknown> };
@@ -158,9 +172,9 @@ export function githubInstallations(
    *
    * `etag` is what GitHub gave with this answer last time. While nothing in it changed, GitHub says only that, which
    * doesn't count toward its limits, and `data` is null. GitHub ties it to the token too: with a new one, all of it comes
-   * again.
+   * again. `next` is what asks for the page after this one (`nextPage`).
    */
-  async function get(connection: GithubConnection, path: string, etag: string | null = null): Promise<Answer<{ data: unknown; etag: string | null }>> {
+  async function get(connection: GithubConnection, path: string, etag: string | null = null): Promise<Answer<{ data: unknown; etag: string | null; next: string | null }>> {
     let waited = false;
     try {
       for (let tries = 1; ; tries += 1) {
@@ -172,8 +186,8 @@ export function githubInstallations(
           cache: "no-store",
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        if (etag && response.status === 304) return { data: null, etag };
-        if (response.ok) return { data: await response.json(), etag: response.headers.get("etag") };
+        if (etag && response.status === 304) return { data: null, etag, next: null };
+        if (response.ok) return { data: await response.json(), etag: response.headers.get("etag"), next: nextPage(response.headers.get("link")) };
         if (isRateLimited(response)) return { problem: "rate-limited" };
         if ((response.status === 401 || response.status === 403) && tries < 3) {
           if (!waited && now() - token.mintedAt < NEW_TOKEN_MS) {
@@ -185,7 +199,7 @@ export function githubInstallations(
           continue;
         }
         // The repository has its issues turned off, so there are none, or this one was deleted.
-        if (response.status === 410) return { data: [], etag: null };
+        if (response.status === 410) return { data: [], etag: null, next: null };
         if (response.status !== 404) logFailure("installation-read", response.status);
         return { problem: response.status === 404 ? "not-included" : "unavailable" };
       }
@@ -267,7 +281,46 @@ export function githubInstallations(
     return record ? { record } : { problem: "unavailable" };
   }
 
-  return { repository, summary, changes, item };
+  /** How many open and closed issues the repository has (#489), as GitHub's search counts them, which leaves out its pull requests. */
+  async function issueCounts(connection: GithubConnection): Promise<Answer<IssueCounts>> {
+    // The search takes a repository by its name, which can have changed since it was connected.
+    const found = await repository(connection);
+    if ("problem" in found) return found;
+    const count = async (state: "open" | "closed"): Promise<Answer<{ count: number }>> => {
+      const query = new URLSearchParams({ q: `repo:${found.repository.full_name} is:issue state:${state}`, per_page: "1" });
+      const answer = await get(connection, `/search/issues?${query}`);
+      if ("problem" in answer) return answer;
+      const total = (answer.data as { total_count?: unknown } | null)?.total_count;
+      return typeof total === "number" ? { count: total } : { problem: "unavailable" };
+    };
+    const [open, closed] = await Promise.all([count("open"), count("closed")]);
+    if ("problem" in open) return open;
+    return "problem" in closed ? closed : { open: open.count, closed: closed.count };
+  }
+
+  /**
+   * One page of the repository's issues (#489), the oldest first: the first one, or the one that starts where the page before
+   * it said (`next`). `unreadable` has the numbers of those that can't be read, or null for one without. GitHub lists pull
+   * requests among them, which are left out, so a page can hold fewer issues than it could, or none.
+   */
+  async function issuePage(
+    connection: GithubConnection,
+    { repo, scope, position }: { repo: string; scope: IssueScope; position: string | null },
+  ): Promise<Answer<{ records: GithubRecord[]; unreadable: (number | null)[]; next: string | null }>> {
+    const answer = await get(connection, `${itemsPath(connection, "ISSUE")}?state=${scope}&sort=created&direction=asc&per_page=${IMPORT_PAGE_SIZE}${position ? `&${position}` : ""}`);
+    if ("problem" in answer) return answer;
+    const records: GithubRecord[] = [];
+    const unreadable: (number | null)[] = [];
+    for (const issue of Array.isArray(answer.data) ? (answer.data as unknown[]) : []) {
+      if (isPullRequest(issue)) continue;
+      const record = readGithubRecord(issue, "ISSUE", repo);
+      if (record?.issue) records.push(record);
+      else unreadable.push(typeof (issue as { number?: unknown } | null)?.number === "number" ? (issue as { number: number }).number : null);
+    }
+    return { records, unreadable, next: answer.next };
+  }
+
+  return { repository, summary, changes, item, issueCounts, issuePage };
 }
 
 export type GithubInstallations = ReturnType<typeof githubInstallations>;
