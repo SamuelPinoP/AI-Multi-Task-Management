@@ -64,7 +64,7 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   await expect(actions(editor)).toHaveText(["Sync now"]);
 
   // The account keeps the GitHub username. The person's token went back to GitHub, and the app's tokens open this one
-  // repository, for reading.
+  // repository, for reading: its issues and pull requests, or its workflow runs (#491).
   const { rows } = await queryDatabase(
     `SELECT "githubUsername", (SELECT count(*)::int FROM "GithubRepositoryList" WHERE "userId" = "User".id) AS lists FROM "User" WHERE id = $1`,
     [await sessionUserId(context)],
@@ -73,7 +73,10 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   const { personTokens, installationTokens, installation, repositories } = await github.state();
   expect(personTokens).toEqual([]);
   expect(installationTokens.length).toBeGreaterThan(0);
-  for (const asked of installationTokens) expect(asked).toEqual({ repository_ids: [repositories[0].id], permissions: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" } });
+  for (const { repository_ids, permissions } of installationTokens) {
+    expect(repository_ids).toEqual([repositories[0].id]);
+    expect([{ metadata: "read", issues: "read", pull_requests: "read" }, { metadata: "read", actions: "read" }]).toContainEqual(permissions);
+  }
   expect(leaks).toEqual([]);
   // How the server opens the repository stays on the server.
   expect(await storedConnection(projectId)).toEqual({
