@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { mintAccessToken } from "../../src/lib/mcp/access-token";
+import { connectedProject, sync as syncGithub } from "./github-projects";
 import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
 // AI apps over MCP (#478): the MCP SDK's own client against the local server, with a token this
@@ -369,4 +370,40 @@ test("an app allowed to make changes creates, changes and completes tasks as the
   const calls = await queryDatabase<{ tool: string; outcome: string }>(`SELECT tool, outcome FROM "McpToolCall" WHERE "userId" = $1 ORDER BY "createdAt", tool`, [userId]);
   expect(calls.rows.filter((row) => row.outcome !== "OK")).toEqual([]);
   expect(calls.rows.map((row) => row.tool).sort()).toEqual(["complete_task", "create_project", "create_tasks", "create_tasks", "delete_task", "update_task"].sort());
+});
+
+test("an app can't change what a task takes from the GitHub issue it follows, and hears where to (#488)", async ({ page, context, request, baseURL }) => {
+  const { projectId, github } = await connectedProject(page, context, "MCP follower");
+  expect((await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: true } })).ok()).toBe(true);
+  await github.issue("plans", { title: "Too bright", body: "At night.", labels: ["bug"] });
+  await syncGithub(page, projectId);
+  const read = async () => (await queryDatabase<{ id: string; userId: string; title: string; description: string; status: string; priority: string }>(`SELECT id, "userId", title, description, status, priority FROM "Task" WHERE "projectId" = $1`, [projectId])).rows;
+  const [{ id: task, userId }] = await read();
+  const { resource } = await mcpResource(request);
+  const scopes = ["read", "write"];
+  const writer = await connect(baseURL!, mintAccessToken({ userId, grantId: await addGrant(userId, scopes), clientId: CLIENT_ID, scopes, resource }, { secret: MCP_TOKEN_SECRET }));
+  try {
+    const changes: [string, Record<string, unknown>][] = [
+      ["complete_task", {}],
+      ["update_task", { status: "IN_PROGRESS" }],
+      ["update_task", { title: "Mine" }],
+      ["update_task", { description: "Mine" }],
+      ["update_task", { labels: [] }],
+      // The part that would be fine alone doesn't go through either: the app hears that nothing changed.
+      ["update_task", { title: "Mine", priority: "URGENT" }],
+    ];
+    for (const [tool, change] of changes) {
+      const { text } = await call(writer, tool, { task, ...change });
+      expect(text, `${tool} ${JSON.stringify(change)}`).toContain(
+        "Nothing was changed: AI Multi refused it (“Too bright” follows issue #1 on GitHub. Change its title, description, status, labels and assignee there).",
+      );
+    }
+    expect(await read()).toEqual([{ id: task, userId, title: "Too bright", description: "At night.", status: "TODO", priority: "NONE" }]);
+
+    const updated = await call(writer, "update_task", { task, priority: "HIGH" });
+    expect(updated.answer?.data.changed, updated.text).toBe("Changed “Too bright”: set the priority to High.");
+  } finally {
+    await writer.close();
+  }
+  expect(await read()).toMatchObject([{ title: "Too bright", description: "At night.", status: "TODO", priority: "HIGH" }]);
 });

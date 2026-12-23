@@ -1,73 +1,12 @@
-import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { Pool } from "pg";
-import { loginToGithub } from "./github-app-stub";
-import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { activity, addTask, connectedProject, dueAgain, newProject, panel, pullRequests, readTask, settled, status, sync, synced, type Github } from "./github-projects";
+import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn } from "./helpers";
 
 // #283: the pull requests of a project's connected repository show on the tasks they name, start them, and finish them
 // when they merge. GitHub is played by tests/e2e/github-app-stub.ts, where each test opens and merges pull requests of its
 // own. They say when they last changed ("today at 3:42 PM"), so the browser runs where it's midday.
 test.use({ timezoneId: middayTimeZone() });
-
-type CreatedTask = { id: string; number: number; title: string };
-type Github = Awaited<ReturnType<typeof loginToGithub>>;
-
-const panel = (page: Page) => page.getByRole("region", { name: "GitHub" });
-const pullRequests = (page: Page) => page.getByRole("region", { name: /^Pull requests/ });
-const activity = (page: Page) => page.getByRole("region", { name: "Activity" });
-const status = (page: Page, name: string) => page.getByRole("button", { name: `Status: ${name}`, exact: true });
-
-async function newProject(page: Page) {
-  const response = await page.request.post("/api/projects", { data: { name: uniqueName("GitHub sync") } });
-  expect(response.ok(), await response.text()).toBe(true);
-  return ((await response.json()) as { id: string }).id;
-}
-
-async function addTask(page: Page, projectId: string | null, title: string) {
-  const response = await page.request.post("/api/tasks", { data: { title, projectId } });
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as CreatedTask;
-}
-
-/** Someone new, whose project is connected to their private repository "plans". */
-async function connectedProject(page: Page, context: BrowserContext, label: string, repositories: Parameters<typeof loginToGithub>[1]["repositories"] = [{ name: "plans", private: true }]) {
-  await signUpAndLogIn(page, label);
-  const projectId = await newProject(page);
-  const github = await loginToGithub(context, { authorized: true, installed: repositories.map(({ name }) => name), repositories });
-  await connect(page, projectId, github);
-  return { projectId, github };
-}
-
-async function connect(page: Page, projectId: string, github: Github) {
-  await page.goto(`/projects/${projectId}`);
-  await panel(page).getByRole("button", { name: "Connect GitHub" }).click();
-  await page.getByRole("dialog", { name: "Choose a repository" }).getByRole("option", { name: github.full("plans") }).click();
-  await expect(panel(page).getByRole("button", { name: "Disconnect" })).toBeVisible();
-}
-
-/** Waits for the project's last sync to end, then makes it 3 minutes old, so the next page that shows its tasks asks GitHub again. */
-async function dueAgain(projectId: string) {
-  const age = `UPDATE "Project" SET "githubSyncStartedAt" = "githubSyncStartedAt" - interval '3 minutes', "githubSyncedAt" = "githubSyncedAt" - interval '3 minutes'
-    WHERE id = $1 AND "githubSyncedAt" = "githubSyncStartedAt"`;
-  await expect.poll(async () => (await queryDatabase(age, [projectId])).rowCount, { message: "the last sync ends" }).toBe(1);
-}
-
-/** Waits for a sync set off since `dueAgain`, by a page the test opened, say. */
-async function synced(projectId: string) {
-  const recent = `SELECT 1 FROM "Project" WHERE id = $1 AND "githubSyncedAt" = "githubSyncStartedAt" AND "githubSyncedAt" > now() AT TIME ZONE 'utc' - interval '2 minutes'`;
-  await expect.poll(async () => (await queryDatabase(recent, [projectId])).rowCount, { message: "a page sets off a sync" }).toBe(1);
-}
-
-/** Brings the project up to date, as Sync now does. */
-async function sync(page: Page, projectId: string) {
-  await dueAgain(projectId);
-  const response = await page.request.post(`/api/projects/${projectId}/github/sync`);
-  expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()) as { message: string; changed: boolean };
-}
-
-async function readTask(page: Page, id: string) {
-  return (await (await page.request.get(`/api/tasks/${id}`)).json()) as { status: string; priority: string; links: { number: number; closes: boolean; pasted: boolean }[] };
-}
 
 /** The syncs GitHub was asked for: how many times for the pull requests that changed, and what it answered. */
 async function askedForChanges(github: Github) {
@@ -327,6 +266,7 @@ test("Sync now says what came of it, for everyone in the project, at most every 
   await syncNow(page).click();
   await expect(says(page)).toHaveText(/^GitHub was asked less than 2 minutes ago\. You can sync again in \d+ seconds?\.$/);
   await expect(panel(page)).toContainText(/Last synced today at \d+:\d\d [AP]M/);
+  await settled(page);
   await dueAgain(projectId);
   await syncNow(page).click();
   await expect(says(page)).toHaveText("Nothing new on GitHub.");
@@ -336,15 +276,20 @@ test("Sync now says what came of it, for everyone in the project, at most every 
   const card = editor.getByRole("article").filter({ hasText: task.title });
   await expect(card).toBeVisible();
   await github.pull("plans", { title: `AM-${task.number}: dark mode`, draft: true });
+  // Until the panel has loaded, a second one says so.
+  await expect(says(editor)).toHaveCount(1);
   await dueAgain(projectId);
   await syncNow(editor).click();
   await expect(says(editor)).toHaveText("1 task moved, 1 link updated.");
   await expect(card).toContainText("Pull request #21: draft");
   await expect(card).toContainText("Status: IN_PROGRESS");
   await editor.context().close();
+  // The owner's open page hears of it too.
+  await expect(page.getByRole("article").filter({ hasText: task.title })).toContainText("Status: IN_PROGRESS");
 
   // When GitHub can't be read, it says why.
   await github.suspend();
+  await settled(page);
   await dueAgain(projectId);
   await syncNow(page).click();
   await expect(says(page)).toHaveText(`AI Multi is suspended on GitHub, so it can't read ${github.full("plans")} until the suspension is lifted there.`);

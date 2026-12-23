@@ -3,7 +3,9 @@ import "server-only";
 // Keeping tasks' pull requests current (#283). Nothing runs on a timer: opening a page that shows a connected project's
 // tasks, coming back to one, or Sync now sets off a run, unless the project's last one set out less than 2 minutes ago. A
 // run asks GitHub what changed since the one before, links the tasks that pull requests name, and moves them as the
-// project's switches say. The rules are in github-sync-core.ts and github-mentions.ts, the requests in github-app.ts.
+// project's switches say. While the project syncs new issues (#488), it also makes a task of each and keeps the tasks it
+// made like their issues. The rules are in github-sync-core.ts, github-mentions.ts and github-issues-core.ts, the requests
+// in github-app.ts, and the issues' tasks in github-issues.ts.
 //
 // Every change here locks the project first, then its tasks, then writes: a run, a pasted address and a disconnect wait
 // for each other, no task leaves the project halfway, and nothing deadlocks.
@@ -13,20 +15,24 @@ import { refreshCalendarFeeds, requestAppUrl } from "@/lib/calendar-feed-store";
 import type { GithubConnection } from "@/lib/github-app";
 import { getGithubApp, getGithubInstallations } from "@/lib/github-connect";
 import type { GithubProblem } from "@/lib/github-core";
+import { addIssueTasks, updateIssueTasks } from "@/lib/github-issues";
+import { issuesSince, wholeSecond } from "@/lib/github-issues-core";
 import {
   GITHUB_SYNC_SECONDS,
+  changedByGithubSync,
   githubSyncFloor,
   isOpenOnGithub,
   planGithubSync,
   type GithubItemKind,
   type GithubLink,
   type GithubRecord,
+  type GithubSyncCounts,
   type GithubSyncRules,
   type LinkableTask,
 } from "@/lib/github-sync-core";
 import { prisma } from "@/lib/prisma";
 import { notifyLive } from "@/lib/realtime-server";
-import { moveTasksForPulls } from "@/lib/task-writes";
+import { moveTasksForGithub } from "@/lib/task-writes";
 
 type Tx = Prisma.TransactionClient;
 
@@ -54,10 +60,12 @@ type Run = GithubConnection & {
   connectedAt: Date | null;
   pullsEtag: string | null;
   issuesEtag: string | null;
+  /** When someone turned "Sync new issues" on (#488); null while it's off. */
+  issuesSince: Date | null;
 };
 
-/** What came of a run: how many links it changed and tasks it moved, or why GitHub couldn't be read. */
-export type GithubSyncResult = { links: number; moved: number } | { problem: GithubProblem };
+/** What came of a run: what it changed, or why GitHub couldn't be read. */
+export type GithubSyncResult = GithubSyncCounts | { problem: GithubProblem };
 
 /**
  * Takes the runs that are due, so that this request makes them: one statement checks the time and sets it, so of two
@@ -81,7 +89,7 @@ function takeRuns({ userId, projectId, taskId }: GithubSyncScope) {
     ))
     RETURNING "id" AS "projectId", "githubRepo" AS "repo", "githubInstallationId" AS "installationId", "githubRepositoryId" AS "repositoryId",
       "githubSyncStartedAt" AS "startedAt", "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt",
-      "githubPullsEtag" AS "pullsEtag", "githubIssuesEtag" AS "issuesEtag"`;
+      "githubPullsEtag" AS "pullsEtag", "githubIssuesEtag" AS "issuesEtag", "githubIssuesSince" AS "issuesSince"`;
 }
 
 /** Makes the runs of `scope` that are due, and gives what came of each. It never throws: the next page tries again. */
@@ -141,19 +149,20 @@ async function sync(run: Run, appUrl: string | null): Promise<GithubSyncResult> 
       // The repository changed meanwhile, or this run took so long that another one started.
       if (!rules || rules.startedAt?.getTime() !== run.startedAt.getTime()) return NOTHING;
       const applied = changes.records.length > 0 ? await applyRecords(tx, run, changes.records, rules) : NOTHING;
+      const added = rules.issuesSince ? await addIssueTasks(tx, run, issuesSince(changes.records, rules.issuesSince)) : 0;
       await tx.$executeRaw`
         UPDATE "Project" SET "githubSyncedAt" = "githubSyncStartedAt", "githubPullsEtag" = ${changes.pullsEtag}, "githubIssuesEtag" = ${changes.issuesEtag}
         WHERE "id" = ${run.projectId}`;
-      return applied;
+      return { ...applied, added };
     }, TRANSACTION);
     tellPeople(run.projectId, applied, { appUrl, everyTab: true });
-    return { links: applied.links, moved: applied.moved };
+    return applied;
   } catch (error) {
     return failed(error);
   }
 }
 
-/** Asks GitHub what changed since the last run: the pull requests, and the issues only when someone pasted one's address. */
+/** Asks GitHub what changed since the last run: the pull requests, and the issues only when tasks follow them or someone pasted one's address. */
 async function readChanges(run: Run): Promise<Changes | { problem: GithubProblem }> {
   const github = getGithubInstallations();
   if (!github) return { problem: "unavailable" };
@@ -167,17 +176,19 @@ async function readChanges(run: Run): Promise<Changes | { problem: GithubProblem
       distinct: ["number"],
     }),
   ]);
-  const read = (kind: GithubItemKind, etag: string | null) =>
+  const read = (kind: GithubItemKind, etag: string | null, since: Date | null) =>
     github.changes(run, kind, { repo: run.repo, etag, since, pages: since ? LATER_RUN_PAGES : FIRST_RUN_PAGES });
-  const issueNumbers = new Set(links.filter((link) => link.kind === "ISSUE").map((link) => link.number));
   const [pulls, issues] = await Promise.all([
-    read("PULL_REQUEST", joined ? null : run.pullsEtag),
-    issueNumbers.size > 0 ? read("ISSUE", run.issuesEtag) : null,
+    read("PULL_REQUEST", joined ? null : run.pullsEtag, since),
+    // The first run needn't look for issues from before the repository was connected, as it does for pull requests.
+    run.issuesSince || links.some((link) => link.kind === "ISSUE") ? read("ISSUE", run.issuesEtag, run.issuesSince ? (githubSyncFloor(run) ?? run.issuesSince) : since) : null,
   ]);
   if ("problem" in pulls) return pulls;
-  // Issues can be turned off on GitHub, which leaves pull requests as they are.
+  // Without the issues, a new one would never become a task: the next run has to look as far back as this one.
+  if (run.issuesSince && issues && "problem" in issues) return issues;
   const listed = issues && "records" in issues ? issues : null;
-  const records = [...(pulls.records ?? []), ...(listed?.records ?? []).filter((issue) => issueNumbers.has(issue.number))];
+  // Each issue GitHub listed goes on, followed or not: someone can turn "Sync new issues" on right now, and the next run won't see them again.
+  const records = [...(pulls.records ?? []), ...(listed?.records ?? [])];
 
   // When more changed than a run reads, the open links it didn't reach are asked for by number, or they'd stay open.
   const seen = new Set(records.map((record) => record.number));
@@ -193,25 +204,25 @@ async function readChanges(run: Run): Promise<Changes | { problem: GithubProblem
 // ---- Writing it down ---------------------------------------------------------------------------------------------------
 
 type Connected = GithubConnection & { projectId: string };
-type Rules = GithubSyncRules & { startedAt: Date | null };
+type Rules = GithubSyncRules & { startedAt: Date | null; issuesSince: Date | null };
 
 /** Locks the project for this transaction, and reads its switches; null when it's no longer connected to the repository. */
 async function lockConnection(tx: Tx, { projectId, repositoryId }: Connected): Promise<Rules | null> {
-  const [project] = await tx.$queryRaw<{ startOnOpen: boolean; finishOnMerge: boolean; startedAt: Date | null; syncedAt: Date | null; connectedAt: Date | null }[]>`
+  const [project] = await tx.$queryRaw<(Omit<Rules, "floor"> & { syncedAt: Date | null; connectedAt: Date | null })[]>`
     SELECT "githubStartOnOpen" AS "startOnOpen", "githubFinishOnMerge" AS "finishOnMerge", "githubSyncStartedAt" AS "startedAt",
-      "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt"
+      "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt", "githubIssuesSince" AS "issuesSince"
     FROM "Project" WHERE "id" = ${projectId} AND "githubRepositoryId" = ${repositoryId} AND "githubInstallationId" IS NOT NULL
     FOR NO KEY UPDATE`;
   return project ? { ...project, floor: githubSyncFloor(project) } : null;
 }
 
-type Applied = { links: number; moved: number; /** Whose tasks moved. */ owners: string[] };
-const NOTHING: Applied = { links: 0, moved: 0, owners: [] };
+type Applied = Required<GithubSyncCounts> & { /** Whose tasks moved. */ owners: string[] };
+const NOTHING: Applied = { added: 0, moved: 0, updated: 0, links: 0, owners: [] };
 
 /** Who pasted a pull request's or an issue's address, and on which task. */
 type Paste = { taskId: string; userId: string };
 
-/** Links the project's tasks to `records` and moves them, inside a transaction that holds the project (`lockConnection`). */
+/** Links the project's tasks to `records`, moves them, and brings the ones that follow an issue up to date, inside a transaction that holds the project (`lockConnection`). */
 async function applyRecords(tx: Tx, { projectId, repositoryId }: Connected, records: GithubRecord[], rules: GithubSyncRules, paste?: Paste): Promise<Applied> {
   const items = records.map((record) => record.number);
   const named = [...new Set(records.flatMap((record) => [...record.names.keys()]))];
@@ -224,24 +235,37 @@ async function applyRecords(tx: Tx, { projectId, repositoryId }: Connected, reco
   if (tasks.length === 0) return NOTHING;
   const links = await tx.taskLink.findMany({
     where: { repositoryId, number: { in: items }, taskId: { in: tasks.map((task) => task.id) } },
-    select: { id: true, taskId: true, kind: true, number: true, url: true, title: true, author: true, state: true, changedAt: true, closes: true, pasted: true },
+    select: { id: true, taskId: true, kind: true, number: true, url: true, title: true, author: true, state: true, changedAt: true, closes: true, pasted: true, follows: true },
   });
 
   const plan = planGithubSync({ records, tasks, links: links as GithubLink[], rules, pastedTo: paste?.taskId });
   if (plan.create.length > 0) await tx.taskLink.createMany({ data: plan.create.map((link) => ({ ...link, repositoryId })) });
-  for (const { id, fields } of plan.update) await tx.taskLink.update({ where: { id }, data: fields });
+  for (const { id, fields } of plan.update) await tx.taskLink.updateMany({ where: { id }, data: fields });
   if (plan.remove.length > 0) await tx.taskLink.deleteMany({ where: { id: { in: plan.remove } } });
-  const owners = await moveTasksForPulls(plan.moves, paste?.userId ?? null, tx);
-  // One task can move twice, when a pull request opened it and another one's merge finished it since the last run.
-  return { links: plan.create.length + plan.update.length + plan.remove.length, moved: new Set(plan.moves.map((move) => move.taskId)).size, owners };
+  // What an issue says first, so the news that it was closed has its title as it is now.
+  const edited = links.some((link) => link.follows) ? await updateIssueTasks(tx, { projectId, repositoryId }, records) : [];
+  const owners = await moveTasksForGithub(plan.moves, paste?.userId ?? null, tx);
+
+  // What people see of it. A task in the Trash keeps up unseen, and one can move twice, when a pull request opened it and
+  // another one's merge finished it since the last run.
+  const seen = new Set(tasks.filter((task) => !task.trashed).map((task) => task.id));
+  const moved = new Set(plan.moves.map((move) => move.taskId).filter((id) => seen.has(id)));
+  const updated = edited.filter((id) => seen.has(id) && !moved.has(id));
+  // A changed issue changes the link of the task that follows it too, which says nothing more.
+  const followed = new Map(links.filter((link) => link.follows).map((link) => [link.id, link.taskId]));
+  const told = new Set([...plan.moves.filter((move) => move.issue !== undefined).map((move) => move.taskId), ...edited]);
+  const relinked = plan.update.filter(({ id }) => !told.has(followed.get(id) ?? ""));
+  return { ...NOTHING, moved: moved.size, updated: updated.length, links: plan.create.length + relinked.length + plan.remove.length, owners };
 }
 
-/** Tells the project's people what changed: their open pages, and when a task moved, their phones and calendar feeds. */
-function tellPeople(projectId: string, { links, moved, owners }: Applied, { appUrl, everyTab }: { appUrl: string | null; everyTab: boolean }) {
-  if (links + moved === 0) return;
+/** Tells the project's people what changed: their open pages, and when a task did, their phones and calendar feeds. */
+function tellPeople(projectId: string, applied: Applied, { appUrl, everyTab }: { appUrl: string | null; everyTab: boolean }) {
+  if (!changedByGithubSync(applied)) return;
+  const { added, moved, updated, owners } = applied;
   const scope = { userIds: owners, projectIds: [projectId] };
-  notifyLive(scope, "change", {}, { everyTab, phones: moved > 0 });
-  if (moved > 0) refreshCalendarFeeds(scope, appUrl);
+  const tasks = added + moved + updated > 0;
+  notifyLive(scope, "change", {}, { everyTab, phones: tasks });
+  if (tasks) refreshCalendarFeeds(scope, appUrl);
 }
 
 // ---- Pasted addresses ------------------------------------------------------------------------------------------------
@@ -283,9 +307,29 @@ export async function setProjectRepository(tx: Tx, projectId: string, repository
       githubSyncedAt: null,
       githubPullsEtag: null,
       githubIssuesEtag: null,
+      githubIssuesSince: null,
     },
   });
   if (count === 0) return false;
   await tx.taskLink.deleteMany({ where: { repositoryId: { not: null }, task: { projectId } } });
+  await tx.syncedIssue.deleteMany({ where: { projectId } });
+  return true;
+}
+
+/**
+ * Turns "Sync new issues" on or off (#488), in a transaction. On: issues opened from now on become tasks. Off: the tasks
+ * stay, keep their issue as one someone pasted, and are people's to change. False, changing nothing, when the project isn't
+ * connected to a repository.
+ */
+export async function setIssueSync(tx: Tx, projectId: string, on: boolean) {
+  const [project] = await tx.$queryRaw<{ issuesSince: Date | null }[]>`
+    SELECT "githubIssuesSince" AS "issuesSince" FROM "Project" WHERE "id" = ${projectId} AND "githubInstallationId" IS NOT NULL AND "githubRepositoryId" IS NOT NULL
+    FOR NO KEY UPDATE`;
+  if (!project) return false;
+  // Two people can flip it at once: turned on already, it keeps its time.
+  if (on !== (project.issuesSince !== null)) {
+    await tx.project.update({ where: { id: projectId }, data: { githubIssuesSince: on ? wholeSecond(new Date()) : null }, select: { id: true } });
+  }
+  if (!on) await tx.taskLink.updateMany({ where: { follows: true, task: { projectId } }, data: { follows: false, pasted: true } });
   return true;
 }

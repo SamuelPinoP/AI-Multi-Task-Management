@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dayAndTime, describeGithubChange, githubLinksOf, pullRequestSummary, type TaskGithubLink } from "./github-links";
+import { dayAndTime, describeGithubChange, followedIssue, followsIssueText, githubLinksOf, pullRequestSummary, tasksFollowIssuesText, type TaskGithubLink } from "./github-links";
 
 const link = (fields: Partial<TaskGithubLink>): TaskGithubLink => ({
   id: "link",
@@ -12,6 +12,7 @@ const link = (fields: Partial<TaskGithubLink>): TaskGithubLink => ({
   state: "OPEN",
   closes: true,
   pasted: false,
+  follows: false,
   changedAt: "2026-12-22T15:00:00.000Z",
   ...fields,
 });
@@ -22,6 +23,20 @@ test("a task's pull requests and issues show apart, and where the task came from
   assert.deepEqual(githubLinksOf(links, "PULL_REQUEST").map(({ number }) => number), [12]);
   assert.deepEqual(githubLinksOf(links, "ISSUE").map(({ number }) => number), [3]);
   assert.deepEqual(githubLinksOf(undefined, "PULL_REQUEST"), []);
+});
+
+test("a task follows the issue it was made from, not one someone pasted (#488)", () => {
+  const made = link({ id: "made", kind: "ISSUE", number: 3, follows: true });
+  const pasted = link({ id: "pasted", kind: "ISSUE", number: 4, pasted: true });
+  assert.equal(followedIssue([link({}), pasted, made])?.id, "made");
+  assert.equal(followedIssue([link({}), pasted]), null);
+  assert.equal(followedIssue([]), null);
+  assert.equal(followedIssue(undefined), null);
+  assert.equal(followsIssueText("Too bright", 3), "“Too bright” follows issue #3 on GitHub. Change its title, description, status, labels and assignee there.");
+  const followers = [{ title: "Too bright", issue: 3 }, { title: "Too dark", issue: 4 }, { title: "Too slow", issue: 5 }];
+  assert.equal(tasksFollowIssuesText(followers.slice(0, 1)), followsIssueText("Too bright", 3));
+  assert.equal(tasksFollowIssuesText(followers.slice(0, 2)), "“Too bright” and “Too dark” follow issues on GitHub, so nothing changed. Change their status, labels and assignees there.");
+  assert.equal(tasksFollowIssuesText(followers), "“Too bright” and 2 other tasks follow issues on GitHub, so nothing changed. Change their status, labels and assignees there.");
 });
 
 test("one icon stands for a task's pull requests, an open one first", () => {

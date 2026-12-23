@@ -22,6 +22,7 @@ import { getAddableTeammates } from "@/lib/project-people";
 import { canConnectGithub, canManageMembers, PROJECT_ROLE_LABELS } from "@/lib/project-roles";
 import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { readGithubArrival } from "@/lib/github-connect-core";
+import { followedIssue } from "@/lib/github-links";
 import { syncGithubAfter } from "@/lib/github-sync";
 import { markProjectOpened } from "@/lib/recent-shortcuts";
 import { describeRepeat, firstOccurrenceEnd } from "@/lib/recurrence";
@@ -232,7 +233,8 @@ export default async function ProjectDetailPage({
           projectId={project.id}
           repo={project.githubRepo}
           connected={githubConnected}
-          rules={{ startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}
+          rules={{ syncIssues: project.githubIssuesSince !== null, startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}
+          followers={project.tasks.filter((task) => followedIssue(task.links)).length}
           syncedAt={project.githubSyncedAt?.toISOString() ?? null}
           canLink={isOwner}
           canConnect={githubApp && canConnectGithub(role)}

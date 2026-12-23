@@ -1,5 +1,6 @@
 "use client";
 
+import { ImageIcon } from "lucide-react";
 import { Children, createContext, useContext, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -10,6 +11,29 @@ const ChecklistLine = createContext<number | null>(null);
 
 type CheckHandler = (line: number, checked: boolean) => void;
 const CheckContext = createContext<{ onCheck?: CheckHandler; disabled: boolean }>({ disabled: true });
+
+/** Whether what's drawn is inside a link, where another one can't go. */
+const InLink = createContext(false);
+
+/** A picture as a link to it, named by its description, so nothing loads from its address until someone opens it. */
+function PictureLink({ src, alt }: { src: string | undefined; alt: string | undefined }) {
+  const inLink = useContext(InLink);
+  const name = (
+    <>
+      <ImageIcon aria-hidden="true" className="mr-1 inline h-[1em] w-[1em] align-[-0.125em]" />
+      {alt?.trim() || "Image"}
+    </>
+  );
+  return inLink || !src ? <span>{name}</span> : <NewTabLink href={src}>{name}</NewTabLink>;
+}
+
+function NewTabLink({ href, children, ...props }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow" {...props}>
+      <InLink.Provider value>{children}</InLink.Provider>
+    </a>
+  );
+}
 
 function ChecklistBox({ checked }: { checked: boolean }) {
   const line = useContext(ChecklistLine);
@@ -60,9 +84,9 @@ const COMPONENTS: Components = {
     void node; // Kept off the element.
     if (!href) return <span>{children}</span>;
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer nofollow" {...props}>
+      <NewTabLink href={href} {...props}>
         {children}
-      </a>
+      </NewTabLink>
     );
   },
   // A wide table or block of code scrolls sideways, so the keyboard can reach it to scroll it.
@@ -76,16 +100,35 @@ const COMPONENTS: Components = {
   },
 };
 
+const WITH_PICTURE_LINKS: Components = {
+  ...COMPONENTS,
+  img: ({ src, alt }) => <PictureLink src={typeof src === "string" ? src : undefined} alt={alt} />,
+};
+
 /**
  * Markdown as the app shows it (#433): headings, lists, checklists, links, tables and code. Raw
  * HTML shows as the text it is, and links that could run code are removed. With `onCheck`, the
- * checklist boxes tick and untick; it gets the item's line in `text` (1-based).
+ * checklist boxes tick and untick; it gets the item's line in `text` (1-based). `pictures="links"` is
+ * for a stranger's words, such as an issue's on a public repository (#488): showing a picture would
+ * tell its address who reads the page, and when.
  */
-export function MarkdownText({ text, onCheck, disabled = false, className }: { text: string; onCheck?: CheckHandler; disabled?: boolean; className?: string }): ReactNode {
+export function MarkdownText({
+  text,
+  onCheck,
+  disabled = false,
+  pictures = "shown",
+  className,
+}: {
+  text: string;
+  onCheck?: CheckHandler;
+  disabled?: boolean;
+  pictures?: "shown" | "links";
+  className?: string;
+}): ReactNode {
   return (
     <CheckContext.Provider value={{ onCheck, disabled }}>
       <div className={cn("markdown", className)}>
-        <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+        <Markdown remarkPlugins={[remarkGfm]} components={pictures === "links" ? WITH_PICTURE_LINKS : COMPONENTS}>
           {text}
         </Markdown>
       </div>

@@ -5,11 +5,13 @@ import "server-only";
 // function takes the database to use (Prisma, or a transaction's client so several changes apply
 // together) and returns the task or a refusal with its status (src/lib/writes.ts). The routes
 // check the request body first (src/lib/schemas/task.ts) and run the follow-ups.
+import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { createActivity } from "@/lib/activity";
+import { createActivities, createActivity } from "@/lib/activity";
 import { gainsEstimate, newSubtaskFollows } from "@/lib/ai/estimate-core";
 import type { Db } from "@/lib/db-client";
-import { githubVia, type GithubMove } from "@/lib/github-sync-core";
+import { followsIssueText } from "@/lib/github-links";
+import { githubIssueVia, githubVia, type GithubMove } from "@/lib/github-sync-core";
 import { dropLabelsOutsideScope, labelScopeFor, resolveTaskLabelIds, setTaskLabels } from "@/lib/labels-server";
 import { visibleNoteWhere } from "@/lib/note-access";
 import { prisma } from "@/lib/prisma";
@@ -17,6 +19,7 @@ import { canEditProjectContent, getProjectAccess, projectAccessWhere, unauthoriz
 import type { TaskCreateData, TaskUpdateData } from "@/lib/schemas/task";
 import { findSectionFor } from "@/lib/section-writes";
 import { nextCompletedAt } from "@/lib/task-completion";
+import type { TaskEventKind } from "@/lib/task-history";
 import { loadHistoryStates, recordTaskChanges, recordTaskCreated, type HistoryActor } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 import { activityText, refuse, type WriteActor, type WriteResult } from "@/lib/writes";
@@ -26,6 +29,8 @@ export type TaskWithDetails = Prisma.TaskGetPayload<{ include: ReturnType<typeof
 
 /** A task moved to the Trash: what Activity and the calendar feeds need. */
 export type TrashedTask = { id: string; title: string; userId: string; projectId: string | null };
+
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
 
 /** Tasks the person may change: their own and those in their projects, not in the Trash. */
 function changeableTaskWhere(id: string, userId: string): Prisma.TaskWhereInput {
@@ -129,20 +134,46 @@ export async function createTask(actor: WriteActor, input: TaskCreateData, db: D
   };
 }
 
+/** What a task takes from the GitHub issue it follows (#488), as the history names it. */
+const FROM_ISSUE: readonly TaskEventKind[] = ["TITLE", "DESCRIPTION", "STATUS", "ASSIGNEE", "LABEL_ADDED", "LABEL_REMOVED"];
+
+/** Whether `input` gives a task another title, description or assignee, or other labels. */
+async function rewritesTask(
+  task: { id: string; title: string; description: string | null; assigneeId: string | null },
+  input: Pick<TaskUpdateData, "title" | "description" | "assigneeId"> & { labelIds?: string[] },
+  db: Db,
+) {
+  if (input.title !== task.title || (input.description || null) !== task.description || input.assigneeId !== task.assigneeId) return true;
+  if (!input.labelIds) return false;
+  const labels = await db.taskLabel.findMany({ where: { taskId: task.id }, select: { labelId: true } });
+  return !sameSet(input.labelIds, labels.map((label) => label.labelId));
+}
+
 /** Replaces a task's fields with `input`, as the task's edit form saves it. */
 export async function updateTask(actor: WriteActor, id: string, input: TaskUpdateData, db: Db = prisma): Promise<WriteResult<TaskWithDetails>> {
-  let projectId = input.projectId;
-  let assigneeId = input.assigneeId;
-  let sectionId = input.sectionId;
+  let { projectId, assigneeId, sectionId, labelIds } = input;
 
-  // A subtask always stays in its parent's project (SMART-02) and section (#650).
-  const subtask = await db.task.findFirst({
-    where: { id, parentId: { not: null } },
-    select: { parent: { select: { projectId: true, sectionId: true } } },
+  const kept = await db.task.findUnique({
+    where: { id },
+    select: {
+      projectId: true,
+      assigneeId: true,
+      parent: { select: { projectId: true, sectionId: true } },
+      links: { where: { follows: true }, select: { number: true } },
+    },
   });
-  if (subtask?.parent) {
-    projectId = subtask.parent.projectId;
-    sectionId = subtask.parent.sectionId;
+  // A subtask always stays in its parent's project (SMART-02) and section (#650).
+  if (kept?.parent) {
+    projectId = kept.parent.projectId;
+    sectionId = kept.parent.sectionId;
+  }
+  // A task that follows a GitHub issue (#488) gets its title, description, status, labels and assignee from there, until it
+  // leaves the project. A page sends them back as they were when it was drawn, which says nothing, so they're left alone.
+  const issue = kept?.links[0]?.number ?? null;
+  const follows = issue !== null && kept?.projectId === projectId;
+  if (follows && !actor.via) {
+    assigneeId = kept.assigneeId;
+    labelIds = undefined;
   }
 
   if (projectId) {
@@ -173,15 +204,23 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
 
   // A task sits in one of its own project's sections (#650). Left out, it keeps its section, unless it moves to another project.
   if (sectionId === undefined) sectionId = existingTask.projectId === projectId ? existingTask.sectionId : null;
-  else if (sectionId && !subtask?.parent) {
+  else if (sectionId && !kept?.parent) {
     const section = await findSectionFor(projectId, sectionId, db);
     if ("ok" in section) return section;
   }
 
   // Labels (#276): `labelIds` replaces the set; leaving it out keeps the labels that still fit.
   const labelScope = labelScopeFor({ projectId, userId: existingTask.userId });
-  const labels = await resolveTaskLabelIds(input.labelIds, labelScope, db);
+  const labels = await resolveTaskLabelIds(labelIds, labelScope, db);
   if (labels.error) return refuse(400, labels.error);
+
+  if (follows) {
+    // A new status is always meant. An AI's change starts from the task as it is now, so anything else that differs is too.
+    const restatused = !keepsStatus && input.status !== existingTask.status;
+    if (restatused || (actor.via && (await rewritesTask(existingTask, { ...input, assigneeId, labelIds: labels.ids }, db)))) {
+      return refuse(409, followsIssueText(existingTask.title, issue));
+    }
+  }
 
   // The history (#279) compares the task before and after this change.
   const before = await loadHistoryStates([id], db);
@@ -189,14 +228,14 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
   const updated = await db.task.updateMany({
     where: { id, deletedAt: null },
     data: {
-      title: input.title,
-      description: input.description || null,
-      ...(keepsStatus ? {} : { status: input.status, completedAt: nextCompletedAt(existingTask.status, input.status) }),
+      // The page that moves a followed task out of the project had these from its issue, and may have them as they were.
+      ...(issue !== null && !actor.via ? {} : { title: input.title, description: input.description || null }),
+      ...(keepsStatus || follows ? {} : { status: input.status, completedAt: nextCompletedAt(existingTask.status, input.status) }),
       priority: input.priority,
       dueDate: input.dueDate,
       recurrence: input.recurrence,
       projectId,
-      assigneeId,
+      ...(follows ? {} : { assigneeId }),
       sectionId,
     },
   });
@@ -212,8 +251,8 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     // Subtasks follow their parent into its section (#650).
     await db.task.updateMany({ where: { parentId: id }, data: { sectionId } });
   }
-  if (labels.ids) await setTaskLabels(id, labels.ids, db === prisma ? undefined : db);
-  await recordTaskChanges(before, actor, db, { except: keepsStatus ? "STATUS" : undefined });
+  if (labels.ids && !follows) await setTaskLabels(id, labels.ids, db === prisma ? undefined : db);
+  await recordTaskChanges(before, actor, db, { except: follows ? FROM_ISSUE : keepsStatus ? ["STATUS"] : [] });
 
   const task = await db.task.findUnique({ where: { id }, include: taskInclude(actor.id) });
   if (!task) return refuse(404, "Task not found");
@@ -280,38 +319,126 @@ export async function trashTask(actor: WriteActor, id: string, db: Db = prisma):
   return { ok: true, value: existingTask, followUp: { feeds: { userIds: [existingTask.userId], projectIds: [existingTask.projectId] } } };
 }
 
+// ---- What a sync with GitHub writes ----------------------------------------------------------------------------------
+//
+// One transaction can bring 300 issues and as many pull requests, with the project locked meanwhile. So these take all of
+// them at once and make one short query for each changed task at most: with the dozen it takes to change one alone, 300
+// ran out of the transaction's 20 seconds, and so would every sync after that one.
+
 /**
- * Moves tasks as their pull requests say (#283); the history and Activity say "via GitHub (PR #12)". Nothing here asks
- * who may: the caller chose the moves among the tasks of the repository's own project, which it holds locked. `actorId`
- * is who pasted the pull request's address, or null when a sync found it. Returns whose tasks moved, for the follow-ups.
+ * Moves tasks as their pull requests say (#283), and as the issues they follow do (#488); the history and Activity say "via
+ * GitHub (PR #12)". Nothing here asks who may: the caller chose the moves among the tasks of the repository's own project,
+ * which it holds locked. `actorId` is who pasted the pull request's address, or null when a sync found it. Returns whose
+ * tasks moved, for the follow-ups.
  */
-export async function moveTasksForPulls(moves: readonly GithubMove[], actorId: HistoryActor["id"], db: Db): Promise<string[]> {
+export async function moveTasksForGithub(moves: readonly GithubMove[], actorId: HistoryActor["id"], db: Db): Promise<string[]> {
   const owners = new Set<string>();
   const now = new Date();
-  for (const { taskId, status, pull, at } of moves) {
-    const via = githubVia(pull);
-    const before = await loadHistoryStates([taskId], db);
-    const task = await db.task.update({
-      where: { id: taskId },
-      // Done when it merged, which can be a while before anyone opened the project.
-      data: { status, completedAt: status === "DONE" ? (at < now ? at : now) : null },
-      select: { id: true, title: true, userId: true, projectId: true },
-    });
-    await recordTaskChanges(before, { id: actorId, via }, db);
-    await createActivity(
-      {
-        userId: task.userId,
-        action: status === "DONE" ? "COMPLETED_TASK" : "UPDATED_TASK",
-        message: `${status === "DONE" ? "Completed task" : "Updated task"}: “${task.title}” via ${via}`,
-        entityType: "TASK",
-        entityId: task.id,
-        projectId: task.projectId,
-      },
+  // Whoever pasted an address, closing the issue was GitHub's news.
+  const actorOf = ({ pull, issue }: GithubMove) => (pull === undefined ? { id: null, via: githubIssueVia(issue) } : { id: actorId, via: githubVia(pull) });
+  let left = moves;
+  while (left.length > 0) {
+    // A task can move twice, when one pull request opened it and another one's merge finished it. The history tells both.
+    const round = new Map<string, GithubMove>();
+    const later: GithubMove[] = [];
+    for (const move of left) {
+      if (round.has(move.taskId)) later.push(move);
+      else round.set(move.taskId, move);
+    }
+    left = later;
+    const ids = [...round.keys()];
+    const before = await loadHistoryStates(ids, db);
+    for (const { taskId, status, at } of round.values()) {
+      // Done when it merged or was closed, which can be a while before anyone opened the project.
+      await db.task.updateMany({ where: { id: taskId }, data: { status, completedAt: status === "DONE" ? (at < now ? at : now) : null } });
+    }
+    await recordTaskChanges(before, (taskId) => actorOf(round.get(taskId)!), db);
+    // An issue's task keeps up in the Trash as well, which is nobody's news.
+    const tasks = await db.task.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, title: true, userId: true, projectId: true } });
+    await createActivities(
+      tasks.map(({ id, title, userId, projectId }) => {
+        const move = round.get(id)!;
+        const done = move.status === "DONE";
+        return {
+          userId,
+          action: done ? "COMPLETED_TASK" : "UPDATED_TASK",
+          message: `${done ? "Completed task" : "Updated task"}: “${title}” via ${actorOf(move).via}`,
+          entityType: "TASK",
+          entityId: id,
+          projectId,
+        };
+      }),
       db,
     );
-    owners.add(task.userId);
+    for (const { userId } of tasks) owners.add(userId);
   }
   return [...owners];
+}
+
+/** What a task takes from the issue it follows (#488), besides its status. */
+export type IssueTaskFields = { title: string; description: string | null; assigneeId: string | null; labelIds: string[] };
+
+/** An issue that becomes a task: what the task takes from it, and its link to it. */
+export type NewIssueTask = {
+  number: number;
+  openedAt: Date;
+  /** Null while it's open. */
+  closedAt: Date | null;
+  fields: IssueTaskFields;
+  link: Omit<Prisma.TaskLinkCreateManyInput, "taskId">;
+};
+
+/**
+ * Makes a task of each issue (#488), which it follows from then on. They belong to the project's owner, and are as old as
+ * their issues, so they take their place among the project's other tasks.
+ */
+export async function createIssueTasks(issues: readonly NewIssueTask[], { userId, projectId }: { userId: string; projectId: string }, db: Db) {
+  const tasks = issues.map((issue) => ({ ...issue, id: randomUUID(), via: githubIssueVia(issue.number) }));
+  await db.task.createMany({
+    data: tasks.map(({ id, openedAt, closedAt, fields: { title, description, assigneeId } }) => ({
+      id,
+      title,
+      description,
+      status: closedAt ? "DONE" : "TODO",
+      completedAt: closedAt,
+      priority: "NONE",
+      createdAt: openedAt,
+      userId,
+      projectId,
+      assigneeId,
+    })),
+  });
+  await db.taskLabel.createMany({ data: tasks.flatMap(({ id, fields }) => fields.labelIds.map((labelId) => ({ taskId: id, labelId }))) });
+  await db.taskLink.createMany({ data: tasks.map(({ id, link }) => ({ ...link, taskId: id, follows: true })) });
+  await db.taskEvent.createMany({ data: tasks.map(({ id, via }) => ({ taskId: id, actorId: null, via, kind: "CREATED" })) });
+  await createActivities(
+    tasks.map(({ id, closedAt, fields, via }) => ({
+      userId,
+      action: closedAt ? "COMPLETED_TASK" : "CREATED_TASK",
+      message: `${closedAt ? "Completed task" : "Created task"}: “${fields.title}” via ${via}`,
+      entityType: "TASK",
+      entityId: id,
+      projectId,
+    })),
+    db,
+  );
+}
+
+/**
+ * Makes tasks like the issues they follow again (#488), after someone edited, labeled or assigned those on GitHub. The
+ * history says so. `changes` has each task's issue and what it takes from it, by the task's ID.
+ */
+export async function matchTasksToIssues(changes: ReadonlyMap<string, { issue: number; fields: IssueTaskFields }>, db: Db) {
+  if (changes.size === 0) return;
+  const before = await loadHistoryStates([...changes.keys()], db);
+  for (const [id, { fields }] of changes) {
+    const { title, description, assigneeId } = fields;
+    await db.task.updateMany({ where: { id }, data: { title, description, assigneeId } });
+  }
+  const labels = [...changes].map(([taskId, { fields }]) => ({ taskId, labelIds: fields.labelIds }));
+  await db.taskLabel.deleteMany({ where: { OR: labels.map(({ taskId, labelIds }) => ({ taskId, labelId: { notIn: labelIds } })) } });
+  await db.taskLabel.createMany({ data: labels.flatMap(({ taskId, labelIds }) => labelIds.map((labelId) => ({ taskId, labelId }))), skipDuplicates: true });
+  await recordTaskChanges(before, (taskId) => ({ id: null, via: githubIssueVia(changes.get(taskId)!.issue) }), db);
 }
 
 /** Records the web address a new task comes from (#479), such as the pull request an AI app made it for. */

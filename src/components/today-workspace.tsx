@@ -7,6 +7,7 @@ import {
   uiCardClass,
   uiPrimaryButtonClass,
 } from "@/components/ui";
+import { toast } from "@/components/ui/toaster";
 import { useTodayKey } from "@/components/user-time-zone";
 import { expandRecurringEventsForRange } from "@/lib/recurrence";
 import { getLocalDateOnly, getTaskDateBucket } from "@/lib/task-date-buckets";
@@ -136,7 +137,11 @@ export function TodayWorkspace({
           dueDate: task.dueDate ?? null,
         }),
       });
-      if (!res.ok) throw new Error("Failed to update task");
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        toast.error(body?.error ?? "Could not update the task.");
+        return;
+      }
       notifyWorkspaceChanged();
       setTasks((current) =>
         current.map((item) =>

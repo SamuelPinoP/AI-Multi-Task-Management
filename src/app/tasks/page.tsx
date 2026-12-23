@@ -46,6 +46,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { BulkBar, type BulkNames } from "@/components/tasks/bulk-bar";
+import { sendToIssue } from "@/components/tasks/follows-issue";
 import { loadLabels, useLabels } from "@/components/tasks/label-store";
 import { PriorityBadge } from "@/components/tasks/priority-badge";
 import {
@@ -151,6 +152,16 @@ function inputFromTask(task: Task, overrides: Partial<TaskInput> = {}): TaskInpu
     assigneeId: task.assignee?.id ?? task.assigneeId ?? "",
     ...overrides,
   };
+}
+
+/** Why a change to several tasks failed, and which of them refused it, when only those stand in the way. */
+class BulkError extends Error {
+  constructor(
+    message: string,
+    readonly refused: readonly string[] = [],
+  ) {
+    super(message);
+  }
 }
 
 async function errorMessage(response: Response, fallback: string) {
@@ -426,8 +437,9 @@ export default function TasksPage() {
 
   async function sendBulk(body: unknown, method = "PATCH") {
     const response = await fetch("/api/tasks/bulk", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!response.ok) throw new Error(await errorMessage(response, "Could not change the tasks."));
-    return response.json();
+    const answer = (await response.json().catch(() => null)) as { error?: string; refused?: string[] } | null;
+    if (!response.ok) throw new BulkError(answer?.error ?? "Could not change the tasks.", answer?.refused);
+    return answer;
   }
 
   async function undoBulk(previous: TaskSnapshot[]) {
@@ -454,7 +466,11 @@ export default function TasksPage() {
       });
       return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the tasks.");
+      // Some follow GitHub issues (#488), which have their status, labels and assignee: the others can still change.
+      const refused = error instanceof BulkError ? error.refused : [];
+      const others = ids.filter((id) => !refused.includes(id));
+      const goOn = refused.length > 0 && others.length > 0 ? { action: { label: "Change the others", onClick: () => void applyBulk(change, names, others) } } : undefined;
+      toast.error(error instanceof Error ? error.message : "Could not change the tasks.", goOn);
       return false;
     } finally {
       setBulkBusy(false);
@@ -574,6 +590,7 @@ export default function TasksPage() {
   }
 
   async function toggleTask(task: Task) {
+    if (sendToIssue(task)) return;
     const status: TaskStatus = task.status === "DONE" ? "TODO" : "DONE";
     if (!(await setTaskStatus(task, status)) || status !== "DONE") return;
     // A done task moves into the folded Done section, so its message can bring it back.

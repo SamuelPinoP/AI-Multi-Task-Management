@@ -24,6 +24,15 @@ type CreateActivityInput = {
   projectId?: string | null;
 };
 
+const rowOf = ({ userId, action, message, entityType, entityId, projectId }: CreateActivityInput) => ({
+  userId,
+  action,
+  message,
+  entityType,
+  entityId: entityId ?? null,
+  projectId: projectId ?? null,
+});
+
 /**
  * Adds an entry to Activity. A failure is only logged, since the change itself went through. `db`
  * is a transaction's client when the change is one of several (#310); there, Postgres ends the
@@ -31,16 +40,17 @@ type CreateActivityInput = {
  */
 export async function createActivity(input: CreateActivityInput, db: Db = prisma) {
   try {
-    await db.activity.create({
-      data: {
-        action: input.action,
-        message: input.message,
-        entityType: input.entityType,
-        entityId: input.entityId ?? null,
-        projectId: input.projectId ?? null,
-        userId: input.userId,
-      },
-    });
+    await db.activity.create({ data: rowOf(input) });
+  } catch (error) {
+    console.error("Failed to create activity:", error);
+  }
+}
+
+/** The same for several things that happened at once, in one statement. */
+export async function createActivities(inputs: readonly CreateActivityInput[], db: Db = prisma) {
+  if (inputs.length === 0) return;
+  try {
+    await db.activity.createMany({ data: inputs.map(rowOf) });
   } catch (error) {
     console.error("Failed to create activity:", error);
   }

@@ -104,27 +104,34 @@ function endOfInlineCode(text: string, from: number, length: number, limit: numb
   return null;
 }
 
-/**
- * A description as people read it on GitHub, as far as naming tasks goes: without code blocks, inline code and the hidden
- * comments of a template, such as `<!-- Fixes AM-123 -->`, and with a link's text in place of its Markdown.
- */
-export function visibleText(markdown: string) {
+/** A stretch of Markdown: a code block, inline code, a hidden comment such as `<!-- Fixes AM-123 -->`, or anything else. */
+export type MarkdownPart = { kind: "text" | "block" | "inline" | "comment"; text: string };
+
+/** What someone wrote on GitHub in its parts, in order, with GitHub's own limit on its length. */
+export function markdownParts(markdown: string): MarkdownPart[] {
   const text = markdown.slice(0, MAX_DESCRIPTION).replace(/\r\n?/g, "\n");
-  let visible = "";
+  const parts: MarkdownPart[] = [];
+  let at = 0;
+  const add = (kind: MarkdownPart["kind"], end: number) => {
+    const last = parts.at(-1);
+    const part = text.slice(at, end);
+    if (kind === "text" && last?.kind === "text") last.text += part;
+    else parts.push({ kind, text: part });
+    at = end;
+  };
   // Each is worked out once and kept: looking again for every backtick or "<!--" would take far too long on some texts.
   let paragraphEnd = -1;
   let commentsEnd = true;
-  for (let at = 0; at < text.length; ) {
+  while (at < text.length) {
     const fence = at === 0 || text[at - 1] === "\n" ? fenceOn(text.slice(at, endOfLine(text, at))) : null;
     if (fence) {
-      at = endOfFence(text, endOfLine(text, at) + 1, fence);
+      add("block", endOfFence(text, endOfLine(text, at) + 1, fence));
       continue;
     }
     if (commentsEnd && text.startsWith("<!--", at)) {
       const end = text.indexOf("-->", at + 4);
       if (end !== -1) {
-        visible += " ";
-        at = end + 3;
+        add("comment", end + 3);
         continue;
       }
       commentsEnd = false;
@@ -134,14 +141,22 @@ export function visibleText(markdown: string) {
       let run = 1;
       while (text[at + run] === "`") run += 1;
       const end = endOfInlineCode(text, at + run, run, paragraphEnd);
-      visible += end === null ? text.slice(at, at + run) : " ";
-      at = end ?? at + run;
+      if (end === null) add("text", at + run);
+      else add("inline", end);
       continue;
     }
-    visible += text[at];
-    at += 1;
+    add("text", at + 1);
   }
-  return visible.replace(/\[([^[\]\n]*)\]\([^()\s]*\)/g, "$1");
+  return parts;
+}
+
+/**
+ * A description as people read it on GitHub, as far as naming tasks goes: without code blocks, inline code and the hidden
+ * comments of a template, and with a link's text in place of its Markdown.
+ */
+export function visibleText(markdown: string) {
+  const visible = markdownParts(markdown).map(({ kind, text }) => (kind === "text" ? text : kind === "block" ? "" : " "));
+  return visible.join("").replace(/\[([^[\]\n]*)\]\([^()\s]*\)/g, "$1");
 }
 
 /**

@@ -88,6 +88,9 @@ const TOKEN_PERMISSIONS = { metadata: "read", issues: "read", pull_requests: "re
 /** How many pull requests or issues a page of `changes` holds: enough that one request is usually all a sync makes. */
 const CHANGES_PER_PAGE = 30;
 
+/** Whether one of GitHub's issues is a pull request, which it says on those alone. */
+const isPullRequest = (issue: unknown) => Boolean((issue as { pull_request?: unknown } | null)?.pull_request);
+
 type Token = { value: string; mintedAt: number; expiresAt: number };
 type Answer<T> = T | { problem: GithubProblem };
 type InstallationOptions = { fetch?: typeof globalThis.fetch; now?: () => number; wait?: (ms: number) => Promise<unknown> };
@@ -181,8 +184,9 @@ export function githubInstallations(
           }
           continue;
         }
-        // 410: the repository has its issues turned off.
-        if (response.status !== 404 && response.status !== 410) logFailure("installation-read", response.status);
+        // The repository has its issues turned off, so there are none, or this one was deleted.
+        if (response.status === 410) return { data: [], etag: null };
+        if (response.status !== 404) logFailure("installation-read", response.status);
         return { problem: response.status === 404 ? "not-included" : "unavailable" };
       }
     } catch (error) {
@@ -239,10 +243,15 @@ export function githubInstallations(
       if ("problem" in answer) return answer;
       if (answer.data === null) return { records: null, etag, complete: true };
       if (page === 1) latest = answer.etag;
-      const items = Array.isArray(answer.data) ? answer.data : [];
-      const read = items.flatMap((item) => readGithubRecord(item, kind, repo) ?? []);
-      records.push(...read);
-      const oldest = read.at(-1)?.updatedAt;
+      const items: unknown[] = Array.isArray(answer.data) ? answer.data : [];
+      let oldest: Date | null = null;
+      for (const item of items) {
+        const record = readGithubRecord(item, kind, repo);
+        if (!record) continue;
+        oldest = record.updatedAt;
+        // GitHub lists pull requests among the issues too. They come with their own list.
+        if (kind === "PULL_REQUEST" || !isPullRequest(item)) records.push(record);
+      }
       if (items.length < CHANGES_PER_PAGE || (since && oldest && oldest < since)) return { records, etag: latest, complete: true };
       if (page >= pages) return { records, etag: latest, complete: false };
     }
@@ -253,7 +262,7 @@ export function githubInstallations(
     const answer = await get(connection, `${itemsPath(connection, kind)}/${number}`);
     if ("problem" in answer) return answer;
     // GitHub counts pull requests as issues, so an issue's address can be one's.
-    if (kind === "ISSUE" && (answer.data as { pull_request?: unknown } | null)?.pull_request) return item(connection, "PULL_REQUEST", number, repo);
+    if (kind === "ISSUE" && isPullRequest(answer.data)) return item(connection, "PULL_REQUEST", number, repo);
     const record = readGithubRecord(answer.data, kind, repo);
     return record ? { record } : { problem: "unavailable" };
   }

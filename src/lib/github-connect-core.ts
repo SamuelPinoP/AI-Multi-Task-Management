@@ -36,6 +36,7 @@ export const OMIT_GITHUB_CONNECTION = {
   githubSyncedAt: true,
   githubPullsEtag: true,
   githubIssuesEtag: true,
+  githubIssuesSince: true,
 } as const;
 
 /** One trip to GitHub, remembered in a cookie that only /api/github reads. */

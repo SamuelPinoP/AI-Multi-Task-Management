@@ -3,6 +3,7 @@
  * answers say, and what a run changes. src/lib/github-sync.ts asks GitHub and writes to the database.
  */
 import { githubRepoUrl, safeGithubUrl } from "@/lib/github-core";
+import { readGithubIssue, type GithubIssue } from "@/lib/github-issues-core";
 import { tasksNamedBy, type TaskMention } from "@/lib/github-mentions";
 
 /** A project asks GitHub at most this often, however many people have it open. */
@@ -55,8 +56,10 @@ export type GithubRecord = {
   changedAt: Date;
   updatedAt: Date;
   mergedAt: Date | null;
-  /** The tasks a pull request names, by number. An issue names none: only a pasted address links one. */
+  /** The tasks a pull request names, by number. An issue names none: only a pasted address links one, or the task made from it. */
   names: ReadonlyMap<number, TaskMention>;
+  /** What a task made from an issue takes from it (#488). Never on a pull request. */
+  issue?: GithubIssue;
 };
 
 type ApiItem = {
@@ -69,6 +72,7 @@ type ApiItem = {
   merged_at?: unknown;
   closed_at?: unknown;
   updated_at?: unknown;
+  created_at?: unknown;
   body?: unknown;
   head?: { ref?: unknown } | null;
 };
@@ -88,6 +92,7 @@ export function readGithubRecord(value: unknown, kind: GithubItemKind, repo: str
   const mergedAt = kind === "PULL_REQUEST" ? time(item.merged_at) : null;
   // GitHub calls a merged pull request closed, and a draft one open.
   const state = mergedAt ? "MERGED" : item.state === "closed" ? "CLOSED" : kind === "PULL_REQUEST" && item.draft === true ? "DRAFT" : "OPEN";
+  const issue = kind === "ISSUE" ? readGithubIssue(item) : undefined;
   return {
     kind,
     number: item.number,
@@ -99,6 +104,7 @@ export function readGithubRecord(value: unknown, kind: GithubItemKind, repo: str
     updatedAt,
     mergedAt,
     names: kind === "ISSUE" ? new Map() : tasksNamedBy({ branch: text(item.head?.ref), title: item.title, description: text(item.body) }),
+    ...(issue ? { issue } : {}),
   };
 }
 
@@ -113,13 +119,16 @@ export type GithubLinkFields = Pick<GithubRecord, "kind" | "number" | "url" | "t
   /** Only a pasted address holds it to the task. */
   pasted: boolean;
 };
-export type GithubLink = GithubLinkFields & { id: string; taskId: string };
+export type GithubLink = GithubLinkFields & { id: string; taskId: string; /** The task follows this issue (#488). */ follows: boolean };
 
 type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
-/** A task of the connected project. One in the Trash keeps its links current, but nothing moves it. */
+/** A task of the connected project. One in the Trash keeps its links current, but no pull request moves it. */
 export type LinkableTask = { id: string; number: number; status: TaskStatus; trashed: boolean };
 
-export type GithubMove = { taskId: string; status: "IN_PROGRESS" | "DONE"; /** The pull request that moves it. */ pull: number; /** When it did. */ at: Date };
+export type GithubMove = { taskId: string; status: TaskStatus; /** When it happened. */ at: Date } & (
+  | { /** The pull request that moves it. */ pull: number; issue?: undefined }
+  | { /** The issue it follows (#488), which was closed or reopened. */ issue: number; pull?: undefined }
+);
 
 export type GithubSyncRules = {
   /** The project's two switches. */
@@ -136,6 +145,11 @@ export type GithubSyncPlan = {
   moves: GithubMove[];
 };
 
+/** What a link shows of `record`, whoever or whatever made it. */
+export function githubLinkFields({ kind, number, url, title, author, state, changedAt }: GithubRecord) {
+  return { kind, number, url, title, author, state, changedAt };
+}
+
 const LINK_FIELDS = ["kind", "number", "url", "title", "author", "state", "closes", "pasted"] as const;
 
 const sameLink = (a: GithubLinkFields, b: GithubLinkFields) =>
@@ -146,9 +160,11 @@ const sameLink = (a: GithubLinkFields, b: GithubLinkFields) =>
  * ones it has to them. Nothing outside `tasks` can change, whatever a pull request says. `pastedTo` is the task someone
  * pasted the records' address on.
  *
- * - A task's links are what the pull requests say now, plus the pasted ones.
+ * - A task's links are what the pull requests say now, plus the pasted ones and the issue it follows.
  * - A task moves only when a pull request opens or merges between two runs, so whoever moves it back afterwards has the
  *   last word. Open: To do becomes In progress. Merged, saying "Fixes AM-142": Done. "Part of AM-142" moves nothing.
+ * - A task that follows an issue (#488) is Done once the issue is closed, and To do again when it's reopened, in the Trash
+ *   too, where it would otherwise miss it. While the issue is open, pull requests move the task as any other.
  */
 export function planGithubSync({
   records,
@@ -180,20 +196,27 @@ export function planGithubSync({
     for (const link of held.values()) {
       const task = byId.get(link.taskId);
       if (task && wanted.has(task)) continue;
-      if (task && link.pasted) wanted.set(task, null);
+      if (task && (link.pasted || link.follows)) wanted.set(task, null);
       else plan.remove.push(link.id);
     }
     if (pastedOn && !wanted.has(pastedOn)) wanted.set(pastedOn, null);
 
     for (const [task, says] of wanted) {
       const link = held.get(task.id);
-      const { kind, number, url, title, author, state, changedAt } = record;
-      const fields: GithubLinkFields = { kind, number, url, title, author, state, changedAt, closes: says === "closes", pasted: says === null };
+      const { kind, number, state, changedAt } = record;
+      const fields: GithubLinkFields = { ...githubLinkFields(record), closes: says === "closes", pasted: says === null && !link?.follows };
       if (!link) plan.create.push({ taskId: task.id, ...fields });
       else if (!sameLink(link, fields)) plan.update.push({ id: link.id, fields });
 
-      if (kind !== "PULL_REQUEST" || task.trashed) continue;
       const status = statuses.get(task.id);
+      if (link?.follows) {
+        const follow = state === "CLOSED" && status !== "DONE" ? "DONE" : state === "OPEN" && link.state === "CLOSED" && status === "DONE" ? "TODO" : null;
+        if (!follow) continue;
+        statuses.set(task.id, follow);
+        plan.moves.push({ taskId: task.id, status: follow, issue: number, at: changedAt });
+        continue;
+      }
+      if (kind !== "PULL_REQUEST" || task.trashed) continue;
       const opened = isOpenOnGithub(state) && !(link && isOpenOnGithub(link.state));
       const merged = record.mergedAt !== null && (link ? link.state !== "MERGED" : rules.floor !== null && record.mergedAt >= rules.floor);
       let move: GithubMove | null = null;
@@ -207,12 +230,17 @@ export function planGithubSync({
   return plan;
 }
 
-/** What came of a run, for whoever clicked Sync now: how many links it changed, and how many tasks it moved. */
-export function describeGithubSync({ links, moved }: { links: number; moved: number }) {
-  const parts = [
-    ...(moved > 0 ? [`${moved} ${moved === 1 ? "task" : "tasks"} moved`] : []),
-    ...(links > 0 ? [`${links} ${links === 1 ? "link" : "links"} updated`] : []),
-  ];
+/** What a run changed. A task counts once: made from a new issue, moved, or like its issue again in some other way (#488). */
+export type GithubSyncCounts = { added?: number; moved: number; updated?: number; /** Links to pull requests and issues, on tasks not counted for them. */ links: number };
+
+export function changedByGithubSync({ added = 0, moved, updated = 0, links }: GithubSyncCounts) {
+  return added + moved + updated + links > 0;
+}
+
+/** What came of a run, for whoever clicked Sync now. */
+export function describeGithubSync({ added = 0, moved, updated = 0, links }: GithubSyncCounts) {
+  const part = (count: number, thing: "task" | "link", what: string) => (count > 0 ? [`${count} ${thing}${count === 1 ? "" : "s"} ${what}`] : []);
+  const parts = [...part(added, "task", "added"), ...part(moved, "task", "moved"), ...part(updated, "task", "updated"), ...part(links, "link", "updated")];
   return parts.length > 0 ? `${parts.join(", ")}.` : "Nothing new on GitHub.";
 }
 
@@ -226,8 +254,13 @@ export function githubVia(pull: number) {
   return `GitHub (PR #${pull})`;
 }
 
+/** The same for what came from the issue a task follows (#488). */
+export function githubIssueVia(issue: number) {
+  return `GitHub (issue #${issue})`;
+}
+
 export function isGithubVia(via: string | null) {
-  return via !== null && /^GitHub \(PR #\d+\)$/.test(via);
+  return via !== null && /^GitHub \((?:PR|issue) #\d+\)$/.test(via);
 }
 
 // ---- When a run sets out ---------------------------------------------------------------------------------------------

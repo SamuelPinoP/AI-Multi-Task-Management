@@ -27,6 +27,7 @@ import type { Provider } from "@/lib/ai/types";
 import { modelRequestsToday, saveRun } from "@/lib/ai/usage-log";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { hasEstimate, type EstimateStep } from "@/lib/estimates";
+import { followsIssueText } from "@/lib/github-links";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { consumeRateLimit } from "@/lib/rate-limit";
@@ -39,7 +40,15 @@ import { notifyLive } from "@/lib/realtime-server";
 /** What estimates are made through, in the task's history: the in-app AI, for the person. */
 const VIA = "AI Multi";
 
-const TASK_SELECT = { id: true, title: true, description: true, parentId: true, userId: true, projectId: true } as const;
+const TASK_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  parentId: true,
+  userId: true,
+  projectId: true,
+  links: { where: { follows: true }, select: { number: true } },
+} as const;
 
 type Ready = { block: null; config: AgentConfig; provider: Provider; allowance: Allowance };
 
@@ -185,6 +194,9 @@ export async function estimateTask(userId: string, taskId: string, { country, no
   const task = await prisma.task.findFirst({ where: { id: taskId, ...visibleTaskWhere(userId) }, select: TASK_SELECT });
   if (!task) return refusal(404, "Task not found");
   if (!(await mayEdit(task.projectId, userId))) return refusal(403, unauthorizedProjectResponse("edit tasks").error);
+  // GitHub has the description of a task that follows an issue (#488), so there's nowhere to write one.
+  const issue = task.links[0]?.number;
+  if (issue) return refusal(409, followsIssueText(task.title, issue));
   const plan = buttonPlan(task, await subtasksOf(task.id, userId));
   if (!plan) return refusal(409, "This task already has an estimate.");
 

@@ -14,7 +14,7 @@ export function githubLinksFor(userId: string) {
   return {
     where: { kind: { not: "SOURCE" }, task: { project: projectAccessWhere(userId) } },
     orderBy: [{ changedAt: "desc" }, { id: "asc" }],
-    select: { id: true, kind: true, number: true, title: true, url: true, author: true, state: true, closes: true, pasted: true, changedAt: true },
+    select: { id: true, kind: true, number: true, title: true, url: true, author: true, state: true, closes: true, pasted: true, follows: true, changedAt: true },
   } satisfies Prisma.Task$linksArgs;
 }
 

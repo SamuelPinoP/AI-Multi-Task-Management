@@ -17,6 +17,8 @@ export type TaskGithubLink = {
   state: GithubItemState | null;
   closes: boolean;
   pasted: boolean;
+  /** The task was made from this issue and follows it (#488). */
+  follows: boolean;
   changedAt: Date | string | null;
 };
 
@@ -25,6 +27,24 @@ export type ShownGithubLink = TaskGithubLink & { kind: GithubItemKind; number: n
 
 export function githubLinksOf(links: readonly TaskGithubLink[] | undefined, kind: GithubItemKind): ShownGithubLink[] {
   return (links ?? []).filter((link): link is ShownGithubLink => link.kind === kind && link.number !== null && link.title !== null && link.state !== null && link.changedAt !== null);
+}
+
+/** The issue a task follows (#488), if it does: its title, description, status, labels and assignee are changed on GitHub, not here. */
+export function followedIssue(links: readonly TaskGithubLink[] | undefined): ShownGithubLink | null {
+  return githubLinksOf(links, "ISSUE").find((link) => link.follows) ?? null;
+}
+
+/** Why one of those can't be changed here, for whoever tried. */
+export function followsIssueText(title: string, issue: number) {
+  return `“${title}” follows issue #${issue} on GitHub. Change its title, description, status, labels and assignee there.`;
+}
+
+/** The same when someone changed several tasks at once, for the ones among them that follow an issue. */
+export function tasksFollowIssuesText(followers: readonly { title: string; issue: number }[]) {
+  const [first, ...rest] = followers;
+  if (rest.length === 0) return followsIssueText(first.title, first.issue);
+  const others = rest.length === 1 ? `“${rest[0].title}”` : `${rest.length} other tasks`;
+  return `“${first.title}” and ${others} follow issues on GitHub, so nothing changed. Change their status, labels and assignees there.`;
 }
 
 /** The state a task's row shows when it has several pull requests: the first of these that one of them is in. */

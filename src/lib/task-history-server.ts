@@ -49,15 +49,21 @@ export async function loadHistoryStates(ids: string[], db: Db = prisma) {
 export type HistoryActor = { id: string | null; via?: string };
 
 /**
- * Records what changed on each task between `before` and now. `except` is what this change left alone: when that's
- * different too, something else changed it meanwhile, and says so itself.
+ * Records what changed on each task between `before` and now. `actor` can differ from task to task. `except` is what this
+ * change left alone: when that's different too, something else changed it meanwhile, and says so itself.
  */
-export async function recordTaskChanges(before: Map<string, TaskHistoryState>, actor: HistoryActor, db: Db = prisma, { except }: { except?: TaskEventKind } = {}) {
+export async function recordTaskChanges(
+  before: Map<string, TaskHistoryState>,
+  actor: HistoryActor | ((taskId: string) => HistoryActor),
+  db: Db = prisma,
+  { except = [] }: { except?: readonly TaskEventKind[] } = {},
+) {
   const after = await loadHistoryStates([...before.keys()], db);
   const data = [...before].flatMap(([taskId, old]) => {
     const now = after.get(taskId);
-    const changes = now ? diffTaskHistory(old, now).filter((event) => event.kind !== except) : [];
-    return changes.map((event) => ({ ...event, taskId, actorId: actor.id, via: actor.via ?? null }));
+    const changes = now ? diffTaskHistory(old, now).filter((event) => !except.includes(event.kind)) : [];
+    const { id: actorId, via = null } = typeof actor === "function" ? actor(taskId) : actor;
+    return changes.map((event) => ({ ...event, taskId, actorId, via }));
   });
   if (data.length) await db.taskEvent.createMany({ data });
 }
