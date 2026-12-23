@@ -389,6 +389,63 @@ test("one pull request or issue is read by its number, and an issue's address ca
   assert.deepEqual(await read("PULL_REQUEST", 13), { problem: "not-included" });
 });
 
+test("an import counts a repository's open and closed issues by the name it has now (#489)", async (t) => {
+  const log = watchLog(t);
+  const totals: Record<string, unknown> = { open: { total_count: 96 }, closed: { total_count: 231 } };
+  const github = installedGithub(() => NOON, (call) => {
+    const { pathname, searchParams } = new URL(call.url);
+    return pathname === "/search/issues" ? { body: totals[/state:(\w+)$/.exec(searchParams.get("q") ?? "")![1]] } : undefined;
+  });
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  assert.deepEqual(await installations.issueCounts(CONNECTION), { open: 96, closed: 231 });
+  assert.deepEqual(
+    github.to("/search/issues").map((call) => Object.fromEntries(new URL(call.url).searchParams)),
+    ["open", "closed"].map((state) => ({ q: `repo:acme/secret-plans is:issue state:${state}`, per_page: "1" })),
+  );
+
+  totals.closed = {};
+  assert.deepEqual(await installations.issueCounts(CONNECTION), { problem: "unavailable" });
+  const limited = installedGithub(() => NOON, (call) => (call.url.includes("/search/") ? { status: 403, headers: { "x-ratelimit-remaining": "0" } } : undefined));
+  assert.deepEqual(await githubInstallations(SETTINGS, { fetch: limited.fetch, now: () => NOON }).issueCounts(CONNECTION), { problem: "rate-limited" });
+  const gone = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === READ ? { status: 404 } : undefined));
+  assert.deepEqual(await githubInstallations(SETTINGS, { fetch: gone.fetch, now: () => NOON }).issueCounts(CONNECTION), { problem: "not-included" });
+  assert.equal(gone.to("/search/issues").length, 0);
+  assert.deepEqual(log(), []);
+});
+
+test("an import reads the issues a page at a time, each from where the one before it ended (#489)", async () => {
+  const issue = (number: number) => ({ number, title: `Issue ${number}`, state: "open", created_at: "2026-12-01T09:00:00Z", updated_at: "2026-12-02T09:00:00Z" });
+  const pages: Record<string, Answer> = {
+    first: {
+      body: [issue(1), { ...issue(2), pull_request: {} }, { ...issue(3), created_at: null }, { title: "No number" }],
+      // As GitHub gives them: the page before, then the next one, whose address isn't always the one that was asked for.
+      headers: { link: '<https://api.github.com/repositories/9001/issues?state=all&per_page=100&page=1&before=x>; rel="prev", <https://elsewhere.example/steal?state=all&per_page=100&page=2&after=Y3Vyc29y%3D%3D>; rel="next"' },
+    },
+    "Y3Vyc29y==": { body: [{ ...issue(4), state: "closed", closed_at: "2026-12-03T09:00:00Z" }], headers: { link: '<https://api.github.com/repositories/9001/issues?page=1&before=y>; rel="prev"' } },
+  };
+  const github = installedGithub(() => NOON, (call) => {
+    const { pathname, searchParams } = new URL(call.url);
+    return pathname === `${READ}/issues` ? pages[searchParams.get("after") ?? "first"] : undefined;
+  });
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+
+  const first = await installations.issuePage(CONNECTION, { repo: "acme/secret-plans", scope: "all", position: null });
+  assert.ok("records" in first);
+  assert.deepEqual(first.records.map((record) => [record.number, record.title, record.state]), [[1, "Issue 1", "OPEN"]]);
+  assert.deepEqual(first.unreadable, [3, null]);
+  assert.equal(first.next, "after=Y3Vyc29y%3D%3D&page=2");
+
+  const last = await installations.issuePage(CONNECTION, { repo: "acme/secret-plans", scope: "all", position: first.next });
+  assert.ok("records" in last);
+  assert.deepEqual(last.records.map((record) => [record.number, record.state]), [[4, "CLOSED"]]);
+  assert.equal(last.next, null);
+
+  const asked = github.to(`${READ}/issues`).map((call) => new URL(call.url));
+  assert.ok(asked.every((url) => url.origin === "https://api.github.com"), "the token goes to GitHub only");
+  const query = { state: "all", sort: "created", direction: "asc", per_page: "100" };
+  assert.deepEqual(asked.map((url) => Object.fromEntries(url.searchParams)), [query, { ...query, after: "Y3Vyc29y==", page: "2" }]);
+});
+
 test("GitHub's two pages are asked for with PKCE and a state", () => {
   const account = new URL(githubAccountUrl(SETTINGS, { redirectUri: "https://app.example.test/api/github/callback", state: "s-1", codeVerifier: "v-1" }));
   assert.equal(account.origin + account.pathname, "https://github.com/login/oauth/authorize");

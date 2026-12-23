@@ -378,7 +378,7 @@ export async function moveTasksForGithub(moves: readonly GithubMove[], actorId: 
 /** What a task takes from the issue it follows (#488), besides its status. */
 export type IssueTaskFields = { title: string; description: string | null; assigneeId: string | null; labelIds: string[] };
 
-/** An issue that becomes a task: what the task takes from it, and its link to it. */
+/** An issue that becomes a task: what the task takes from it, and its link to it, which says whether it follows it. */
 export type NewIssueTask = {
   number: number;
   openedAt: Date;
@@ -389,10 +389,15 @@ export type NewIssueTask = {
 };
 
 /**
- * Makes a task of each issue (#488), which it follows from then on. They belong to the project's owner, and are as old as
- * their issues, so they take their place among the project's other tasks.
+ * Makes a task of each issue (#488). They belong to the project's owner, and are as old as their issues, so they take their
+ * place among the project's other tasks. With `importedBy`, someone imported them (#489): the history names them, and
+ * Activity has one entry for the whole import (src/lib/import/store.ts) rather than up to 2,000.
  */
-export async function createIssueTasks(issues: readonly NewIssueTask[], { userId, projectId }: { userId: string; projectId: string }, db: Db) {
+export async function createIssueTasks(
+  issues: readonly NewIssueTask[],
+  { userId, projectId, importedBy = null }: { userId: string; projectId: string; importedBy?: string | null },
+  db: Db,
+) {
   const tasks = issues.map((issue) => ({ ...issue, id: randomUUID(), via: githubIssueVia(issue.number) }));
   await db.task.createMany({
     data: tasks.map(({ id, openedAt, closedAt, fields: { title, description, assigneeId } }) => ({
@@ -409,8 +414,9 @@ export async function createIssueTasks(issues: readonly NewIssueTask[], { userId
     })),
   });
   await db.taskLabel.createMany({ data: tasks.flatMap(({ id, fields }) => fields.labelIds.map((labelId) => ({ taskId: id, labelId }))) });
-  await db.taskLink.createMany({ data: tasks.map(({ id, link }) => ({ ...link, taskId: id, follows: true })) });
-  await db.taskEvent.createMany({ data: tasks.map(({ id, via }) => ({ taskId: id, actorId: null, via, kind: "CREATED" })) });
+  await db.taskLink.createMany({ data: tasks.map(({ id, link }) => ({ ...link, taskId: id })) });
+  await db.taskEvent.createMany({ data: tasks.map(({ id, via }) => ({ taskId: id, actorId: importedBy, via, kind: "CREATED" })) });
+  if (importedBy) return;
   await createActivities(
     tasks.map(({ id, closedAt, fields, via }) => ({
       userId,

@@ -11,7 +11,9 @@ export type ActivityAction =
   | "DELETED_ITEM"
   | "RESTORED_ITEM"
   /** A task changed through the AI assistant (#310). */
-  | "UPDATED_TASK";
+  | "UPDATED_TASK"
+  /** Tasks came from another app (#489): one entry for the whole import. */
+  | "IMPORTED_TASKS";
 
 export type ActivityEntityType = "NOTE" | "TASK" | "EVENT" | "PROJECT";
 

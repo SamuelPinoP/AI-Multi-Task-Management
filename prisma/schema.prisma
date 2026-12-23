@@ -903,6 +903,7 @@ model Project {
   photo             ProjectPhoto?
   sections          ProjectSection[]
   syncedIssues      SyncedIssue[]
+  imports           ProjectImport[]
 }
 
 /// An issue of the connected repository that became a task of the project (#488). It's written together with the task, so
@@ -918,6 +919,34 @@ model SyncedIssue {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([projectId, repositoryId, number])
+}
+
+/// An import into a project (#489), unfinished or the last one that finished. The browser asks for one page after another,
+/// and each page is written down here together with its tasks (src/lib/import/), so that one that was cancelled or left
+/// halfway goes on where it stopped. A project has one at most from each source, and starting another takes its place.
+model ProjectImport {
+  id         String    @id @default(cuid())
+  projectId  String
+  /// Where the tasks come from, such as "github".
+  source     String
+  /// Which of the source's items it takes, such as "open".
+  scope      String
+  /// Where its next page starts, in the source's own words; null for the first one.
+  position   String?
+  /// How many items the source had when it started.
+  total      Int
+  created    Int       @default(0)
+  /// Items that were tasks of the project already.
+  skipped    Int       @default(0)
+  failed     Int       @default(0)
+  /// The first ones that failed, each as { item, reason }.
+  failures   Json      @default("[]")
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, source])
 }
 
 /// A project's photo (#403), shown in Chats. A table of its own, so project queries never load the image.
@@ -1373,6 +1402,8 @@ enum ActivityAction {
   RESTORED_ITEM
   /// A task's fields changed through the AI assistant (#310). Edits in the app itself go to the task's history only.
   UPDATED_TASK
+  /// Tasks came into a project from another app (#489): one entry for a whole import.
+  IMPORTED_TASKS
 }
 
 enum ActivityEntityType {

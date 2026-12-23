@@ -33,6 +33,7 @@ Never run `prisma migrate deploy` against a database you don't own: the shared l
 - Triggers on `ProjectComment` write a `ProjectChatChange` row for each message added, edited, pinned or deleted, for the Android app's project chats (#746, `20261222235000_add_project_chat_changes`). Each change takes its chat's turn, an advisory lock that ends with its transaction, so the rows appear in the order of their IDs: a long transaction that changes messages holds up everyone who writes in that chat. `tests/e2e/mobile-chat.spec.ts` drives them, the order too.
 - The trigger `task_link_task_moved` on `Task` (#283, `20261222120000_add_github_pull_requests`) deletes a task's pull requests and issues when the task leaves its project, whichever code moves it, so another project's people never see them. A task that followed one of those issues (#488) no longer does. `tests/e2e/project-github-sync.spec.ts` drives it.
 - `SyncedIssue` (#488) has a row for each GitHub issue that became a task of a project, and keeps it once the task is gone, so the issue never becomes a second one. Only `setProjectRepository` (`src/lib/github-sync.ts`) deletes them, when the project gets another repository or none.
+- `ProjectImport` (#489) has how far a project's import from each source got, so it can go on from there. The next import from that source replaces the row, and `setProjectRepository` deletes GitHub's.
 
 ## Times in the database
 

@@ -52,7 +52,7 @@ export default function PrivacyPage() {
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
             issues, and the pull requests that name the project&apos;s tasks. AI Multi keeps the repository&apos;s name, your
-            GitHub username, and what the tasks show of their pull requests. If you choose, new issues become tasks in the
+            GitHub username, and what the tasks show of their pull requests. If you choose, its issues become tasks in the
             project too. You can disconnect it at any time.
           </li>
           <li>You can ask to see, export or delete your data at any time.</li>
@@ -150,7 +150,8 @@ export default function PrivacyPage() {
           the repository&apos;s name, and reads the repository&apos;s open pull requests and issues to show them in the
           project. With the project&apos;s tasks it keeps the pull requests that name them, and the pull requests and issues
           someone links to them: their titles, states and authors&apos; GitHub usernames, among others. If its owner or an
-          admin turns on Sync new issues, each new issue becomes a task, with the issue&apos;s description too. See{" "}
+          admin turns on Sync new issues, each new issue becomes a task, with the issue&apos;s description too, and so does
+          each issue they import. See{" "}
           <a href="#github" className={legalLinkClass}>
             GitHub repositories
           </a>{" "}
@@ -497,7 +498,8 @@ export default function PrivacyPage() {
           they install there on the repositories they choose. A connected repository&apos;s pull requests also show on the
           project&apos;s tasks they name, and can change the status of those tasks. Its owner and admins can also turn on Sync
           new issues, which is off at first: each issue opened from then on becomes a task in the project, and the task keeps
-          following it. Guest workspaces can&apos;t connect one.
+          following it. With Import issues, they can make tasks of the ones that are there already. Guest workspaces can&apos;t
+          connect one.
         </p>
         <ul className={legalListClass}>
           <li>
@@ -514,7 +516,8 @@ export default function PrivacyPage() {
             pull requests that changed since the last time, and looks for the tasks they name in their titles, descriptions
             and branch names. If someone has linked an issue to a task, or Sync new issues is on, it reads the issues that
             changed too, with their descriptions, their labels and the GitHub usernames of the people they&apos;re assigned
-            to. It doesn&apos;t read the repository&apos;s code.
+            to. An import reads the same of all its open issues, its closed ones or both, as whoever starts it chooses. AI
+            Multi doesn&apos;t read the repository&apos;s code.
           </li>
           <li>
             <strong>Who sees it:</strong> everyone in the project, including people who can&apos;t open the repository on
@@ -529,7 +532,8 @@ export default function PrivacyPage() {
             history says which pull request changed its status, by number. A task made from an issue also has the
             issue&apos;s description and labels, and is assigned to the project&apos;s member whose GitHub username the issue
             is assigned to. With the project, it keeps the numbers of the issues that became tasks, so that none becomes a
-            task twice. It stores no other pull requests, issues or descriptions, and no branch names: it reads them again
+            task twice, and how far the last import got, with the numbers of the issues it couldn&apos;t bring in. It stores
+            no other pull requests, issues or descriptions, and no branch names: it reads them again
             each time. Those of a public repository linked by its address stay in a cache, so GitHub isn&apos;t asked too
             often.
           </li>

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { changeGithub } from "@/components/projects/github-change";
+import { GithubImport } from "@/components/projects/github-import";
 import { GithubRepositoryPicker } from "@/components/projects/github-repository-picker";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -16,6 +17,7 @@ import { describeGithubArrival, type GithubArrival } from "@/lib/github-connect-
 import { githubRepoUrl, needsGithubReconnect, type GithubItem, type GithubProblem, type GithubSummary } from "@/lib/github-core";
 import { dayAndTime } from "@/lib/github-links";
 import type { GithubSyncRules } from "@/lib/github-sync-core";
+import type { ImportRun } from "@/lib/import/core";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 
 type PanelData = { summary?: GithubSummary; problem?: GithubProblem; message?: string; syncedAt?: string | null };
@@ -112,6 +114,7 @@ function RuleSwitch({ name, effect, help, on, onChange }: { name: string; effect
  * one by its address (SMART-12). With the AI Multi app set up, the owner and admins connect any repository they can open
  * on GitHub, private ones too, and disconnect it (#487). A connected repository's new issues become tasks (#488) and its
  * pull requests move the tasks they name (#283), as three switches say, and anyone in the project can sync them now (design 6B).
+ * The owner and admins import the issues it already has (#489).
  */
 export function GithubPanel({
   projectId,
@@ -119,6 +122,7 @@ export function GithubPanel({
   connected: initialConnected,
   rules: initialRules,
   followers,
+  unfinishedImport,
   syncedAt: initialSyncedAt,
   canLink,
   canConnect,
@@ -130,6 +134,8 @@ export function GithubPanel({
   rules: Rules;
   /** How many of the project's tasks follow an issue, which ends once "Sync new issues" is turned off. */
   followers: number;
+  /** An import of its issues that hasn't finished yet. */
+  unfinishedImport: ImportRun | null;
   /** When its pull requests last reached the tasks. */
   syncedAt: string | null;
   /** The owner: links and unlinks a public repository. */
@@ -467,7 +473,7 @@ export function GithubPanel({
                           description, status, labels and assignee keep following GitHub. AI Multi checks GitHub when someone opens this project or clicks Sync now, so a change made on GitHub
                           shows up on the next visit.
                         </p>
-                        <p>Issues that already exist aren&rsquo;t added. Turning sync off keeps the tasks and stops updating them.</p>
+                        <p>Issues that already exist aren&rsquo;t added; use Import issues for those. Turning sync off keeps the tasks and stops updating them.</p>
                       </HelpTip>
                     }
                     on={rules.syncIssues}
@@ -491,10 +497,13 @@ export function GithubPanel({
                     <p>{syncedAt ? `Last synced ${dayAndTime(syncedAt, timeZone, todayKey)}` : "Not synced yet"}</p>
                     <p role="status">{syncNote}</p>
                   </div>
-                  <button type="button" onClick={() => void syncNow()} disabled={syncing} className={cn(uiButtonClass, "px-3 py-1.5")}>
-                    <RefreshCw aria-hidden="true" className={cn("h-4 w-4 text-muted", syncing && "animate-spin motion-reduce:animate-none")} />
-                    {syncing ? "Syncing..." : "Sync now"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void syncNow()} disabled={syncing} className={cn(uiButtonClass, "px-3 py-1.5")}>
+                      <RefreshCw aria-hidden="true" className={cn("h-4 w-4 text-muted", syncing && "animate-spin motion-reduce:animate-none")} />
+                      {syncing ? "Syncing..." : "Sync now"}
+                    </button>
+                    {canConnect ? <GithubImport endpoint={endpoint} repo={summary?.repo ?? repo} syncIssues={rules.syncIssues} unfinished={unfinishedImport} /> : null}
+                  </div>
                 </div>
               </div>
             ) : null}

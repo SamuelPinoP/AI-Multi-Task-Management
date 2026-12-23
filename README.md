@@ -23,7 +23,7 @@ More in [Screenshots](#screenshots).
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
-- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them
+- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, and the issues it already has can be imported
 - An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
@@ -979,8 +979,8 @@ tab makes the sync first, for up to 3 seconds, so what was just merged is there.
 **Sync new issues** (#488) is a switch in a connected project's GitHub section,
 off from the start, for its owner and admins, with a "?" that explains it. While
 it's on, each issue opened on GitHub becomes a task in the project and follows
-the issue. The ones that were there before stay on GitHub, and so do pull
-requests. Nothing is written to GitHub.
+the issue. The ones that were there before can be imported (below), and pull
+requests stay on GitHub. Nothing is written to GitHub.
 
 - **What a task takes from its issue:** the title, the description, the labels
   and the assignee. Closing the issue marks the task done, and reopening it moves
@@ -1013,6 +1013,31 @@ the one before, the others become tasks, or bring theirs up to date, when they
 change again. GitHub doesn't say that an issue was deleted, so its task stays as
 it was. What a task takes is worked out in `src/lib/github-issues-core.ts` and
 written by `src/lib/github-issues.ts`.
+
+### Importing issues
+
+**Import issues** (#489), beside Sync now, brings in the issues a connected
+repository already has, for the project's owner and admins. It asks for the open
+ones, the closed ones or both, shows how many those are by GitHub's search, and
+takes up to 2,000 at once.
+
+- **What comes of it:** a task for each issue, like the ones a sync makes, and
+  done if the issue is closed. While Sync new issues is on, the tasks follow
+  their issues. Otherwise they're people's to change from the start, and link to
+  their issues.
+- **Never twice:** an issue that became a task before, by an import or a sync, is
+  skipped (`SyncedIssue`), also when that task was deleted for good.
+- **How it runs:** the browser asks for one page of 100 issues after another, and
+  each request writes the page's tasks and how far the import got
+  (`ProjectImport`) together. So nothing is lost when someone clicks Cancel,
+  closes the page or loses the connection, and **Resume import** goes on from
+  there, for another admin too. GitHub lists pull requests among the issues, so a
+  repository with many of them takes more requests.
+- **The summary** says how many issues it created, skipped and failed, and why.
+  One that can't be saved keeps none of the others out.
+
+GitHub's part is `src/lib/github-import.ts`. The rest is shared by every import
+into a project: `src/lib/import/` and `src/components/import/`.
 
 ### Setting up the AI Multi app
 
