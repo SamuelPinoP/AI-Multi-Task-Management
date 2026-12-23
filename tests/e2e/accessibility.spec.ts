@@ -8,6 +8,10 @@ import { continueAsGuest, holdGuestStart, openAccountMenu, plusTab, refuseGuestS
 // TEST-04 (#140) and DES-06 (#134): every page passes axe's WCAG 2.1 A and AA rules.
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
+// The slowest spec, about four minutes a browser in one worker. Its tests share nothing, so CI's
+// shards and workers split them instead of waiting for one worker to finish them all (#758).
+test.describe.configure({ mode: "parallel" });
+
 /** axe's WCAG violations on the page, or only inside `include` (a CSS selector). */
 async function violations(page: Page, label: string, include?: string) {
   // Let open/close animations finish, so colors are measured at full opacity.

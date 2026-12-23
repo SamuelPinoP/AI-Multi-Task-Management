@@ -19,6 +19,8 @@ export default defineConfig({
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}-{projectName}-{platform}{ext}",
   timeout: 60_000,
   workers: 1,
+  // As in playwright.config.ts: a test.only left in by accident fails CI.
+  forbidOnly: isCI,
   expect: {
     timeout: 10_000,
     // About 1,000 pixels on a desktop screenshot: enough for anti-aliasing,
