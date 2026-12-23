@@ -528,10 +528,11 @@ export default function PrivacyPage() {
             when they last changed, and the GitHub usernames of the people who opened them. When someone opens a page that
             shows the project&apos;s tasks, comes back to one or clicks Sync now, at most every 2 minutes, it also reads the
             pull requests that changed since the last time, and looks for the tasks they name in their titles, descriptions
-            and branch names. If someone has linked an issue to a task, or Sync new issues is on, it reads the issues that
-            changed too, with their descriptions, their labels and the GitHub usernames of the people they&apos;re assigned
-            to. An import reads the same of all its open issues, its closed ones or both, as whoever starts it chooses. AI
-            Multi doesn&apos;t read the repository&apos;s code.
+            and branch names. If a task is linked to an issue, or Sync new issues is on, it reads the issues that changed
+            too, with their descriptions, their labels and the GitHub usernames of the people they&apos;re assigned to. An
+            import reads the same of all its open issues, its closed ones or both, as whoever starts it chooses. When someone
+            sends a task that has labels, it reads the names of the repository&apos;s labels. AI Multi doesn&apos;t read the
+            repository&apos;s code.
           </li>
           <li>
             <strong>Who sees it:</strong> everyone in the project, including people who can&apos;t open the repository on
