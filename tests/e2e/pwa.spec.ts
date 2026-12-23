@@ -98,7 +98,7 @@ test.describe("offline reading", () => {
     });
     await page.goto("/tasks");
     await expect(page.getByText(title)).toBeVisible();
-    await expect.poll(async () => (await isSaved(page, "ai-multi-user-pages", "/tasks")) && isSaved(page, "ai-multi-user-api", "/api/tasks")).toBe(true);
+    await expect.poll(async () => (await isSaved(page, "ai-multi-user-pages", "/tasks")) && isSaved(page, "ai-multi-user-api", "/api/tasks?description=preview")).toBe(true);
 
     // Pages opened once the worker is in charge are saved as they load. Home lists the task too.
     await page.goto("/");
