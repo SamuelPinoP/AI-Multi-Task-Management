@@ -61,11 +61,13 @@ test("a check that fails on the default branch comes with a task, which links to
   await offer(page, "CI").getByRole("button", { name: "Create task" }).click();
   await expect(page.getByText("Task created")).toBeVisible();
   await expectNoOffers(page);
-  await expect(page.getByRole("article").filter({ hasText: "Fix failing check: CI" })).toBeVisible();
+  // A list shows the description's words, without the Markdown that makes its links.
+  const said = `CI #2 failed on main, at commit ${failed.sha.slice(0, 7)}: Make *every* page blue (#12)`;
+  await expect(page.getByRole("article").filter({ hasText: "Fix failing check: CI" })).toContainText(said);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByLabel("Title")).toHaveValue("Fix failing check: CI");
   const description = page.getByRole("region", { name: "Failed run" });
-  await expect(description).toContainText(`CI #2 failed on main, at commit ${failed.sha.slice(0, 7)}: Make *every* page blue (#12)`);
+  await expect(description).toContainText(said);
   await expect(description.getByRole("link", { name: "CI #2" })).toHaveAttribute("href", run);
   await expect(description.getByRole("link", { name: failed.sha.slice(0, 7) })).toHaveAttribute("href", commit);
   const taskId = new URL(page.url()).pathname.split("/")[2];
