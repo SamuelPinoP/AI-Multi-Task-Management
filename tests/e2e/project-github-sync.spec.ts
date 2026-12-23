@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { Pool } from "pg";
-import { activity, addTask, connectedProject, dueAgain, newProject, panel, pullRequests, readTask, status, sync, synced, type Github } from "./github-projects";
+import { activity, addTask, connectedProject, dueAgain, newProject, panel, pullRequests, readTask, settled, status, sync, synced, type Github } from "./github-projects";
 import { addEditor, comeBack, expectAccessible, middayTimeZone, queryDatabase, signUpAndLogIn } from "./helpers";
 
 // #283: the pull requests of a project's connected repository show on the tasks they name, start them, and finish them
@@ -266,6 +266,7 @@ test("Sync now says what came of it, for everyone in the project, at most every 
   await syncNow(page).click();
   await expect(says(page)).toHaveText(/^GitHub was asked less than 2 minutes ago\. You can sync again in \d+ seconds?\.$/);
   await expect(panel(page)).toContainText(/Last synced today at \d+:\d\d [AP]M/);
+  await settled(page);
   await dueAgain(projectId);
   await syncNow(page).click();
   await expect(says(page)).toHaveText("Nothing new on GitHub.");
@@ -275,15 +276,20 @@ test("Sync now says what came of it, for everyone in the project, at most every 
   const card = editor.getByRole("article").filter({ hasText: task.title });
   await expect(card).toBeVisible();
   await github.pull("plans", { title: `AM-${task.number}: dark mode`, draft: true });
+  // Until the panel has loaded, a second one says so.
+  await expect(says(editor)).toHaveCount(1);
   await dueAgain(projectId);
   await syncNow(editor).click();
   await expect(says(editor)).toHaveText("1 task moved, 1 link updated.");
   await expect(card).toContainText("Pull request #21: draft");
   await expect(card).toContainText("Status: IN_PROGRESS");
   await editor.context().close();
+  // The owner's open page hears of it too.
+  await expect(page.getByRole("article").filter({ hasText: task.title })).toContainText("Status: IN_PROGRESS");
 
   // When GitHub can't be read, it says why.
   await github.suspend();
+  await settled(page);
   await dueAgain(projectId);
   await syncNow(page).click();
   await expect(says(page)).toHaveText(`AI Multi is suspended on GitHub, so it can't read ${github.full("plans")} until the suspension is lifted there.`);

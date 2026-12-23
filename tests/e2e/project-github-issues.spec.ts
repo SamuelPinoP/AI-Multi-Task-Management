@@ -1,5 +1,5 @@
 import { expect, test, type APIResponse, type Locator, type Page } from "@playwright/test";
-import { activity, addTask, connect, connectedProject, dueAgain, newProject, panel, pullRequests, status, sync, synced } from "./github-projects";
+import { activity, addTask, connect, connectedProject, dueAgain, newProject, panel, pullRequests, settled, status, sync, synced } from "./github-projects";
 import { addEditor, expectAccessible, leaveAiBox, longPress, middayTimeZone, queryDatabase, uniqueName } from "./helpers";
 
 // #488: while a project syncs its repository's new issues, each one becomes a task that follows it, and what the task takes
@@ -36,6 +36,16 @@ const saved = ({ title, description, status, priority, projectId }: FollowerTask
   data: { title, description: description ?? "", status, statusSeen: status, priority, recurrence: "NONE", projectId, ...change },
 });
 
+/** Flips the switch, or does what `click` does, and loads the page again once that's saved. Until then, another click doesn't count. */
+async function flip(page: Page, on: boolean, click = () => syncIssues(page).click()) {
+  const saved = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().endsWith("/github"));
+  await click();
+  await expect(syncIssues(page)).toBeChecked({ checked: on });
+  expect((await saved).ok()).toBe(true);
+  await page.reload();
+  await expect(syncIssues(page)).toBeChecked({ checked: on });
+}
+
 /** Turns the switch on or off through the API, as the panel does. */
 async function setIssueSync(page: Page, projectId: string, on: boolean) {
   const response = await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: on } });
@@ -65,10 +75,7 @@ test("with the switch on, a new issue becomes a task that follows it", async ({ 
   await github.issue("plans", { title: "While it was off" });
   expect(await sync(page, projectId)).toMatchObject({ message: "Nothing new on GitHub.", changed: false });
 
-  await syncIssues(page).click();
-  await expect(syncIssues(page)).toBeChecked();
-  await page.reload();
-  await expect(syncIssues(page)).toBeChecked();
+  await flip(page, true);
   await expectAccessible(page, "the panel with the switch on");
 
   // GitHub gives whole seconds, so an issue opened in the second of the click counts as new. This one was opened before it.
@@ -81,6 +88,7 @@ test("with the switch on, a new issue becomes a task that follows it", async ({ 
     assignees: ["octocat", "hubot"],
   });
   await github.pull("plans", { title: "A pull request is no issue" });
+  await settled(page);
   await dueAgain(projectId);
   await panel(page).getByRole("button", { name: "Sync now" }).click();
   await expect(panel(page).getByRole("status")).toHaveText("1 task added.");
@@ -311,11 +319,7 @@ test("turned off, the tasks stay, are people's to change, and never follow again
   const { projectId, github } = await connectedProject(page, context, "GitHub issues leaver");
   await page.goto(`/projects/${projectId}`);
   // Nothing follows an issue yet, so there's nothing to ask about.
-  for (const on of [true, false, true]) {
-    await syncIssues(page).click();
-    await expect(syncIssues(page)).toBeChecked({ checked: on });
-    await expect(syncIssues(page)).toBeEnabled();
-  }
+  for (const on of [true, false, true]) await flip(page, on);
   await github.issue("plans", { title: "Too bright", body: "At night.", labels: ["bug"] });
   await sync(page, projectId);
   const { id } = (await tasksOf(page, projectId)).get("Too bright")!;
@@ -329,8 +333,7 @@ test("turned off, the tasks stay, are people's to change, and never follow again
   await expect(dialog).toHaveCount(0);
   await expect(syncIssues(page)).toBeChecked();
   await syncIssues(page).click();
-  await dialog.getByRole("button", { name: "Stop syncing" }).click();
-  await expect(syncIssues(page)).not.toBeChecked();
+  await flip(page, false, () => dialog.getByRole("button", { name: "Stop syncing" }).click());
 
   // An issue opened now makes no task, and the task no longer changes with its own, on again or not.
   await github.issue("plans", { number: 1, title: "Too bright on GitHub", close: true });

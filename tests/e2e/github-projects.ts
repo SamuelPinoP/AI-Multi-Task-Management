@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { loginToGithub } from "./github-app-stub";
 import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
@@ -25,8 +25,24 @@ export async function addTask(page: Page, projectId: string | null, title: strin
   return (await response.json()) as CreatedTask;
 }
 
+/** What each page asked the server and has no answer to yet. */
+const unanswered = new WeakMap<Page, Set<Request>>();
+
+function countRequests(page: Page) {
+  const asked = new Set<Request>();
+  unanswered.set(page, asked);
+  page.on("request", (request) => {
+    // Another page: Chrome may never say what became of the last one's.
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) asked.clear();
+    asked.add(request);
+  });
+  page.on("requestfinished", (request) => asked.delete(request));
+  page.on("requestfailed", (request) => asked.delete(request));
+}
+
 /** Someone new, whose project is connected to their private repository "plans". */
 export async function connectedProject(page: Page, context: BrowserContext, label: string, repositories: Parameters<typeof loginToGithub>[1]["repositories"] = [{ name: "plans", private: true }]) {
+  countRequests(page);
   await signUpAndLogIn(page, label);
   const projectId = await newProject(page);
   const github = await loginToGithub(context, { authorized: true, installed: repositories.map(({ name }) => name), repositories });
@@ -54,8 +70,18 @@ export async function synced(projectId: string) {
   await expect.poll(async () => (await queryDatabase(recent, [projectId])).rowCount, { message: "a page sets off a sync" }).toBe(1);
 }
 
+/**
+ * Waits until the page has all its answers, before `dueAgain` and a sync the test is about. Until then, what someone clicked
+ * may not be saved, and a page that's being drawn again, say after a change in the project, asks GitHub too once it's sent: it
+ * could take that sync's turn.
+ */
+export async function settled(page: Page) {
+  await expect.poll(() => [...unanswered.get(page)!].map((request) => request.url()), { message: "the page has its answers" }).toEqual([]);
+}
+
 /** Brings the project up to date, as Sync now does. */
 export async function sync(page: Page, projectId: string) {
+  await settled(page);
   await dueAgain(projectId);
   const response = await page.request.post(`/api/projects/${projectId}/github/sync`);
   expect(response.ok(), await response.text()).toBe(true);
