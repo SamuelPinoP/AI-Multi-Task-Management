@@ -87,6 +87,17 @@ test("a section (#650) is an id, a blank is none, and left out means the task ke
   assert.equal("sectionId" in kept.data, false);
 });
 
+test("a description left out of an edit keeps the task's own (#768); an empty one, or anything but text, clears it", () => {
+  const kept = update(FULL_UPDATE);
+  assert.ok("data" in kept);
+  assert.equal(kept.data.description, undefined);
+  for (const none of ["", "  ", null, 7]) {
+    const result = update({ ...FULL_UPDATE, description: none });
+    assert.ok("data" in result);
+    assert.equal(result.data.description, "", String(none));
+  }
+});
+
 test("the first problem is reported in the order the routes checked: title, status, priority, repeat, due date", () => {
   assert.equal(errorOf(create({ title: "", status: "LATER", dueDate: "soon" })), "Title is required");
   assert.equal(errorOf(create({ title: "T", status: "LATER", priority: "CRITICAL" })), "Invalid status");

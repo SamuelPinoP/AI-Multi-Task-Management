@@ -49,12 +49,19 @@ export type Task = {
   links?: TaskGithubLink[];
 };
 
+/**
+ * A task as a list has it (#768): with the start of its description, as `/api/tasks?description=preview` sends it, and
+ * never all of it. A list leaves the description out of what it saves, so the task keeps its own.
+ */
+export type ListTask = Omit<Task, "description"> & { preview: string | null };
+
 export type RelatedTask = { id: string; title: string; status: TaskStatus };
 
 /** The fields the create and edit forms send to the API. */
 export type TaskInput = {
   title: string;
-  description: string;
+  /** Left out, the task keeps its own (#768). */
+  description?: string;
   status: TaskStatus;
   priority: Priority;
   dueDate: string;

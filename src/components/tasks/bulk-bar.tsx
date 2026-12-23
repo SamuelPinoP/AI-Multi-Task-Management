@@ -23,7 +23,7 @@ import { formatTaskDayKey } from "@/lib/task-date-buckets";
 import { usePhoneLayout } from "@/lib/use-phone-layout";
 import { labelsInScope, scopeKeyFor } from "./label-store";
 import { loadProjectMembers } from "./load-members";
-import type { Member, Task } from "./types";
+import type { ListTask, Member } from "./types";
 
 type ProjectOption = { id: string; name: string; color: string | null; sections?: Section[] };
 
@@ -81,7 +81,7 @@ export function BulkBar({
   className,
 }: {
   /** The selected tasks. */
-  tasks: Task[];
+  tasks: ListTask[];
   /** Projects the user can add tasks to. */
   projects: ProjectOption[];
   /** Every label the user can see. */

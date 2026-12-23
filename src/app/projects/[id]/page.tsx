@@ -30,6 +30,7 @@ import { markProjectOpened } from "@/lib/recent-shortcuts";
 import { describeRepeat, firstOccurrenceEnd } from "@/lib/recurrence";
 import { projectInsights } from "@/lib/project-insights";
 import { githubLinksFor } from "@/lib/task-include";
+import { withPreviews } from "@/lib/task-preview-server";
 import { toWallClock } from "@/lib/user-time";
 import { getUserTimeZone } from "@/lib/user-time-server";
 
@@ -61,7 +62,6 @@ export default async function ProjectDetailPage({
         select: {
           id: true,
           title: true,
-          description: true,
           status: true,
           priority: true,
           dueDate: true,
@@ -105,6 +105,7 @@ export default async function ProjectDetailPage({
   });
 
   if (!project) notFound();
+  const tasks = await withPreviews(project.tasks);
 
   await markProjectOpened(project.id, user.id);
 
@@ -253,7 +254,7 @@ export default async function ProjectDetailPage({
 
         <ProjectAssignedTasksSection
           projectId={project.id}
-          tasks={project.tasks.map(
+          tasks={tasks.map(
             ({ createdAt, updatedAt, completedAt, ...task }) => {
               void createdAt;
               void updatedAt;

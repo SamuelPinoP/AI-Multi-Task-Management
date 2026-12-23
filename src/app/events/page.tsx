@@ -45,6 +45,7 @@ import { occurrencesInRange } from "@/lib/event-occurrences";
 import { describeRepeat, normalizeRecurrence, storedDayKey } from "@/lib/recurrence";
 import { formatTaskDayKey, getLocalDateOnly } from "@/lib/task-date-buckets";
 import { isPressingPriority, priorityLabels } from "@/lib/priority";
+import { useDescriptionSearch } from "@/lib/use-description-search";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 
@@ -56,7 +57,7 @@ const NO_PROJECT = "NO_PROJECT";
 const controlClass =
   "min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
 
-/** A due task as `/api/tasks` returns it (DES-17: the agenda shows them beside events). */
+/** A due task as `/api/tasks?description=none&due=1` returns it (DES-17: the agenda shows them beside events). */
 type AgendaTask = HomeFocusTask;
 
 function addDays(date: Date, days: number) {
@@ -291,8 +292,8 @@ export default function EventsPage() {
 
   async function fetchTasks() {
     try {
-      const response = await fetch("/api/tasks");
-      if (response.ok) setTasks(((await response.json()) as AgendaTask[]).filter((task) => task.dueDate));
+      const response = await fetch("/api/tasks?description=none&due=1");
+      if (response.ok) setTasks((await response.json()) as AgendaTask[]);
     } catch {
       // The agenda keeps the tasks it has; events still load.
     }
@@ -328,27 +329,30 @@ export default function EventsPage() {
     return () => window.clearTimeout(timer);
   }, [events, fetching, linkedEventId]);
 
+  const query = searchQuery.trim().toLowerCase();
+
   const filtered = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
     return events.filter(
       (event) =>
         (projectFilter === ALL || (projectFilter === NO_PROJECT ? !event.projectId : event.projectId === projectFilter)) &&
         (!query || [event.title, event.location ?? "", event.description ?? ""].some((text) => text.toLowerCase().includes(query))),
     );
-  }, [events, projectFilter, searchQuery]);
+  }, [events, projectFilter, query]);
 
   const todayStart = getLocalDateOnly(todayKey);
   const tomorrowKey = formatTaskDayKey(addDays(todayStart, 1));
 
+  // The page has the tasks without their descriptions, so the server looks through those (#768).
+  const inDescriptions = useDescriptionSearch(showTasks ? query : "", tasks, { due: true });
+
   const filteredTasks = useMemo(() => {
     if (!showTasks) return [];
-    const query = searchQuery.trim().toLowerCase();
     return tasks.filter(
       (task) =>
         (projectFilter === ALL || (projectFilter === NO_PROJECT ? !task.projectId : task.projectId === projectFilter)) &&
-        (!query || [task.title, task.description ?? ""].some((text) => text.toLowerCase().includes(query))),
+        (!query || task.title.toLowerCase().includes(query) || inDescriptions.ids.has(task.id)),
     );
-  }, [tasks, showTasks, projectFilter, searchQuery]);
+  }, [tasks, showTasks, projectFilter, query, inDescriptions.ids]);
 
   // Every day from today through the agenda window, with its events (occurrences) and due tasks, open ones first.
   const agendaDays = useMemo(() => {
@@ -637,6 +641,11 @@ export default function EventsPage() {
           {loadError}{" "}
           <button type="button" onClick={() => void fetchEvents()} className="font-semibold underline">Try again</button>
         </p>
+      ) : inDescriptions.failed ? (
+        <p role="status" className="text-sm text-muted">
+          Could not search inside the tasks&apos; descriptions, so some tasks may be missing.{" "}
+          <button type="button" onClick={() => void fetchTasks()} className="font-semibold underline">Try again</button>
+        </p>
       ) : null}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -665,6 +674,8 @@ export default function EventsPage() {
                 <div key={index} className="h-12 animate-pulse rounded-xl border border-line bg-surface" />
               ))}
             </div>
+          ) : agendaIsEmpty && inDescriptions.searching ? (
+            <p role="status" className="px-6 py-10 text-center text-sm text-muted">Searching descriptions…</p>
           ) : agendaIsEmpty ? (
             <div className="rounded-xl border border-dashed border-line bg-surface px-6 py-10 text-center">
               <h2 className="text-base font-semibold">{events.length === 0 ? "No events yet." : "Nothing coming up."}</h2>

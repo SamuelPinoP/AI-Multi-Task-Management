@@ -20,7 +20,6 @@ import { pullRequestSummary } from "@/lib/github-links";
 import { daysFrom, dueLabel } from "@/lib/home-summary";
 import { paletteColor, projectColor } from "@/lib/project-color";
 import { labelsOfTask } from "@/lib/labels";
-import { descriptionPreview } from "@/lib/description-sections";
 import { sectionColorStyle, type Section } from "@/lib/sections";
 import { formatTaskNumber } from "@/lib/task-number";
 import { openBlockers, subtaskProgress } from "@/lib/task-relations";
@@ -30,7 +29,7 @@ import { PriorityBadge } from "./priority-badge";
 import { SendToGithubItem } from "./send-to-github";
 import { BlockedBadge, ProgressRing } from "./task-badges";
 import { taskCopyActions } from "./task-copy";
-import { recurrenceLabels, type Task } from "./types";
+import { recurrenceLabels, type ListTask } from "./types";
 
 /** The task's number after its title (#486, design 5B), in grey like GitHub's issue numbers. */
 function TaskNumber({ number }: { number: number }) {
@@ -65,7 +64,7 @@ export function TaskRow({
   dragging = false,
   ref,
 }: {
-  task: Task;
+  task: ListTask;
   now: Date;
   highlighted: boolean;
   selected: boolean;
@@ -79,15 +78,15 @@ export function TaskRow({
   /** The Display menu's "Task ID" (#486): shown unless it's turned off. */
   showNumber?: boolean;
   /** `range` is true for Shift+click, which selects from the last clicked row. */
-  onSelect: (task: Task, range: boolean) => void;
-  onToggle: (task: Task) => void;
-  onOpen: (task: Task) => void;
-  onDelete: (task: Task) => void;
+  onSelect: (task: ListTask, range: boolean) => void;
+  onToggle: (task: ListTask) => void;
+  onOpen: (task: ListTask) => void;
+  onDelete: (task: ListTask) => void;
   /** Opens an issue from it (#490); left out where that can't be. */
-  onSendToGithub?: (task: Task) => void;
+  onSendToGithub?: (task: ListTask) => void;
   /** Its project's sections, for "Move to section" in ⋯ (#650); left out where it can't move, as for a sub-task. */
   sections?: readonly Section[];
-  onMoveToSection?: (task: Task, sectionId: string | null) => void;
+  onMoveToSection?: (task: ListTask, sectionId: string | null) => void;
   /** Pressing the row and moving starts dragging it into a section (#650). */
   dragListeners?: DraggableSyntheticListeners;
   /** It's being dragged: what follows the pointer stands for it, so the row fades. */
@@ -100,8 +99,7 @@ export function TaskRow({
   const currentSection = moveSections?.some((section) => section.id === task.sectionId) ? (task.sectionId as string) : "";
   const progress = subtaskProgress(task.subtasks);
   const blockers = done ? [] : openBlockers(task.blockedBy);
-  // A ticket's summary rather than its Markdown (#433); plain text as it is.
-  const description = showDescription ? descriptionPreview(task.description) || null : null;
+  const description = showDescription ? task.preview : null;
   const copy = taskCopyActions(task);
 
   return (
@@ -354,7 +352,7 @@ export function TaskRowPhone({
   onOpen,
   ref,
 }: {
-  task: Task;
+  task: ListTask;
   now: Date;
   highlighted: boolean;
   selected: boolean;
@@ -364,9 +362,9 @@ export function TaskRowPhone({
   showDescription?: boolean;
   /** "Task ID" in Filter and sort (#486). */
   showNumber?: boolean;
-  onSelect: (task: Task, range: boolean) => void;
-  onToggle: (task: Task) => void;
-  onOpen: (task: Task) => void;
+  onSelect: (task: ListTask, range: boolean) => void;
+  onToggle: (task: ListTask) => void;
+  onOpen: (task: ListTask) => void;
   ref?: Ref<HTMLLIElement>;
 }) {
   const done = task.status === "DONE";
@@ -376,8 +374,7 @@ export function TaskRowPhone({
   const progress = subtaskProgress(task.subtasks);
   const blockers = done ? [] : openBlockers(task.blockedBy);
   const labels = labelsOfTask(task);
-  // A ticket's summary rather than its Markdown (#433); plain text as it is.
-  const description = showDescription ? descriptionPreview(task.description) || null : null;
+  const description = showDescription ? task.preview : null;
   const press = useLongPress(() => onSelect(task, false));
   const hasDetails = Boolean(
     task.status === "IN_PROGRESS" || task.dueDate || labels.length || pullRequestSummary(task.links) || blockers.length || progress.total || task.assignee || description,

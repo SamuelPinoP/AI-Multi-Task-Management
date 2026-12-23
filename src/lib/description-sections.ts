@@ -168,9 +168,13 @@ export function plainText(markdown: string) {
  */
 export function descriptionPreview(text: string | null | undefined) {
   if (!text) return "";
-  const parsed = parseDescription(text);
-  if (!parsed.sections.length) return text;
-  const blocks = [parsed.intro, ...parsed.sections.filter((section) => !isEstimateSection(section.title)).map((section) => section.body)];
+  return hasSections(text) ? firstText(text) : text;
+}
+
+/** The first text of a description in sections, as `descriptionPreview` shows it: never the estimate, and "" for none. */
+export function firstText(text: string) {
+  const { intro, sections } = parseDescription(text);
+  const blocks = [intro, ...sections.filter((section) => !isEstimateSection(section.title)).map((section) => section.body)];
   const first = blocks.find((block) => plainText(block));
   return first ? plainText(first) : "";
 }

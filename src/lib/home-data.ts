@@ -27,7 +27,6 @@ const ACTIVITY_LIMIT = 6;
 export type HomeFocusTask = {
   id: string;
   title: string;
-  description: string | null;
   status: TaskStatus;
   priority: Priority;
   dueDate: string | null;
@@ -133,7 +132,6 @@ export async function getHomeData(userId: string, now: Date, timeZone: string | 
         select: {
           id: true,
           title: true,
-          description: true,
           status: true,
           priority: true,
           dueDate: true,
@@ -263,7 +261,6 @@ export async function getHomeData(userId: string, now: Date, timeZone: string | 
   const toFocusTask = (task: (typeof openTasks)[number]): HomeFocusTask => ({
     id: task.id,
     title: task.title,
-    description: task.description,
     status: task.status,
     priority: task.priority,
     dueDate: task.dueDate?.toISOString() ?? null,

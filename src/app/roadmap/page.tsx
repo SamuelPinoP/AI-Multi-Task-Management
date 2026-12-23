@@ -101,7 +101,7 @@ export default function RoadmapPage() {
       if (showLoading) setLoading(true);
       setError("");
       const [tasksRes, eventsRes, projectsRes] = await Promise.all([
-        fetch("/api/tasks"),
+        fetch("/api/tasks?description=none&due=1"),
         fetch("/api/events"),
         fetch("/api/projects"),
       ]);

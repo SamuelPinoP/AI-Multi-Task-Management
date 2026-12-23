@@ -6,6 +6,7 @@ import { syncGithubAfter } from "@/lib/github-sync";
 import { projectAccessWhere } from "@/lib/project-access";
 import { prisma } from "@/lib/prisma";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
+import { withPreviews } from "@/lib/task-preview-server";
 
 type BoardPageProps = { searchParams: Promise<{ view?: string }> };
 
@@ -16,12 +17,15 @@ export default async function BoardPage({ searchParams }: BoardPageProps) {
 
   const loadedAt = new Date().toISOString();
   const [tasks, projects] = await Promise.all([
-    prisma.task.findMany({
-      // Subtasks show as a progress ring on their parent's card (SMART-02).
-      where: { AND: [visibleTaskWhere(user.id), { OR: [{ parentId: null }, { parent: { deletedAt: { not: null } } }] }] },
-      orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
-      include: taskInclude(user.id),
-    }),
+    prisma.task
+      .findMany({
+        // Subtasks show as a progress ring on their parent's card (SMART-02).
+        where: { AND: [visibleTaskWhere(user.id), { OR: [{ parentId: null }, { parent: { deletedAt: { not: null } } }] }] },
+        orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+        omit: { description: true },
+        include: taskInclude(user.id),
+      })
+      .then(withPreviews),
     prisma.project.findMany({
       where: projectAccessWhere(user.id),
       orderBy: { updatedAt: "desc" },

@@ -84,6 +84,7 @@ export async function generateSmartPlanner(userId: string, now = new Date(), rea
   const [tasks, events, projects, notes, comments] = await Promise.all([
     prisma.task.findMany({
       where: { deletedAt: null, status: { not: TaskStatus.DONE }, OR: [{ userId }, { project: accessibleProjectWhere }] },
+      omit: { description: true },
       include: {
         project: { select: { id: true, name: true, color: true } },
         // SMART-02: open blockers, and how many open tasks wait on this one.

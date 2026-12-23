@@ -45,7 +45,6 @@ export type CalendarTaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
 export type CalendarTask = {
   id: string;
   title: string;
-  description?: string | null;
   status: CalendarTaskStatus;
   priority: Priority;
   dueDate: string | null;
