@@ -33,14 +33,25 @@ const DAY_MS = 86_400_000;
 
 /**
  * What only newer versions of the app know (#742). An app names what it knows in every request (`knows`), and gets it:
- * "subtasks", as tasks with a `parentId`, and "assignees", a task's `assigneeId` and the `members` of a project. An
- * app that names nothing gets exactly the answers from before these existed, so installed versions keep working: a new
- * field would change the version of every item it has.
+ * "subtasks", as tasks with a `parentId`, and "assignees", a task's `assigneeId` and the `members` of a project. The
+ * answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets exactly the answers from before
+ * these existed, so installed versions keep working: a new field would change the version of every item it has.
  */
 export const SYNC_FEATURES = ["subtasks", "assignees"] as const;
 export type SyncFeature = (typeof SYNC_FEATURES)[number];
 export type Knows = Readonly<Record<SyncFeature, boolean>>;
 export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false };
+
+const namesOf = (knows: Knows) => SYNC_FEATURES.filter((name) => knows[name]);
+
+/**
+ * The part of the answer that says what AI Multi knows of what the app named. The app sends nothing of what isn't in it
+ * (#754): an AI Multi from before subtasks would take one for a task of its own.
+ */
+export function knowsToo(knows: Knows): { knows?: SyncFeature[] } {
+  const names = namesOf(knows);
+  return names.length ? { knows: names } : {};
+}
 
 /** Someone a project's tasks can be assigned to, as the phone gets them: never with an email address. */
 export type SyncMember = { id: string; name: string };
@@ -81,6 +92,8 @@ export type SyncAnswer = {
   cursor: string;
   more: boolean;
   push: boolean;
+  /** What AI Multi knows of what the app named, for an app that named something: `knowsToo`. */
+  knows?: SyncFeature[];
 };
 
 // ---------------------------------------------------------------------------------------------------------
@@ -226,16 +239,31 @@ export const STREAM_START: StreamKey = { t: 0, k: -1, i: "" };
 export type SyncCursor = { p: StreamKey; b: number; a: number; r: number | null };
 
 const CURSOR_PREFIX = "1.";
+/** For an app that names what it knows, since the answer says what AI Multi knows too (#754): see `gotAssigneesUntold`. */
+const TOLD_PREFIX = "2.";
+const prefixFor = (knows: Knows) => (namesOf(knows).length ? TOLD_PREFIX : CURSOR_PREFIX);
+
 /** What a cursor ends with: the list of what the app knows, and nothing at all for one that names nothing. */
 function knownPart(knows: Knows) {
-  const names = SYNC_FEATURES.filter((name) => knows[name]);
+  const names = namesOf(knows);
   return names.length ? [names] : [];
 }
 
 /** The cursor for an app that `knows` this much, which only it can go on from. */
 export function encodeCursor(cursor: SyncCursor, knows: Knows = KNOWS_NOTHING): string {
   const parts = [cursor.p.t, cursor.p.k, cursor.p.i, cursor.b, cursor.a, cursor.r, ...knownPart(knows)];
-  return CURSOR_PREFIX + Buffer.from(JSON.stringify(parts)).toString("base64url");
+  return prefixFor(knows) + Buffer.from(JSON.stringify(parts)).toString("base64url");
+}
+
+/** The list a cursor with this prefix holds, or null when `value` isn't one. */
+function cursorParts(value: string, prefix: string): unknown[] | null {
+  if (!value.startsWith(prefix) || value.length > 500) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(value.slice(prefix.length), "base64url").toString("utf8"));
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -243,19 +271,27 @@ export function encodeCursor(cursor: SyncCursor, knows: Knows = KNOWS_NOTHING): 
  * whose app was updated since has everything to read again, with what the old version didn't know.
  */
 export function decodeCursor(value: string, knows: Knows = KNOWS_NOTHING): SyncCursor | null {
-  if (!value.startsWith(CURSOR_PREFIX) || value.length > 500) return null;
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(value.slice(CURSOR_PREFIX.length), "base64url").toString("utf8"));
-    if (!Array.isArray(parsed) || parsed.length < 6 || JSON.stringify(parsed.slice(6)) !== JSON.stringify(knownPart(knows))) return null;
-    const [t, k, i, b, a, r] = parsed as unknown[];
-    const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-    if (!isTime(t) || !Number.isInteger(k) || (k as number) < -1 || (k as number) > RECORDS || typeof i !== "string" || i.length > 100) return null;
-    if (!isTime(b) || !isTime(a) || (r !== null && !isTime(r))) return null;
-    if (k === RECORDS && !/^\d{1,20}$/.test(i)) return null;
-    return { p: { t, k: k as number, i }, b, a, r: r as number | null };
-  } catch {
-    return null;
-  }
+  const parts = cursorParts(value, prefixFor(knows));
+  if (!parts || parts.length < 6 || JSON.stringify(parts.slice(6)) !== JSON.stringify(knownPart(knows))) return null;
+  const [t, k, i, b, a, r] = parts;
+  const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+  if (!isTime(t) || !Number.isInteger(k) || (k as number) < -1 || (k as number) > RECORDS || typeof i !== "string" || i.length > 100) return null;
+  if (!isTime(b) || !isTime(a) || (r !== null && !isTime(r))) return null;
+  if (k === RECORDS && !/^\d{1,20}$/.test(i)) return null;
+  return { p: { t, k: k as number, i }, b, a, r: r as number | null };
+}
+
+/**
+ * Whether the cursor is from the hours in which AI Multi sent assignees and its answers didn't say so yet (#742, #754).
+ * The app then has a task's assignee in its copy of what AI Multi has, but not on the task if that was on the phone
+ * already. Once the answer says that AI Multi knows assignees, the app takes the difference for something the person
+ * did, and un-assigns the task here with its next change to it. So such a phone gets `withoutAssignee` first. Only
+ * phones that synced between the two changes, from Dec 22, 2026 on, have such a cursor. Once they've synced again, this
+ * can go, with `withoutAssignee` and `tasksWithoutAssignees`.
+ */
+export function gotAssigneesUntold(value: string): boolean {
+  const names = cursorParts(value, CURSOR_PREFIX)?.[6];
+  return Array.isArray(names) && names.includes("assignees" satisfies SyncFeature);
 }
 
 /** The cursor of a read from the start: `accessChanges` is how many access changes since `now - SYNC_LAG_MS` exist now. */
@@ -420,6 +456,20 @@ export function versionOf(fields: Fields, deletedAt: Date | null): string {
 export function syncItem(kind: SyncKind, id: string, fields: Fields | null, updatedAt: Date, deletedAt: Date | null): SyncItem {
   if (!fields) return { kind, id, version: null, updatedAt: updatedAt.toISOString(), deletedAt: null, fields: null };
   return { kind, id, version: versionOf(fields, deletedAt), updatedAt: updatedAt.toISOString(), deletedAt: instant(deletedAt), fields };
+}
+
+/** No task has this version: theirs are hashes (`versionOf`). */
+const NO_VERSION = "unassigned";
+
+/**
+ * A task as if nobody had it, for a phone that has its assignee only in its copy (`gotAssigneesUntold`). With that,
+ * copy and task are the same again, and since the task's own version is another one, the phone takes the task once more
+ * when it reads everything: its assignee, or the one the person picked on the phone, which then goes up. It leaves out
+ * the description, which the phone keeps, so that thousands of tasks fit in one answer.
+ */
+export function withoutAssignee(item: SyncItem): SyncItem {
+  const fields = Object.entries(item.fields ?? {}).filter(([field]) => field !== "description");
+  return { ...item, version: NO_VERSION, fields: { ...Object.fromEntries(fields), assigneeId: null } };
 }
 
 /** The bytes an item takes in the answer, to keep pages near SYNC_PAGE_BYTES. */

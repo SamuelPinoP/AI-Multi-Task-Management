@@ -406,10 +406,14 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
   - **Subtasks and assignees** (#742) go only to an app that says in each
     request that it knows them, with `"knows": ["subtasks", "assignees"]`. It
     gets subtasks as tasks with a `parentId`, each task's `assigneeId`, and each
-    project's `members`: an ID and a name, never an email address. An app that
-    says nothing gets exactly what it got before, so the versions people have
-    keep working. A cursor goes with what the app knew when it got it, so after
-    an update the phone reads everything again.
+    project's `members`: an ID and a name, never an email address. The answer has
+    `knows` too, with the ones AI Multi knows, and the app sends nothing of the
+    others (#754). An app that says nothing gets exactly what it got before, so
+    the versions people have keep working. A cursor goes with what the app knew
+    when it got it, so after an update the phone reads everything again. So does
+    a phone that got assignees before the answer had `knows`, but it first gets
+    those tasks with nobody assigned: it had left the assignees off them, and
+    would un-assign them here with its next change.
   - An item's `version` is a hash of what the phone sees of it, so a change made
     any way, a cascade too, changes it. A change is saved only on the version it
     was made to, or answered `conflict` with the item, so a request sent twice
