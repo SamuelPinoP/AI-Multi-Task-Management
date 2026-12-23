@@ -4,15 +4,17 @@ import "server-only";
 // tasks, coming back to one, or Sync now sets off a run, unless the project's last one set out less than 2 minutes ago. A
 // run asks GitHub what changed since the one before, links the tasks that pull requests name, and moves them as the
 // project's switches say. While the project syncs new issues (#488), it also makes a task of each and keeps the tasks it
-// made like their issues. The rules are in github-sync-core.ts, github-mentions.ts and github-issues-core.ts, the requests
-// in github-app.ts, and the issues' tasks in github-issues.ts.
+// made like their issues. And it finds the workflows that fail on the default branch, which the project offers tasks for
+// (#491). The rules are in github-sync-core.ts, github-mentions.ts, github-issues-core.ts and github-checks-core.ts, the
+// requests in github-app.ts, the issues' tasks in github-issues.ts, and the failing checks in github-checks.ts.
 //
 // Every change here locks the project first, then its tasks, then writes: a run, a pasted address and a disconnect wait
 // for each other, no task leaves the project halfway, and nothing deadlocks.
 import { Prisma } from "@prisma/client";
 import { after } from "next/server";
 import { refreshCalendarFeeds, requestAppUrl } from "@/lib/calendar-feed-store";
-import type { GithubConnection } from "@/lib/github-app";
+import type { GithubConnection, GithubInstallations } from "@/lib/github-app";
+import { readChecks, saveChecks } from "@/lib/github-checks";
 import { getGithubApp, getGithubInstallations } from "@/lib/github-connect";
 import type { GithubProblem } from "@/lib/github-core";
 import { GITHUB_IMPORT } from "@/lib/github-import-core";
@@ -64,6 +66,9 @@ type Run = GithubConnection & {
   issuesEtag: string | null;
   /** When someone turned "Sync new issues" on (#488); null while it's off. */
   issuesSince: Date | null;
+  /** The default branch, for its failing checks (#491); null when nobody has asked GitHub for it yet. */
+  defaultBranch: string | null;
+  runsEtag: string | null;
 };
 
 /** What came of a run: what it changed, or why GitHub couldn't be read. */
@@ -91,7 +96,8 @@ function takeRuns({ userId, projectId, taskId }: GithubSyncScope) {
     ))
     RETURNING "id" AS "projectId", "githubRepo" AS "repo", "githubInstallationId" AS "installationId", "githubRepositoryId" AS "repositoryId",
       "githubSyncStartedAt" AS "startedAt", "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt",
-      "githubPullsEtag" AS "pullsEtag", "githubIssuesEtag" AS "issuesEtag", "githubIssuesSince" AS "issuesSince"`;
+      "githubPullsEtag" AS "pullsEtag", "githubIssuesEtag" AS "issuesEtag", "githubIssuesSince" AS "issuesSince",
+      "githubDefaultBranch" AS "defaultBranch", "githubRunsEtag" AS "runsEtag"`;
 }
 
 /** Makes the runs of `scope` that are due, and gives what came of each. It never throws: the next page tries again. */
@@ -143,8 +149,10 @@ export async function syncGithubNow(userId: string, projectId: string): Promise<
 type Changes = { records: GithubRecord[]; pullsEtag: string | null; issuesEtag: string | null };
 
 async function sync(run: Run, appUrl: string | null): Promise<GithubSyncResult> {
+  const github = getGithubInstallations();
+  if (!github) return { problem: "unavailable" };
   try {
-    const changes = await readChanges(run);
+    const [changes, checks] = await Promise.all([readChanges(run, github), readChecks(run, github)]);
     if ("problem" in changes) return changes;
     const applied = await prisma.$transaction(async (tx) => {
       const rules = await lockConnection(tx, run);
@@ -152,10 +160,13 @@ async function sync(run: Run, appUrl: string | null): Promise<GithubSyncResult> 
       if (!rules || rules.startedAt?.getTime() !== run.startedAt.getTime()) return NOTHING;
       const applied = changes.records.length > 0 ? await applyRecords(tx, run, changes.records, rules) : NOTHING;
       const added = rules.issuesSince ? await addIssueTasks(tx, run, issuesSince(changes.records, rules.issuesSince)) : 0;
+      const checked = checks.runs ? await saveChecks(tx, run.projectId, checks.runs) : {};
+      // The panel may have written down another default branch meanwhile, which is newer than this run's.
       await tx.$executeRaw`
-        UPDATE "Project" SET "githubSyncedAt" = "githubSyncStartedAt", "githubPullsEtag" = ${changes.pullsEtag}, "githubIssuesEtag" = ${changes.issuesEtag}
+        UPDATE "Project" SET "githubSyncedAt" = "githubSyncStartedAt", "githubPullsEtag" = ${changes.pullsEtag}, "githubIssuesEtag" = ${changes.issuesEtag},
+          "githubRunsEtag" = ${checks.etag}, "githubDefaultBranch" = COALESCE("githubDefaultBranch", ${checks.branch})
         WHERE "id" = ${run.projectId}`;
-      return { ...applied, added };
+      return { ...applied, added, ...checked };
     }, TRANSACTION);
     tellPeople(run.projectId, applied, { appUrl, everyTab: true });
     return applied;
@@ -165,9 +176,7 @@ async function sync(run: Run, appUrl: string | null): Promise<GithubSyncResult> 
 }
 
 /** Asks GitHub what changed since the last run: the pull requests, and the issues only when tasks follow them or someone pasted one's address. */
-async function readChanges(run: Run): Promise<Changes | { problem: GithubProblem }> {
-  const github = getGithubInstallations();
-  if (!github) return { problem: "unavailable" };
+async function readChanges(run: Run, github: GithubInstallations): Promise<Changes | { problem: GithubProblem }> {
   const since = run.syncedAt && githubSyncFloor(run);
   const [joined, links] = await Promise.all([
     // Pull requests that haven't changed since may name a task that only now came to the project, so they're read again.
@@ -287,7 +296,7 @@ export async function linkPastedRecord(connected: Connected, record: GithubRecor
 
 // ---- The project's repository ------------------------------------------------------------------------------------------
 
-type Repository = { githubRepo: string | null; githubInstallationId: string | null; githubRepositoryId: string | null };
+type Repository = { githubRepo: string | null; githubInstallationId: string | null; githubRepositoryId: string | null; githubDefaultBranch: string | null };
 
 /**
  * Gives a project another repository, or none, in a transaction. What the last one's sync left goes with it, on the
@@ -309,12 +318,14 @@ export async function setProjectRepository(tx: Tx, projectId: string, repository
       githubSyncedAt: null,
       githubPullsEtag: null,
       githubIssuesEtag: null,
+      githubRunsEtag: null,
       githubIssuesSince: null,
     },
   });
   if (count === 0) return false;
   await tx.taskLink.deleteMany({ where: { repositoryId: { not: null }, task: { projectId } } });
   await tx.syncedIssue.deleteMany({ where: { projectId } });
+  await tx.failingCheck.deleteMany({ where: { projectId } });
   await forgetImport({ projectId, source: GITHUB_IMPORT }, tx);
   return true;
 }

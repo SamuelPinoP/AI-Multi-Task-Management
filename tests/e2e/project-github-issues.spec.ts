@@ -193,10 +193,10 @@ test("a task follows its issue: edited, closed, reopened, in the Trash, and neve
   await dueAgain(projectId);
   await github.hold();
   const runs: Promise<APIResponse>[] = [];
-  for (const asked of [2, 4]) {
+  for (const asked of [3, 6]) {
     await queryDatabase(`UPDATE "Project" SET "githubSyncStartedAt" = "githubSyncStartedAt" - interval '3 minutes' WHERE id = $1`, [projectId]);
     runs.push(page.request.post(`/api/projects/${projectId}/github/sync`));
-    await expect.poll(async () => (await github.state()).waiting, { message: "the run waits for the pull requests and the issues" }).toBe(asked);
+    await expect.poll(async () => (await github.state()).waiting, { message: "the run waits for the pull requests, the issues and the workflows' runs" }).toBe(asked);
   }
   await github.release();
   for (const response of await Promise.all(runs)) expect(response.ok(), await response.text()).toBe(true);

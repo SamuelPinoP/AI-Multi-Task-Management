@@ -197,10 +197,10 @@ test("two people who send a task at once, during a sync, open one issue and make
   await github.hold();
   const asked = (count: number) => expect.poll(async () => (await github.state()).waiting, { message: "GitHub was asked" }).toBe(count);
   const syncing = page.request.post(`/api/projects/${projectId}/github/sync`);
-  await asked(2);
+  await asked(3);
   const url = `/api/tasks/${task.id}/github-issue`;
   const first = page.request.post(url);
-  await asked(3);
+  await asked(4);
   const second = editor.request.post(url);
   const queued = `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM "Project"%FOR NO KEY UPDATE%'`;
   await expect.poll(async () => (await queryDatabase(queued)).rowCount, { message: "the second request waits its turn" }).toBeGreaterThan(0);

@@ -34,6 +34,7 @@ Never run `prisma migrate deploy` against a database you don't own: the shared l
 - The trigger `task_link_task_moved` on `Task` (#283, `20261222120000_add_github_pull_requests`) deletes a task's pull requests and issues when the task leaves its project, whichever code moves it, so another project's people never see them. A task that followed one of those issues (#488) no longer does. `tests/e2e/project-github-sync.spec.ts` drives it.
 - `SyncedIssue` (#488) has a row for each GitHub issue that became a task of a project or was made from one (#490), and keeps it once the task is gone, so the issue never becomes a second one. Only `setProjectRepository` (`src/lib/github-sync.ts`) deletes them, when the project gets another repository or none.
 - `ProjectImport` (#489) has how far a project's import from each source got, so it can go on from there. The next import from that source replaces the row, and `setProjectRepository` deletes GitHub's.
+- `FailingCheck` (#491) has a row for each workflow that failed on the default branch of a project's connected repository: the last run the project offered a task for, and what became of the offer. It stays once the task is gone or the check passes, so no failure is offered twice, and only the failure of a later run takes its place. `setProjectRepository` deletes them.
 
 ## Times in the database
 

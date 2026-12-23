@@ -80,7 +80,7 @@ export function GithubRepositoryPicker({
         <DialogHeader className="px-4 pb-3 pt-5 sm:px-6">
           <DialogTitle>Choose a repository</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            Everyone in this project will see its open pull requests and issues, even when it&apos;s private.
+            Everyone in this project will see its open pull requests, issues and failing checks, even when it&apos;s private.
             {current ? ` It takes the place of ${current}.` : ""}
           </DialogDescription>
         </DialogHeader>

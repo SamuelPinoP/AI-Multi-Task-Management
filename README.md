@@ -23,7 +23,7 @@ More in [Screenshots](#screenshots).
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
-- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, the issues it already has can be imported, and a task can be sent there as a new issue
+- A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, the issues it already has can be imported, and a task can be sent there as a new issue. A check that fails on the default branch comes with a task to fix it
 - An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
@@ -932,12 +932,14 @@ once. What's stored is their GitHub username, on their account, and the
 installation and repository, on the project, whose answers leave the two IDs
 out. From then on `src/lib/github-app.ts` reads the repository as the app: it
 signs a short JWT with the app's key and gets an installation token, good for
-an hour, for that one repository and for reading only. Only sending a task there
-(below) writes, with a token of its own. The server keeps the tokens in memory,
-never in the database, a cache or an answer to the browser.
-What the panel reads isn't stored either: GitHub is asked when someone opens the
-project's page. When the app was uninstalled or suspended there, or lost the
-repository, the page says so and offers Reconnect.
+an hour, for that one repository and for reading only. Two things below take a
+token of their own: failing checks, which read workflow runs, and sending a task
+there, which writes. The server keeps the tokens in memory, never in the
+database, a cache or an answer to the browser.
+What the panel reads isn't stored either, except for failing checks (below):
+GitHub is asked when someone opens the project's page. When the app was
+uninstalled or suspended there, or lost the repository, the page says so and
+offers Reconnect.
 
 ### Pull requests on tasks
 
@@ -971,7 +973,8 @@ request. It sends the last answer's `ETag`, so GitHub can answer only that
 nothing changed, which doesn't count toward its limits. GitHub ties an `ETag` to
 the token it came with, so a server with a new token (they last an hour) gets
 the last 30 pull requests again. Issues are asked for in the same way, but only
-in a project that syncs new ones (below) or where someone linked one. The rules
+in a project that syncs new ones (below) or where someone linked one, and so are
+the default branch's workflow runs, for its failing checks (below). The rules
 are in `src/lib/github-sync-core.ts`, and what a task shows is in `TaskLink`.
 
 What a sync changed shows in the other open tabs at once when live updates are
@@ -1072,6 +1075,34 @@ That's one request to GitHub, and one more for the labels of a task that has som
 What the issue says is in `src/lib/github-send-core.ts`, and
 `src/lib/github-send.ts` sends it.
 
+### Failing checks
+
+When the last run of a workflow on a connected repository's default branch
+failed, the project's GitHub section offers a task for it, such as "Fix failing
+check: CI", with **Create task** and **Dismiss** (#491). Everyone in the project
+sees the offer and can take it, and then it goes for all of them.
+
+- **What counts:** the last run of each workflow that passed or failed, among the
+  branch's last 100 that ended. One that was cancelled or skipped says nothing
+  about the branch, and neither does a pull request's, which checks what the pull
+  request changes.
+- **The task** links to the run and the commit, and names both. From then on it's
+  a task like any other: nothing that happens to the check changes it.
+- **Never twice:** `FailingCheck` has a row for each workflow, with the last
+  failure the project offered a task for and what became of it. That run is never
+  offered again: not once someone dismissed it, not once its task is deleted, and
+  not when it's run again and fails again. A later run that fails is another
+  failure. While the task of an earlier one is open, the offer names it, because
+  it may well be for this one too.
+- **When the check passes,** in a later run or in the same one when it's run
+  again, the offer goes. A task that someone made stays.
+
+It's one more request for each sync, and another one for the workflows' names when
+there's a new failure, because a run can go by a name of its own. When GitHub
+doesn't list the runs, the offers stay as they are and the rest of the sync goes
+on. The rules are in `src/lib/github-checks-core.ts`, and
+`src/lib/github-checks.ts` writes what they change.
+
 ### Setting up the AI Multi app
 
 The app's name, addresses and permissions are in
@@ -1105,8 +1136,9 @@ connected repositories then show only if they're public.
 In tests, `tests/e2e/github-stub.ts` stands in for GitHub (Playwright's global
 setup, on the E2E port + 1000), and `tests/e2e/github-app-stub.ts` for the
 app's part of it, with the pages a person clicks through, pull requests and
-issues that a test opens, changes and closes, and the issues that tasks were sent
-as. `GITHUB_API_URL` points the app at them; it's refused in production.
+issues that a test opens, changes and closes, the issues that tasks were sent as,
+and workflows whose runs pass or fail as a test says. `GITHUB_API_URL` points the
+app at them; it's refused in production.
 
 ## Database backups
 

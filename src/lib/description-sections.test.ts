@@ -102,6 +102,7 @@ test("Markdown reads as one line of plain text", () => {
   assert.equal(plainText("> Quoted\n```\ncode\n```"), "Quoted code");
   assert.equal(plainText("snake_case_name and 2 * 3 * 4"), "snake_case_name and 2 * 3 * 4");
   assert.equal(plainText("\\# not a heading"), "# not a heading");
+  assert.equal(plainText("\\<b> \\&amp; \\[x\\]"), "<b> &amp; [x]");
 });
 
 test("a list previews a plain description as it is, and a ticket by its first text", () => {

@@ -609,6 +609,7 @@ model Task {
   events    TaskEvent[]
   links     TaskLink[]
   attachments Attachment[]
+  failingChecks FailingCheck[]
 
   @@index([parentId])
   @@index([deletedById])
@@ -879,6 +880,10 @@ model Project {
   githubSyncedAt      DateTime?
   githubPullsEtag     String?
   githubIssuesEtag    String?
+  githubRunsEtag      String?
+  /// The connected repository's default branch, whose failing checks the project offers tasks for (#491). Null until the app
+  /// has read it, for a repository connected before that.
+  githubDefaultBranch String?
   /// The project's two switches (#283): an open pull request moves its To do tasks to In progress, and merging one that
   /// says "Fixes AM-142" moves that task to Done.
   githubStartOnOpen   Boolean   @default(true)
@@ -904,6 +909,7 @@ model Project {
   sections          ProjectSection[]
   syncedIssues      SyncedIssue[]
   imports           ProjectImport[]
+  failingChecks     FailingCheck[]
 }
 
 /// An issue of the connected repository that became a task of the project (#488), or was made from one (#490). It's written
@@ -947,6 +953,47 @@ model ProjectImport {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, source])
+}
+
+/// What became of a failure that a project offers a task for (#491).
+enum FailingCheckState {
+  /// The project's GitHub panel offers the task.
+  OFFERED
+  /// Someone made the task.
+  CREATED
+  /// Someone dismissed it.
+  DISMISSED
+  /// The check passed before anyone did either.
+  PASSED
+}
+
+/// A workflow that failed on the default branch of the project's connected repository (#491): the last run of it that the
+/// project offered a task for, and what became of that. Each workflow has one row, and only the failure of a later run takes
+/// its place, so no failure is offered twice. It goes when the project gets another repository.
+model FailingCheck {
+  projectId   String
+  /// GitHub's own IDs of the workflow and of the run. Strings, because GitHub's IDs are 64-bit numbers.
+  workflowId  String
+  runId       String
+  /// The run's number in its workflow, as in "CI #812": the later the run, the higher.
+  runNumber   Int
+  /// The workflow's name, such as "CI".
+  name        String
+  /// The default branch, and the commit it was at: its SHA and the first line of its message.
+  branch      String
+  commitSha   String
+  commitTitle String
+  failedAt    DateTime
+  state       FailingCheckState @default(OFFERED)
+  /// The last task made for this workflow. It can still be open when a later run fails.
+  taskId      String?
+  updatedAt   DateTime          @default(now()) @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task    Task?   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@id([projectId, workflowId])
+  @@index([taskId])
 }
 
 /// A project's photo (#403), shown in Chats. A table of its own, so project queries never load the image.

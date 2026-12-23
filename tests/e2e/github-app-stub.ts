@@ -12,7 +12,7 @@ import { E2E_GITHUB_APP } from "../../scripts/e2e-github-app.mjs";
  *
  * `loginToGithub` gives a browser its own GitHub account, so tests running at once don't meet. The account says how it
  * went: what each token was asked for, whether the person's was given back, what the app asked about (#283), and the issues
- * it opened (#490).
+ * it opened (#490). Its repositories' workflows run when a test says so (#491).
  */
 type Item = {
   number: number;
@@ -32,13 +32,43 @@ type Item = {
 };
 /** What a test opens or changes: a pull request or an issue of its own, or with `number`, one that's there. */
 type ItemChange = Partial<Pick<Item, "number" | "title" | "body" | "branch" | "author" | "labels" | "assignees" | "draft" | "created_at">> & { close?: boolean; merge?: boolean; reopen?: boolean };
-/** Its labels, and the people an issue can be assigned to. */
-type Repository = { id: number; name: string; private: boolean; pulls: Item[]; issues: Item[]; labels: string[]; assignable: string[] };
+/** One run of a workflow (#491). */
+type Run = {
+  id: number;
+  workflow: { id: number; name: string };
+  run_number: number;
+  /** What GitHub calls the run: its workflow's name, unless it has one of its own. */
+  name: string;
+  event: string;
+  /** Null while it runs. */
+  conclusion: string | null;
+  branch: string;
+  sha: string;
+  /** The commit's message. */
+  message: string;
+  updated_at: string;
+};
+/** A new run of a workflow, or with `run_number`, one that's there, which runs again. */
+type RunChange = { workflow: string } & Partial<Pick<Run, "run_number" | "name" | "event" | "conclusion" | "branch" | "message">>;
+/** Its labels, the people an issue can be assigned to, and its workflows' runs, the first one first. */
+type Repository = {
+  id: number;
+  name: string;
+  private: boolean;
+  defaultBranch: string;
+  pulls: Item[];
+  issues: Item[];
+  labels: string[];
+  assignable: string[];
+  runs: Run[];
+};
 /**
  * Why GitHub opens no issue for the app: they're turned off, the repository is archived, the app is writing too fast, or its
  * answer gets lost, though the issue is there.
  */
 type IssueRefusal = "off" | "archived" | "limit" | "lost";
+/** "runs": GitHub fails to say how the workflows went. */
+type Refusal = IssueRefusal | "runs";
 type Account = {
   login: string;
   /** Clicked Authorize once; GitHub doesn't ask again. */
@@ -53,7 +83,7 @@ type Account = {
   installationTokens: { repository_ids: number[]; permissions: Record<string, string> }[];
   /** What the app asked for with those tokens, and the answers' statuses. */
   requests: { path: string; status: number }[];
-  refusal: IssueRefusal | null;
+  refusal: Refusal | null;
 };
 type AccountOptions = {
   repositories: { name: string; private?: boolean; pulls?: string[]; issues?: string[]; labels?: string[]; assignable?: string[] }[];
@@ -95,7 +125,7 @@ function appSignature(jwt: string) {
   return iss === E2E_GITHUB_APP.id && typeof iat === "number" && iat <= now && typeof exp === "number" && exp > now && exp <= now + 600;
 }
 
-const apiRepository = ({ id, name, private: isPrivate, issues, pulls }: Repository) => ({
+const apiRepository = ({ id, name, private: isPrivate, defaultBranch, issues, pulls }: Repository) => ({
   id,
   full_name: name,
   html_url: `https://github.com/${name}`,
@@ -104,6 +134,7 @@ const apiRepository = ({ id, name, private: isPrivate, issues, pulls }: Reposito
   stargazers_count: 3,
   forks_count: 1,
   open_issues_count: issues.length + pulls.length,
+  default_branch: defaultBranch,
 });
 
 const newItem = (number: number, title: string): Item => ({
@@ -149,6 +180,43 @@ function changeItem(repository: Repository, kind: "pulls" | "issues", { number, 
   if (merge) item.merged_at = now;
   if (reopen) Object.assign(item, { state: "open", closed_at: null });
   return item;
+}
+
+/** Ends a new run of a workflow now, or one that runs again. */
+function changeRun(repository: Repository, { workflow: name, run_number, conclusion = "success", ...fields }: RunChange) {
+  const runs = repository.runs.filter((run) => run.workflow.name === name);
+  let run = runs.find((existing) => existing.run_number === run_number);
+  if (!run) {
+    const workflow = runs[0]?.workflow ?? { id: (lastId += 1), name };
+    const commit = { branch: repository.defaultBranch, sha: randomBytes(20).toString("hex"), message: "Change the plans" };
+    run = { id: (lastId += 1), workflow, run_number: (runs.at(-1)?.run_number ?? 0) + 1, name, event: "push", conclusion, ...commit, updated_at: "" };
+    repository.runs.push(run);
+  }
+  return Object.assign(run, fields, { conclusion, updated_at: new Date().toISOString().replace(/\.\d+Z$/, "Z") });
+}
+
+const apiRun = ({ id: repositoryId, name: repositoryName }: Repository, { id, workflow, run_number, name, event, conclusion, branch, sha, message, updated_at }: Run) => ({
+  id,
+  name,
+  workflow_id: workflow.id,
+  run_number,
+  event,
+  status: conclusion === null ? "in_progress" : "completed",
+  conclusion,
+  head_branch: branch,
+  head_sha: sha,
+  head_commit: { id: sha, message },
+  html_url: `https://github.com/${repositoryName}/actions/runs/${id}`,
+  updated_at,
+  repository: { id: repositoryId, full_name: repositoryName },
+  head_repository: { id: repositoryId, full_name: repositoryName },
+});
+
+/** The runs GitHub lists, the last one first: those of a branch, and those that ended, when asked. */
+function runsOf(repository: Repository, params: URLSearchParams) {
+  const [branch, status] = [params.get("branch"), params.get("status")];
+  const runs = repository.runs.map((run) => apiRun(repository, run)).filter((run) => (!branch || run.head_branch === branch) && (!status || run.status === status));
+  return { total_count: runs.length, workflow_runs: runs.reverse().slice(0, Number(params.get("per_page") ?? 30)) };
 }
 
 const apiLabel = (name: string, index: number) => ({ id: index + 1, name, color: "d73a4a", default: false });
@@ -245,7 +313,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (request.method === "PUT") {
       const { repositories, installed, authorized = false, needsApproval = false } = JSON.parse(body) as AccountOptions;
       const made = repositories.map(({ name, private: isPrivate = false, pulls = [], issues = [], labels = [], assignable = [] }) => {
-        const repository: Repository = { id: (lastId += 1), name, private: isPrivate, pulls: [], issues: [], labels, assignable };
+        const repository: Repository = { id: (lastId += 1), name, private: isPrivate, defaultBranch: "main", pulls: [], issues: [], labels, assignable, runs: [] };
         addItems(repository, "issues", issues);
         addItems(repository, "pulls", pulls);
         return repository;
@@ -268,19 +336,21 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     if (!account) return json(404, {});
     if (testAction === "uninstall") account.installation = null;
     if (testAction === "suspend" && account.installation) account.installation.suspended = true;
-    if (testAction === "refuse") account.refusal = (JSON.parse(body) as { refusal: IssueRefusal | null }).refusal;
+    if (testAction === "refuse") account.refusal = (JSON.parse(body) as { refusal: Refusal | null }).refusal;
     if (testAction === "hold") held.set(testLogin, []);
     if (testAction === "release") {
       const waiting = held.get(testLogin) ?? [];
       held.delete(testLogin);
       for (const go of waiting) go();
     }
-    if (testAction === "pulls" || testAction === "issues" || testAction === "rename") {
-      const { repository: name, to, ...change } = JSON.parse(body) as ItemChange & { repository: string; to?: string };
+    if (testAction && ["pulls", "issues", "runs", "rename", "branch"].includes(testAction)) {
+      const { repository: name, to = "", ...change } = JSON.parse(body) as { repository: string; to?: string };
       const repository = account.repositories.find((existing) => existing.name === name);
       if (!repository) return json(404, {});
-      if (testAction !== "rename") return json(200, changeItem(repository, testAction, change));
-      repository.name = to ?? name;
+      if (testAction === "pulls" || testAction === "issues") return json(200, changeItem(repository, testAction, change));
+      if (testAction === "runs") return json(200, changeRun(repository, change as RunChange));
+      if (testAction === "rename") repository.name = to;
+      else repository.defaultBranch = to;
     }
     return json(200, { ...account, waiting: held.get(testLogin)?.length ?? 0 });
   }
@@ -395,6 +465,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       response.writeHead(304).end();
       return true;
     };
+    /** A list with its tag. While nothing on it changed, whoever sends the tag back gets only that. */
+    const answerTagged = (list: unknown) => {
+      const tag = `W/"${createHash("sha256").update(JSON.stringify(list)).digest("hex")}"`;
+      response.setHeader("ETag", tag);
+      return request.headers["if-none-match"] === tag ? answer(304, null) : answer(200, list);
+    };
     if (!repository || !account.installation?.repositories.includes(repository.id)) return answer(404, { message: "Not Found" });
     const { id, name, pulls, issues } = repository;
     if (url.pathname === "/search/issues") {
@@ -407,7 +483,7 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     const base = [`/repositories/${id}`, `/repos/${name}`].find((start) => url.pathname.startsWith(`${start}/`));
     if (base && request.method === "POST" && url.pathname === `${base}/issues`) {
       if (grant.permissions.issues !== "write") return answer(403, { message: "Resource not accessible by integration" });
-      const { refusal } = account;
+      const refusal = account.refusal === "runs" ? null : account.refusal;
       if (refusal && refusal !== "lost") return answer(REFUSALS[refusal].status, { message: REFUSALS[refusal].message });
       const opened = openIssue(repository, JSON.parse(body) as Parameters<typeof openIssue>[1]);
       if (!opened) return answer(422, { message: "Validation Failed" });
@@ -421,6 +497,13 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       if (first + size < repository.labels.length) response.setHeader("Link", `<https://api.github.com/repositories/${id}/labels?per_page=${size}&page=${first / size + 2}>; rel="next"`);
       return answer(200, repository.labels.map(apiLabel).slice(first, first + size));
     }
+    if (base && url.pathname.startsWith(`${base}/actions/`)) {
+      if (grant.permissions.actions !== "read") return answer(403, { message: "Resource not accessible by integration" });
+      if (account.refusal === "runs") return answer(502, { message: "Server Error" });
+      if (url.pathname === `${base}/actions/runs`) return answerTagged(runsOf(repository, url.searchParams));
+      const workflows = [...new Map(repository.runs.map(({ workflow }) => [workflow.id, workflow])).values()];
+      return url.pathname === `${base}/actions/workflows` ? answer(200, { total_count: workflows.length, workflows }) : answer(404, { message: "Not Found" });
+    }
     const [, kind, number] = /^\/(pulls|issues)(?:\/(\d+))?$/.exec(base ? url.pathname.slice(base.length) : "") ?? [];
     if (!kind) return answer(404, { message: "Not Found" });
     const all = kind === "pulls" ? pulls.map((item) => apiPull(name, item)) : [...pulls.map((item) => apiPullAsIssue(name, item)), ...issues.map((item) => apiItem(name, item, "issues"))];
@@ -428,12 +511,9 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
       const found = all.find((item) => item.number === Number(number));
       return found ? answer(200, found) : answer(404, { message: "Not Found" });
     }
-    // While nothing on the page changed, whoever sends its tag back gets only that.
     const { page, next } = pageOf(all, url.searchParams);
-    const tag = `W/"${createHash("sha256").update(JSON.stringify(page)).digest("hex")}"`;
-    response.setHeader("ETag", tag);
     if (next) response.setHeader("Link", `<https://api.github.com/repositories/${id}/${kind}?${next}>; rel="next"`);
-    return request.headers["if-none-match"] === tag ? answer(304, null) : answer(200, page);
+    return answerTagged(page);
   }
   return false;
 }
@@ -451,10 +531,10 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
   const account = { ...options, repositories: repositories.map((repository) => ({ ...repository, name: full(repository.name) })), installed: installed?.map(full) };
   await ask("", { method: "PUT", body: JSON.stringify(account) });
   await context.addCookies([{ name: "github_login", value: login, url: stub }]);
-  const change = async (kind: "pulls" | "issues", repository: string, fields: ItemChange) => {
+  const change = async <Changed>(kind: "pulls" | "issues" | "runs", repository: string, fields: object) => {
     const response = await fetch(`${stub}/test/accounts/${login}/${kind}`, { method: "POST", body: JSON.stringify({ ...fields, repository: full(repository) }) });
     if (!response.ok) throw new Error(`GitHub's stand-in answered ${response.status}`);
-    return (await response.json()) as Item;
+    return (await response.json()) as Changed;
   };
   return {
     login,
@@ -466,10 +546,14 @@ export async function loginToGithub(context: BrowserContext, { repositories, ins
     hold: () => ask("/hold", { method: "POST" }),
     release: () => ask("/release", { method: "POST" }),
     /** Opens a pull request, or with `number`, changes, merges, closes or reopens one. */
-    pull: (repository: string, fields: ItemChange) => change("pulls", repository, fields),
-    issue: (repository: string, fields: ItemChange) => change("issues", repository, fields),
-    /** From now on, GitHub opens no issue for the app, or doesn't say that it did. `null` ends that. */
-    refuse: (refusal: IssueRefusal | null) => ask("/refuse", { method: "POST", body: JSON.stringify({ refusal }) }),
+    pull: (repository: string, fields: ItemChange) => change<Item>("pulls", repository, fields),
+    issue: (repository: string, fields: ItemChange) => change<Item>("issues", repository, fields),
+    /** Ends a run of a workflow on the default branch, which passes unless `conclusion` says otherwise, or with `run_number`, runs one again. */
+    run: (repository: string, fields: RunChange) => change<Run>("runs", repository, fields),
+    /** Makes `to` the default branch. */
+    setDefaultBranch: (repository: string, to: string) => ask("/branch", { method: "POST", body: JSON.stringify({ repository: full(repository), to }) }),
+    /** From now on, GitHub opens no issue for the app, doesn't say that it did, or fails to list the workflows' runs. `null` ends that. */
+    refuse: (refusal: Refusal | null) => ask("/refuse", { method: "POST", body: JSON.stringify({ refusal }) }),
     rename: (repository: string, to: string) => ask("/rename", { method: "POST", body: JSON.stringify({ repository: full(repository), to: full(to) }) }),
   };
 }

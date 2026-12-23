@@ -13,7 +13,7 @@ import { notifyLive } from "@/lib/realtime-server";
 type RouteContext = { params: Promise<{ id: string }> };
 type Check = { user: AuthUser; access: ProjectAccess; projectId: string };
 
-const GITHUB_SELECT = { githubRepo: true, githubInstallationId: true, githubRepositoryId: true } as const;
+const GITHUB_SELECT = { githubRepo: true, githubInstallationId: true, githubRepositoryId: true, githubDefaultBranch: true } as const;
 
 async function checkAccess(context: RouteContext): Promise<Check | { response: NextResponse }> {
   const user = await requireApiUser();
@@ -44,16 +44,20 @@ export async function GET(_req: Request, context: RouteContext) {
     const connection = githubConnection(project);
     // Without the app's settings, a connected repository reads as a public link: it shows unless it's private.
     const installations = connection ? getGithubInstallations() : null;
-    const result = connection && installations ? await installations.summary(connection) : await fetchGithubSummary(repo);
+    const result = connection && installations ? await installations.summary(connection) : { ...(await fetchGithubSummary(repo)), defaultBranch: null };
     // Read last: opening the page may have set off a sync, which is done by now if GitHub was quick.
     const synced = connection && installations ? await prisma.project.findUnique({ where: { id: check.projectId }, select: { githubSyncedAt: true } }) : null;
     const syncedAt = synced?.githubSyncedAt ?? null;
     if ("problem" in result) return NextResponse.json({ repo, syncedAt, problem: result.problem, message: describeGithubProblem(result.problem, repo) });
 
-    const { summary } = result;
-    if (connection && installations && summary.repo !== repo) {
-      // Renamed on GitHub since. Only while it's still this project's repository.
-      await prisma.project.updateMany({ where: { id: check.projectId, githubRepositoryId: connection.repositoryId }, data: { githubRepo: summary.repo } });
+    const { summary, defaultBranch } = result;
+    if (connection && installations && (summary.repo !== repo || defaultBranch !== project.githubDefaultBranch)) {
+      // Renamed on GitHub since, or with another default branch, whose checks the next sync reads (#491). Only while it's
+      // still this project's repository.
+      await prisma.project.updateMany({
+        where: { id: check.projectId, githubRepositoryId: connection.repositoryId },
+        data: { githubRepo: summary.repo, githubDefaultBranch: defaultBranch },
+      });
     }
     return NextResponse.json({ repo, syncedAt, summary });
   } catch (error) {
@@ -89,7 +93,8 @@ async function link({ access, projectId }: Check, input: unknown) {
   }
   // GitHub busy or unreachable: link it anyway; the panel retries on its own.
   const repo = "repo" in lookup ? lookup.repo : parsed;
-  await prisma.$transaction((tx) => setProjectRepository(tx, projectId, { githubRepo: repo, githubInstallationId: null, githubRepositoryId: null }), CHANGE_TRANSACTION);
+  const linked = { githubRepo: repo, githubInstallationId: null, githubRepositoryId: null, githubDefaultBranch: null };
+  await prisma.$transaction((tx) => setProjectRepository(tx, projectId, linked), CHANGE_TRANSACTION);
   notifyLive({ projectIds: [projectId] });
   return NextResponse.json({ repo, checked: "repo" in lookup });
 }
@@ -115,7 +120,12 @@ async function connect({ user, access, projectId }: Check, repositoryId: unknown
 
   const repo = found.repository.full_name;
   await prisma.$transaction(async (tx) => {
-    await setProjectRepository(tx, projectId, { githubRepo: repo, githubInstallationId: connection.installationId, githubRepositoryId: connection.repositoryId });
+    await setProjectRepository(tx, projectId, {
+      githubRepo: repo,
+      githubInstallationId: connection.installationId,
+      githubRepositoryId: connection.repositoryId,
+      githubDefaultBranch: found.repository.default_branch,
+    });
     await tx.githubRepositoryList.deleteMany({ where: { userId: user.id } });
   }, CHANGE_TRANSACTION);
   notifyLive({ projectIds: [projectId] });
@@ -169,7 +179,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     if ("response" in check) return check.response;
     const { access, projectId } = check;
     if (!canConnectGithub(access.accessLevel)) return ownerOnly();
-    const none = { githubRepo: null, githubInstallationId: null, githubRepositoryId: null };
+    const none = { githubRepo: null, githubInstallationId: null, githubRepositoryId: null, githubDefaultBranch: null };
     // An admin's request takes nothing but a connection, even if the owner links a public repository meanwhile.
     const connected = isProjectOwner(access) ? {} : { githubInstallationId: { not: null } };
     if (!(await prisma.$transaction((tx) => setProjectRepository(tx, projectId, none, connected), CHANGE_TRANSACTION))) return ownerOnly();

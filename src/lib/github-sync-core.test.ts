@@ -321,8 +321,13 @@ test("Sync now says what came of it", () => {
   assert.equal(describeGithubSync({ links: 0, moved: 2 }), "2 tasks moved.");
   assert.equal(describeGithubSync({ added: 1, moved: 0, updated: 0, links: 0 }), "1 task added.");
   assert.equal(describeGithubSync({ added: 2, moved: 1, updated: 1, links: 2 }), "2 tasks added, 1 task moved, 1 task updated, 2 links updated.");
-  assert.equal(changedByGithubSync({ added: 0, moved: 0, updated: 0, links: 0 }), false);
-  for (const counts of [{ added: 1, moved: 0, links: 0 }, { moved: 1, links: 0 }, { moved: 0, updated: 1, links: 0 }, { moved: 0, links: 1 }]) assert.equal(changedByGithubSync(counts), true);
+  // Failing checks that now have a task on offer, and offers that went (#491).
+  assert.equal(describeGithubSync({ moved: 0, links: 0, failing: 1, passing: 0 }), "1 failing check found.");
+  assert.equal(describeGithubSync({ moved: 0, links: 0, failing: 0, passing: 1 }), "1 check passes again.");
+  assert.equal(describeGithubSync({ moved: 1, links: 0, failing: 2, passing: 3 }), "1 task moved, 2 failing checks found, 3 checks pass again.");
+  assert.equal(changedByGithubSync({ added: 0, moved: 0, updated: 0, links: 0, failing: 0, passing: 0 }), false);
+  const none = { moved: 0, links: 0 };
+  for (const counts of [{ added: 1 }, { moved: 1 }, { updated: 1 }, { links: 1 }, { failing: 1 }, { passing: 1 }]) assert.equal(changedByGithubSync({ ...none, ...counts }), true);
   assert.equal(describeGithubWait(75), "GitHub was asked less than 2 minutes ago. You can sync again in 75 seconds.");
   assert.equal(describeGithubWait(1), "GitHub was asked less than 2 minutes ago. You can sync again in 1 second.");
 });
