@@ -66,7 +66,7 @@ jobs:
 
   # Six runners split the suite, two tests at once on each, and start with the job above instead
   # of waiting for it (#758). Six, because the free plan runs 20 jobs at once and a push starts
-  # 10 (this workflow's 7, Visual regression and CodeQL's 2): two pushes at a time fit. The
+  # about 10 (this workflow's 7, Visual regression and CodeQL's 2): two pushes at a time fit. The
   # 45-minute limit stays: 30 minutes once cancelled passing runs as they uploaded their report (#580).
   e2e:
     name: Playwright shard ${{ matrix.shard }} of ${{ strategy.job-total }}
