@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { assertionClaims, changedMessage, FCM_SCOPE, pushSettings, readPushAddress, readSendAnswer, sendUrl } from "./push-core";
+import { assertionClaims, changedMessage, chatMessage, FCM_SCOPE, pushSettings, readPushAddress, readSendAnswer, sendUrl } from "./push-core";
 
 // A key made for this test only, never a real one.
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -57,6 +57,14 @@ test("the message says only that something changed, exactly as the app reads it"
   assert.equal(
     JSON.stringify(changedMessage("cXN2bWZ1bmtmYWtlLWZpZA")),
     '{"message":{"fid":"cXN2bWZ1bmtmYWtlLWZpZA","data":{"type":"changed"},"android":{"collapse_key":"changed"}}}',
+  );
+});
+
+test("a new chat message's push says only whose chat it is, wakes the phone, and is never folded into another (#746)", () => {
+  // SamuelPinoP/Multi#858: no notification part, message or author, and no collapse key, which Firebase slows down.
+  assert.equal(
+    JSON.stringify(chatMessage("cXN2bWZ1bmtmYWtlLWZpZA", "cm2k7x1q90001")),
+    '{"message":{"fid":"cXN2bWZ1bmtmYWtlLWZpZA","data":{"type":"chat","projectId":"cm2k7x1q90001"},"android":{"priority":"high"}}}',
   );
 });
 

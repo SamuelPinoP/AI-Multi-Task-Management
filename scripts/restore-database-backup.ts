@@ -8,7 +8,7 @@
 // It refuses to write into a database that already has rows, and stops if the
 // backup was made with migrations the target doesn't have (--force-schema skips
 // that check). Login sessions aren't in backups, so everyone logs in again, and the
-// Android app's phones read everything again at their next sync.
+// Android app's phones read everything again at their next sync, and each project chat when it's opened.
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -96,6 +96,16 @@ async function main() {
     if (existingTables.has("SyncRecord")) {
       const phones = await client.query(`INSERT INTO "SyncRecord" ("kind", "itemId", "userId", "at") SELECT 'access', 'restore', "id", now() AT TIME ZONE 'utc' FROM "User"`);
       console.log(`  SyncRecord: the phones of ${phones.rowCount} people read everything again`);
+    }
+
+    // The same for the project chats (#746), whose cursors hold a change's number. The phones' numbers can be past the
+    // backup's, by the changes it lost, so the next numbers start far past any of them: the first of each chat says that
+    // anything may have changed.
+    if (existingTables.has("ProjectChatChange")) {
+      const last = backup.sequences?.ProjectChatChange_id_seq ?? 0;
+      await client.query(`SELECT setval('"ProjectChatChange_id_seq"', $1)`, [last + 1_000_000_000]);
+      const chats = await client.query(`INSERT INTO "ProjectChatChange" ("projectId", "at") SELECT "id", now() AT TIME ZONE 'utc' FROM "Project"`);
+      console.log(`  ProjectChatChange: phones load ${chats.rowCount} project chats again`);
     }
 
     // Inserting rows doesn't move a column's sequence, so the next task would take number 1 again (#486).

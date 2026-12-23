@@ -2,14 +2,18 @@ import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import {
+  checkS3Upload,
   confirmProjectChatDirectUploadedAttachment,
   configuredUploadProviders,
   createProjectChatAttachmentUploadPlan,
   deleteProjectChatAttachments,
+  directUploadTarget,
+  localChatFiles,
   projectChatS3UploadBytes,
   projectChatStorageTestHooks,
   readProjectChatAttachment,
   saveProjectChatAttachments,
+  saysUploadIsMissing,
   selectUploadProvider,
   uploadAndPersistProjectChatAttachments,
 } from "./project-chat-storage";
@@ -196,6 +200,45 @@ test("confirms direct S3 uploads before attachment metadata is persisted", async
   await assert.rejects(() => confirmProjectChatDirectUploadedAttachment(attachment), /uploaded attachment could not be verified/i);
 });
 
+test("a check of an upload tells a file that isn't there from a bucket that couldn't say", async () => {
+  configureHybrid();
+  const saysMissing = async (send: () => Promise<unknown>) => {
+    mockS3(send);
+    const error = await checkS3Upload(directUploadTarget()!, { key: "project-chat/video.mp4", type: "video/mp4", size: 5 }).then(() => null, (reason: unknown) => reason);
+    return error === null ? null : saysUploadIsMissing(error);
+  };
+  assert.equal(await saysMissing(async () => ({ ContentLength: 5, ContentType: "video/mp4" })), null, "there");
+  assert.equal(await saysMissing(async () => ({ ContentLength: 4, ContentType: "video/mp4" })), true);
+  assert.equal(await saysMissing(async () => ({ ContentLength: 5, ContentType: "text/html" })), true);
+  assert.equal(await saysMissing(async () => { throw Object.assign(new Error("Not there"), { name: "NotFound" }); }), true);
+  assert.equal(await saysMissing(async () => { throw Object.assign(new Error("Outage"), { name: "ServiceUnavailable" }); }), false);
+});
+
+test("a file can go straight to the bucket though the website keeps its kind elsewhere", async () => {
+  configureHybrid();
+  projectChatStorageTestHooks.presign = async () => "https://signed.example/upload";
+  const file = { name: "note.txt", type: "", size: 5 };
+  assert.deepEqual(await createProjectChatAttachmentUploadPlan(file), { strategy: "multipart", provider: "vercel-blob" });
+  const plan = await createProjectChatAttachmentUploadPlan(file, "aws-s3");
+  assert.equal(plan.strategy, "direct-s3");
+  if (plan.strategy === "direct-s3") assert.equal(plan.storedAttachment.fileType, "text/plain");
+});
+
+test("a local file can be planned first and written later", async () => {
+  const plan = localChatFiles.plan({ name: "Note one.txt", size: 5 });
+  assert.match(plan.storageKey, /^[0-9a-f-]{36}\.txt$/);
+  assert.deepEqual([plan.storageProvider, plan.originalName, plan.fileType, plan.fileSize], ["LOCAL", "Note one.txt", "text/plain", 5]);
+  assert.equal(await localChatFiles.size(plan.storageKey), null);
+  await localChatFiles.write(plan.storageKey, new TextEncoder().encode("hello"));
+  try {
+    assert.equal(await localChatFiles.size(plan.storageKey), 5);
+    assert.equal((await localChatFiles.read(plan.storageKey)).toString(), "hello");
+  } finally {
+    await deleteProjectChatAttachments([plan]);
+  }
+  await assert.rejects(localChatFiles.write("../elsewhere.txt", new Uint8Array()), /Invalid local attachment key/);
+});
+
 test("downloads and deletes use each recorded provider, not upload defaults", async () => {
   configureHybrid();
   let command: unknown;
@@ -205,7 +248,7 @@ test("downloads and deletes use each recorded provider, not upload defaults", as
     return "https://signed.example/object";
   };
   const aws = { storageProvider: "AWS_S3" as const, storageKey: "project-chat/video.mp4", fileType: "video/mp4", url: "s3://project-chat/video.mp4" };
-  assert.deepEqual(await readProjectChatAttachment(aws, { disposition: "attachment", fileName: "video.mp4" }), { kind: "redirect", url: "https://signed.example/object" });
+  assert.deepEqual(await readProjectChatAttachment(aws, { disposition: "attachment", fileName: "video.mp4" }), { kind: "redirect", url: "https://signed.example/object", expiresIn: 600 });
   assert.ok(command instanceof GetObjectCommand);
   const getCommand = command as GetObjectCommand;
   assert.equal(getCommand.input.ResponseContentDisposition, `attachment; filename="video.mp4"; filename*=UTF-8''video.mp4`);

@@ -20,7 +20,7 @@ import {
   type ChatMessageStamp,
 } from "@/lib/chat-checks-core";
 import { searchChat } from "@/lib/chat-search";
-import { formatUnreadCount } from "@/lib/chats";
+import { formatUnreadCount, messageWasEdited } from "@/lib/chats";
 import { cn } from "@/lib/cn";
 import { useLiveConnected } from "@/lib/live-updates";
 import { ACCEPTED_FILE_TYPES, attachmentSizeLimit, MAX_FILES_PER_MESSAGE } from "@/lib/project-chat-attachment-validation";
@@ -101,14 +101,6 @@ function scrollMessageIntoThread(thread: HTMLElement | null, id: string, smooth:
   const offset = element.getBoundingClientRect().top - thread.getBoundingClientRect().top;
   const top = thread.scrollTop + offset - Math.max(16, (thread.clientHeight - element.offsetHeight) / 2);
   thread.scrollTo({ top: Math.max(0, top), behavior: smooth && !prefersReducedMotion() ? "smooth" : "auto" });
-}
-
-function isEdited(comment: ProjectComment) {
-  return (
-    new Date(comment.updatedAt).getTime() -
-      new Date(comment.createdAt).getTime() >
-    1000
-  );
 }
 
 /** "Oct 29, 5:13 PM" in the reader's zone, short enough for a phone; the full date and time show on hover. */
@@ -937,7 +929,7 @@ export function ProjectChatWorkspace({
                               Saving
                             </span>
                           ) : null}
-                          {isEdited(comment) ? (
+                          {messageWasEdited(comment) ? (
                             <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-300">
                               Edited
                             </span>

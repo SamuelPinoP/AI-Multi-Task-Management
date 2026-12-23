@@ -336,7 +336,7 @@ the same OAuth 2.1 server and consent page as AI apps (#687), and syncs through
 its own API under `/api/mobile` (#688). It has a switch of its own,
 `MOBILE_APP_ENABLED`, so it can be on while MCP stays off; with it off, its
 sign-in and API answer 404, the API's with no body, which the app reads as "this
-AI Multi doesn't sync" and "this AI Multi has no assistant".
+AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
 
 - **Which app it is:** the app registers (RFC 7591) with addresses of its own
   scheme only, its application ID (`io.github.samuelpinop.aimulti:/oauth2redirect`,
@@ -345,8 +345,9 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
   app is on Google Play, and then add `.debug` to the ID.
   Sign-in treats such an app as the Android app, names it "AI Multi for Android"
   on the consent page and in Connected apps whatever name it registered with,
-  and says what it can do: see tasks, projects, labels, notes and events and
-  keep a copy on the phone, and, if the person allows, change them. A
+  and says what it can do: see tasks, projects, labels, notes, events and
+  project chats and keep a copy on the phone, and, if the person allows, change
+  them and send messages. A
   registration that mixes its addresses with others is refused, and each kind
   of app gets 404 while its own switch is off.
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
@@ -471,6 +472,44 @@ AI Multi doesn't sync" and "this AI Multi has no assistant".
     database's part in `push-server.ts`. e2e tests use a stand-in on the E2E
     port + 1003 (`tests/e2e/fcm-stub.ts`) and a key made for each run
     (`scripts/e2e-firebase.mjs`).
+- **Project chats** (#746), under `/api/mobile/chats`: every request, answer and
+  refusal is in #746's body, which the app is built against
+  (SamuelPinoP/Multi#858, SamuelPinoP/Multi#859). The rules are in
+  `src/lib/mobile/chat-core.ts`, the database's part in `chat-server.ts`, and
+  the files' in `chat-files.ts`. The list and the unread counts are the
+  website's (`src/lib/chats-data.ts`), and what someone sends, edits or deletes
+  goes through the same functions (`src/lib/project-chat-writes.ts`), so
+  mentions, Activity, unread counts and open pages work as for a message from
+  the website.
+  - The phone keeps a copy of each chat it opens. It gets the newest 50
+    messages, older ones 50 at a time, and after that only what changed since
+    its cursor: new, edited, pinned and deleted messages. It never polls: it
+    asks when the person opens a chat, and when a push message comes for the
+    one on the screen.
+  - The database's triggers write what changes in a chat to `ProjectChatChange`,
+    whichever code or cascade does it, kept 90 days. Each change waits for the
+    one before it in its chat to be saved, so the rows appear in the order of
+    their IDs and a cursor can be the last ID the phone saw. After more than 200
+    changes, or 90 days, the phone starts again from the newest messages.
+  - The phone makes the message's ID (a UUID), so a message sent again after a
+    lost answer is there once. A deleted one doesn't come back: its ID is still
+    in `ProjectChatChange`.
+  - **Files** go straight between the phone and R2, with links signed for one
+    file and 10 minutes, so no bytes pass through a function and the app's token
+    stays with AI Multi. The types, the sizes and the storage caps are the
+    website's, but every kind of file goes to the bucket. The message has to come
+    within an hour of asking for the links. Without a bucket, as in development
+    and the e2e tests, the links lead to AI Multi (`/api/mobile/chat-files`),
+    which answers as the bucket would.
+  - **Push messages:** a new message, from a phone or the website, sends one to
+    each phone of the project's other people at once: `{"type": "chat",
+    "projectId": "…"}`, never the text or who wrote it, with high priority and
+    no collapse key, since each message gets a notification (Firebase slows
+    messages with a collapse key down to one every 3 minutes after the first
+    20). An edit, a pin or a delete sends none, and a chat never makes phones
+    sync.
+  - Rate limits per person: 300 requests in 10 minutes and 3,000 a day, and for
+    upload links the website's 60 in 10 minutes, shared with it.
 - **The assistant** (#715): the web's chat, under `/api/mobile/agent`: `POST
   chat` (`message`, `chatId` and the phone's `timeZone`, which decides what
   "today" is), `GET chats`, `GET`, `POST` (rename) and `DELETE chats/{id}`,
@@ -948,8 +987,9 @@ R2 bucket under `backups/database/` and keeps the newest 30. Login sessions,
 password reset tokens, pending upload slots and the repositories someone may
 connect (see "GitHub links" above) are left out; they're
 short-lived and useless after a restore. So are the Android app's records of
-what changed (#688): a restore makes every phone read everything again at its
-next sync, and drop what the backup doesn't have; and where its push messages
+what changed (#688, #746): a restore makes every phone read everything again at
+its next sync, and each project chat when it's opened, and drop what the backup
+doesn't have; and where its push messages
 go (#689), which each phone sends again with its next sync; and which devices keep
 attached files (#743), which each says again at its next check-in. The files
 themselves are on people's devices, so a backup holds only their names and
@@ -1001,8 +1041,8 @@ Every day at about 09:00 UTC, after the backup, Vercel Cron calls
   over MCP" above);
 - stored calendar feeds that no link points to any more (see "Calendar feeds"
   below; replacing or turning off a link normally deletes its feed at once);
-- the Android app's records of what changed, after 91 days, a day after no
-  cursor can need them (see "The Android app" above).
+- the Android app's records of what changed, in the project chats too, after 91
+  days, a day after no cursor can need them (see "The Android app" above).
 
 It answers with the counts. A repeat call finds nothing new, so the route is
 safe to leave public; with `CRON_SECRET` set it is required, as for backups.
@@ -1051,7 +1091,8 @@ Worker (`realtime/`), and the pages it reaches ask the app what changed.
   with `REALTIME_SECRET` (an HMAC of the body and the time). It's skipped when
   only one person is concerned, unless the change came from their phone, which
   none of their pages shows yet. A `change` also tells the people's Android
-  phones to sync ("The Android app", push messages). The hint says only what
+  phones to sync ("The Android app", push messages); a new chat message sends
+  them a message of its own. The hint says only what
   kind of thing changed (`change`, `chat` or `direct`) and the project's or
   people's IDs, never a title or text. A unit test checks that every route that
   changes shared data sends one.

@@ -4,15 +4,15 @@
 // Firebase (fcm.test.ts); push-server.ts makes the one the server uses. Logs name statuses and Firebase's codes, never
 // an address or a token.
 import { createPrivateKey, sign } from "node:crypto";
-import { assertionClaims, changedMessage, readSendAnswer, sendUrl, type PushSettings } from "@/lib/mobile/push-core";
+import { assertionClaims, readSendAnswer, sendUrl, type PushMessage, type PushSettings } from "@/lib/mobile/push-core";
 
 /** How long one call to Google may take. Messages go after the response, so nobody waits for them. */
 const TIMEOUT_MS = 5_000;
 /** A token is used until a minute before Google says it expires. */
 const TOKEN_MARGIN_MS = 60_000;
 
-/** Sends a phone the "changed" message: `gone` means its address won't work again, so it's forgotten. */
-export type PushSender = (address: string) => Promise<"sent" | "gone" | "failed">;
+/** Sends a phone a message: `gone` means its address won't work again, so it's forgotten. */
+export type PushSender = (message: PushMessage) => Promise<"sent" | "gone" | "failed">;
 
 type Options = { fetch?: typeof globalThis.fetch; now?: () => number };
 
@@ -63,22 +63,22 @@ export function fcmSender(settings: PushSettings, { fetch = globalThis.fetch, no
     return asking;
   }
 
-  const post = async (address: string) =>
+  const post = async (message: PushMessage) =>
     fetch(sendUrl(settings), {
       method: "POST",
       headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
-      body: JSON.stringify(changedMessage(address)),
+      body: JSON.stringify(message),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
 
-  return async function send(address) {
+  return async function send(message) {
     try {
-      let response = await post(address);
+      let response = await post(message);
       let answer = readSendAnswer(response.status, await response.json().catch(() => null));
       if (answer.outcome === "unauthorized") {
         // Revoked or expired before its time: one more try with a new token.
         token = null;
-        response = await post(address);
+        response = await post(message);
         answer = readSendAnswer(response.status, await response.json().catch(() => null));
       }
       if (answer.outcome === "sent" || answer.outcome === "gone") return answer.outcome;

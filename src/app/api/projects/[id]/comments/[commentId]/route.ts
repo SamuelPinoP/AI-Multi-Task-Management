@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
-import { deleteProjectChatAttachments } from "@/lib/project-chat-storage";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
-import { notifyLive } from "@/lib/realtime-server";
+import { deleteChatMessage, editChatMessage, findOwnChatMessage, OWN_MESSAGES_ONLY } from "@/lib/project-chat-writes";
 
 type RouteContext = { params: Promise<{ id: string; commentId: string }> };
 
@@ -53,24 +52,11 @@ async function getOwnedProjectComment(projectId: string, commentId: string) {
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
   if (!project) return { error: NextResponse.json({ error: "Project not found" }, { status: 404 }) };
 
-  const comment = await prisma.projectComment.findFirst({
-    where: { id: commentId, projectId: project.id },
-    select: {
-      id: true,
-      projectId: true,
-      userId: true,
-      message: true,
-      pinned: true,
-      updatedAt: true,
-      attachments: { select: { storageProvider: true, storageKey: true, fileType: true, url: true } },
-      _count: { select: { attachments: true } },
-    },
-  });
+  const comment = await findOwnChatMessage({ projectId: project.id, userId: user.id }, commentId);
+  if (comment === "missing") return { error: NextResponse.json({ error: "Comment not found" }, { status: 404 }) };
+  if (comment === "someone-else's") return { error: NextResponse.json({ error: OWN_MESSAGES_ONLY }, { status: 403 }) };
 
-  if (!comment) return { error: NextResponse.json({ error: "Comment not found" }, { status: 404 }) };
-  if (comment.userId !== user.id) return { error: NextResponse.json({ error: "You can only change your own messages." }, { status: 403 }) };
-
-  return { user, project, comment };
+  return { comment };
 }
 
 export async function PATCH(req: Request, context: RouteContext) {
@@ -89,23 +75,14 @@ export async function PATCH(req: Request, context: RouteContext) {
 
     const message = hasMessageUpdate ? body.message.trim() : result.comment.message;
 
-    if (!message && result.comment._count.attachments === 0) {
+    if (!message && result.comment.attachments.length === 0) {
       return NextResponse.json({ error: "Edited message cannot be empty unless it has attachments." }, { status: 400 });
     }
 
-    const updatedComment = await prisma.projectComment.update({
-      where: { id: result.comment.id },
-      data: {
-        ...(hasMessageUpdate ? { message } : {}),
-        ...(hasPinnedUpdate ? { pinned: body.pinned, ...(!hasMessageUpdate ? { updatedAt: result.comment.updatedAt } : {}) } : {}),
-      },
-      include: {
-        user: { select: { name: true, email: true } },
-        attachments: { orderBy: { createdAt: "asc" } },
-      },
+    const updatedComment = await editChatMessage(result.comment, {
+      text: hasMessageUpdate ? message : undefined,
+      pinned: hasPinnedUpdate ? body.pinned : undefined,
     });
-
-    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
     return NextResponse.json(serializeComment(updatedComment));
   } catch (error) {
     console.error("PATCH /api/projects/[id]/comments/[commentId] error:", error);
@@ -119,11 +96,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
     const result = await getOwnedProjectComment(projectId, commentId);
     if ("error" in result) return result.error;
 
-    await deleteProjectChatAttachments(result.comment.attachments);
-
-    await prisma.projectComment.delete({ where: { id: result.comment.id } });
-    notifyLive({ projectIds: [projectId] }, "chat", { projectId });
-
+    await deleteChatMessage(result.comment);
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error("DELETE /api/projects/[id]/comments/[commentId] error:", error);

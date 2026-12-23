@@ -1161,6 +1161,26 @@ model SyncRecord {
   @@index([at])
 }
 
+/// What changed in the project chats, for the Android app (#746), which asks only for what changed since it last had a
+/// chat open: one row for every message added, edited, pinned or deleted. The database writes them (triggers on
+/// ProjectComment), whichever code or cascade makes the change. A chat's rows appear in the order of their ids, because
+/// each change takes its chat's turn before its id: the last id a phone has seen says exactly what it knows. The daily
+/// cleanup deletes them after 91 days (CHAT_CHANGE_DAYS, src/lib/mobile/chat-core.ts).
+///
+/// No foreign keys: a deleted message has to stay named here, and a message deleted while its project is being deleted
+/// would wait for the project, which waits for the message.
+model ProjectChatChange {
+  projectId String
+  id        BigInt   @default(autoincrement())
+  /// The message, which may be gone by now. Null when anything may have changed (a restored backup): phones read the chat again.
+  messageId String?
+  /// When it changed, in UTC.
+  at        DateTime
+
+  @@id([projectId, id])
+  @@index([messageId])
+}
+
 /// Where the Android app's push messages go (#689): the phone's Firebase installation ID (FID), which it sends with
 /// every sync, kept with its connection and forgotten with it. A message says only that something changed, and a
 /// burst of changes sends one, then at most one more for each PHONE_PUSH_WINDOW_MS (src/lib/mobile/push-server.ts).

@@ -78,12 +78,16 @@ const NO_LIVE_HINTS: Record<string, string> = {
   "account/route.ts": "changes only the person's own account",
   "attachments/[id]/file/route.ts": "stands in for the bucket in development; the check-in that follows sends the hint",
   "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from someone's own goal",
+  "mobile/chats/[projectId]/uploads/route.ts": "only reserves uploads; the message that uses them sends the hint",
   "projects/[id]/attachments/uploads/route.ts": "only reserves an upload; the message that uses it sends the hint",
 };
 const SHARED_WRITES =
   /\b(?:prisma|tx)\.(?:task|taskComment|taskLabel|taskLink|taskDependency|event|project|projectMember|projectSection|projectPhoto|projectComment|projectInvitation|directChat|directMessage|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
 /** An import of the shared write functions (not of their types only), whose follow-ups send the hint. */
-const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project)-writes|task-comments-server|attachments\/(?:server|mailbox))";/m;
+const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|section|project|project-chat)-writes|task-comments-server|attachments\/(?:server|mailbox))";/m;
+/** The project chats' shared functions (src/lib/project-chat-writes.ts), which send the hint themselves. */
+const CHAT_WRITES = ["chatMessageAdded", "editChatMessage", "deleteChatMessage"];
+const sendsHint = (source: string) => ["notifyLive", "runFollowUps", ...CHAT_WRITES].some((name) => source.includes(`${name}(`));
 
 test("every API route that changes what teammates see sends a live hint", () => {
   const root = path.join(process.cwd(), "src/app/api");
@@ -93,10 +97,21 @@ test("every API route that changes what teammates see sends a live hint", () => 
     if (!route.endsWith("route.ts") || route in NO_LIVE_HINTS) continue;
     const source = readFileSync(path.join(root, file), "utf8");
     const writes = SHARED_WRITES.test(source) || (SHARED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
-    if (writes && !source.includes("notifyLive(") && !source.includes("runFollowUps(")) missing.push(route);
+    if (writes && !sendsHint(source)) missing.push(route);
   }
   assert.deepEqual(missing, [], "Call notifyLive after the change (or runFollowUps with the write's follow-up), or list the route in NO_LIVE_HINTS with the reason.");
   for (const route of Object.keys(NO_LIVE_HINTS)) assert.ok(existsSync(path.join(root, route)), `${route} no longer exists`);
+});
+
+test("every change of a project chat sends the hint itself, wherever it's made", () => {
+  // Each function of the file, by its name, up to the next one.
+  const source = readFileSync(path.join(process.cwd(), "src/lib/project-chat-writes.ts"), "utf8");
+  const functions = new Map(source.split(/^(?:export )?(?:async )?function /m).map((text) => [text.slice(0, text.search(/\W/)), text]));
+  for (const name of CHAT_WRITES) assert.ok(functions.get(name)?.includes("tellTabs("), name);
+  assert.ok(functions.get("tellTabs")?.includes("notifyLive("));
+  // And nothing else in the file changes a message, except the one that adds it in the caller's transaction.
+  const writers = [...functions].filter(([, text]) => /\.projectComment\.(?:create|update|delete)/.test(text)).map(([name]) => name);
+  assert.deepEqual(writers, ["addChatMessage", "editChatMessage", "deleteChatMessage"]);
 });
 
 test("every route of the Android app that sends a live hint says that the change came from a phone", () => {
@@ -106,10 +121,16 @@ test("every route of the Android app that sends a live hint says that the change
   for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
     if (!file.endsWith("route.ts")) continue;
     const source = readFileSync(path.join(root, file), "utf8");
-    if (!/\b(?:notifyLive|runFollowUps|appliedProposal)\(/.test(source)) continue;
+    const calls = ["notifyLive", "runFollowUps", "appliedProposal", ...CHAT_WRITES].reduce((count, name) => count + source.split(`${name}(`).length - 1, 0);
+    if (calls === 0) continue;
     hints.push(file.replaceAll("\\", "/"));
-    if (!/\b(?:phone|fromPhone): /.test(source)) missing.push(file.replaceAll("\\", "/"));
+    if ((source.match(/\b(?:phone|fromPhone): /g) ?? []).length < calls) missing.push(file.replaceAll("\\", "/"));
   }
-  assert.deepEqual(hints.sort(), ["agent/proposals/[id]/apply/route.ts", "sync/route.ts"]);
+  assert.deepEqual(hints.sort(), [
+    "agent/proposals/[id]/apply/route.ts",
+    "chats/[projectId]/messages/[messageId]/route.ts",
+    "chats/[projectId]/messages/route.ts",
+    "sync/route.ts",
+  ]);
   assert.deepEqual(missing, [], "Without it, a change that only the person sees never reaches their own open pages (#744).");
 });

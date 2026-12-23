@@ -1,7 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { chatVersion } from "@/lib/chat-checks-core";
-import { formatChatTime, type DirectChatSummary } from "@/lib/chats";
+import { formatChatTime, messagePreview, type DirectChatSummary } from "@/lib/chats";
 import { directChatPair, displayName, teammatesFrom, type Teammate } from "@/lib/direct-chats-core";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
@@ -182,7 +182,7 @@ export async function getDirectChatSummaries(user: { id: string }, teammates: Te
         projects: shared.get(other.id) ?? [],
         lastMessage: {
           author: last.userId === user.id ? "You" : name.split(" ")[0],
-          text: last.message.replace(/\s+/g, " ").trim().slice(0, 160),
+          text: messagePreview(last.message),
           attachmentCount: 0,
           at: last.createdAt.toISOString(),
           timeLabel: formatChatTime(last.createdAt, now, timeZone),

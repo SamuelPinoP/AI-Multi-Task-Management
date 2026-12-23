@@ -46,8 +46,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
-            your phone, with the names of the people in your projects, and changes them if you allow that. You can
-            disconnect it at any time.
+            your phone, with the names of the people in your projects and the project chats you open there. If you allow
+            that, it changes them and sends your messages. You can disconnect it at any time.
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
@@ -135,8 +135,8 @@ export default function PrivacyPage() {
         <p>
           <strong>AI Multi for Android.</strong> If you connect it, AI Multi keeps the connection. So that phones can
           catch up, it also records, whether or not you use the app, when an item is deleted for good, moved out of a
-          project or given other labels, when a task loses its assignee, and when the people in a project change, never
-          what the item says. See{" "}
+          project or given other labels, when a task loses its assignee, when the people in a project change, and when a
+          message in a project chat is sent, changed or deleted, never what the item or the message says. See{" "}
           <a href="#android" className={legalLinkClass}>
             AI Multi for Android
           </a>{" "}
@@ -187,7 +187,10 @@ export default function PrivacyPage() {
           </li>
           <li>To answer what you ask the AI assistant, and to estimate how long tasks will take, with Google&apos;s Gemini API.</li>
           <li>To let the AI apps you connect look up your work when you ask them to.</li>
-          <li>To keep your work in step with AI Multi for Android on your phone, if you connect it.</li>
+          <li>
+            To keep your work in step with AI Multi for Android on your phone, and to tell you there about new messages in
+            your project chats, if you connect it.
+          </li>
           <li>To show a project&apos;s members the pull requests and issues of its GitHub repository.</li>
           <li>To recover from problems: a daily backup of the database.</li>
         </ul>
@@ -246,7 +249,8 @@ export default function PrivacyPage() {
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates (the Gemini API); GitHub supplies the details of the
             repositories that projects link or connect (AI Multi tells it only which one); and your browser&apos;s push service delivers
             the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI Multi for
-            Android something changed, which carry nothing else.
+            Android that something changed, which carry nothing else, or that a project chat has a new message, which
+            carry only the project&apos;s ID.
           </li>
           <li>
             <strong>AI apps you connect</strong>, and the companies that run them, get what those apps look up, as{" "}
@@ -441,27 +445,33 @@ export default function PrivacyPage() {
           <li>
             <strong>What it keeps on your phone:</strong> your projects, labels, tasks and subtasks, notes and events,
             including those in projects you share with other people and those in the Trash, the names of the people in
-            those projects, and whom each task is assigned to. It never gets your password or anyone&apos;s email address.
+            those projects, and whom each task is assigned to. With a version of the app that has chats, also the project
+            chats you open there: their messages, who wrote them, and the files you open. It never gets your password or
+            anyone&apos;s email address.
           </li>
           <li>
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
-            projects, labels, tasks, notes and events from your phone. Tasks, notes and events it deletes go to the Trash;
-            projects and labels are deleted for good, as they are in AI Multi. Its changes are made as you, and a
-            task&apos;s history names the app (&quot;via AI Multi for Android&quot;).
+            projects, labels, tasks, notes and events from your phone, send messages and files in project chats, and edit
+            and delete your own messages. Tasks, notes and events it deletes go to the Trash; projects, labels and messages
+            are deleted for good, as they are in AI Multi. Its changes are made as you, and a task&apos;s history names the
+            app (&quot;via AI Multi for Android&quot;). Opening a chat on your phone marks it as read in AI Multi too.
           </li>
           <li>
             <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps
             above. So that phones can catch up, it also records, whether or not you use the app, when an item is deleted
-            for good, moved out of a project or given other labels, when a task loses its assignee, and when the people in
-            a project change: the kind of item, its ID, the IDs of the person and the project concerned, and the time,
-            never what the item says. These records are deleted after 91 days, and backups leave them out.
+            for good, moved out of a project or given other labels, when a task loses its assignee, when the people in a
+            project change, and when a message in a project chat is sent, changed or deleted: the kind of item, its ID, the
+            IDs of the person and the project concerned, and the time, never what the item or the message says. These
+            records are deleted after 91 days, and backups leave them out.
           </li>
           <li>
             <strong>Telling your phone:</strong> when something you can see changes, AI Multi can tell your phone, so it
-            catches up without waiting for you to open the app. For that it keeps the address that Google&apos;s Firebase
-            Cloud Messaging gives the app on your phone, and sends Firebase a message for that address that says only that
-            something changed, never what. AI Multi forgets the address when you disconnect the app, when Firebase says it
-            no longer works, or when the same phone connects to another account, and backups leave it out.
+            catches up without waiting for you to open the app, and when someone else writes in one of your project chats,
+            so it can show a notification. For that it keeps the address that Google&apos;s Firebase Cloud Messaging gives
+            the app on your phone, and sends Firebase a message for that address. It says only that something changed, never
+            what, or that a project chat has a new message, with the project&apos;s ID and never the message or who wrote
+            it. AI Multi forgets the address when you disconnect the app, when Firebase says it no longer works, or when the
+            same phone connects to another account, and backups leave it out.
           </li>
           <li>
             <strong>Disconnecting:</strong> on the Integrations page, under Connected apps, click Disconnect next to AI

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { getProjectAccess } from "@/lib/project-access";
-import { parseByteRange } from "@/lib/http-range";
+import { bytesResponse } from "@/lib/http-range";
 import {
   isPreviewableDocxAttachment,
   projectChatDocxPreviewResponse,
@@ -70,28 +70,8 @@ export async function GET(req: Request, context: RouteContext) {
       "X-Content-Type-Options": "nosniff",
     };
 
-    // Local files arrive as one buffer: answer Range requests so videos can
-    // seek (Safari won't play video at all without them).
-    if (storedFile.body instanceof Uint8Array) {
-      const body = storedFile.body;
-      const size = body.byteLength;
-      headers["Accept-Ranges"] = "bytes";
-      const range = parseByteRange(req.headers.get("range"), size);
-      if (range === "unsatisfiable") {
-        return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
-      }
-      if (range) {
-        return new Response(body.subarray(range.start, range.end + 1) as Uint8Array<ArrayBuffer>, {
-          status: 206,
-          headers: {
-            ...headers,
-            "Content-Length": String(range.end - range.start + 1),
-            "Content-Range": `bytes ${range.start}-${range.end}/${size}`,
-          },
-        });
-      }
-      return new Response(body, { headers: { ...headers, "Content-Length": String(size) } });
-    }
+    // Local files arrive as one buffer.
+    if (storedFile.body instanceof Uint8Array) return bytesResponse(req, storedFile.body, headers);
 
     return new Response(storedFile.body, {
       headers: { ...headers, "Content-Length": String(attachment.fileSize) },

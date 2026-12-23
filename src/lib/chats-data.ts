@@ -1,14 +1,8 @@
 import "server-only";
-import { formatChatTime, sortChatSummaries, teammateCount, type ChatSummary } from "@/lib/chats";
+import { formatChatTime, messagePreview, sortChatSummaries, teammateCount, type ChatSummary } from "@/lib/chats";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhereForProject } from "@/lib/project-access";
-import {
-  chatProjectsWhere,
-  getChatLastRead,
-  getChatUnreadCounts,
-  markChatsRead,
-  UNREAD_CHAT_WINDOW_DAYS,
-} from "@/lib/project-chat-unread";
+import { chatNewSince, chatProjectsWhere, getChatUnreadCounts } from "@/lib/project-chat-unread";
 import { PROJECT_CHAT_GUEST_UPLOADS_MESSAGE, projectChatGuestUploadsEnabled } from "@/lib/project-chat-quota";
 import { getUserTimeZone } from "@/lib/user-time-server";
 
@@ -23,35 +17,31 @@ function firstName(user: { name: string | null; email: string }) {
   return (user.name || user.email).trim().split(/[\s@]/)[0] || user.email;
 }
 
-/** One row per project chat, sorted for the Chats hub. */
-export async function getChatSummaries(user: ChatUser): Promise<ChatSummary[]> {
-  const [projects, timeZone] = await Promise.all([
-    prisma.project.findMany({
-      where: chatProjectsWhere(user.id),
-      select: {
-        id: true,
-        name: true,
-        color: true,
-        photo: { select: { updatedAt: true } },
-        userId: true,
-        members: { select: { userId: true, role: true } },
-        comments: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: {
-            message: true,
-            createdAt: true,
-            userId: true,
-            user: { select: { name: true, email: true } },
-            _count: { select: { attachments: true } },
-          },
+/** The person's project chats, each with its last message and unread count, in the order of the Chats hub and the phone's list (#746). */
+export async function loadProjectChats(userId: string) {
+  const projects = await prisma.project.findMany({
+    where: chatProjectsWhere(userId),
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      photo: { select: { updatedAt: true } },
+      userId: true,
+      members: { select: { userId: true, role: true } },
+      comments: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: {
+          id: true,
+          message: true,
+          createdAt: true,
+          user: { select: { id: true, name: true, email: true } },
+          _count: { select: { attachments: true } },
         },
       },
-    }),
-    getUserTimeZone(),
-  ]);
-  const unread = await getChatUnreadCounts(user.id, projects.map((project) => project.id));
-  const now = new Date();
+    },
+  });
+  const unread = await getChatUnreadCounts(userId, projects.map((project) => project.id));
 
   return sortChatSummaries(
     projects.map((project) => {
@@ -63,19 +53,29 @@ export async function getChatSummaries(user: ChatUser): Promise<ChatSummary[]> {
         photoUpdatedAt: project.photo?.updatedAt.toISOString() ?? null,
         memberCount: peopleCount(project),
         unread: unread.get(project.id) ?? 0,
-        teammates: teammateCount(project, user.id),
-        lastMessage: last
-          ? {
-              author: last.userId === user.id ? "You" : firstName(last.user),
-              text: last.message.replace(/\s+/g, " ").trim().slice(0, 160),
-              attachmentCount: last._count.attachments,
-              at: last.createdAt.toISOString(),
-              timeLabel: formatChatTime(last.createdAt, now, timeZone),
-            }
-          : null,
+        teammates: teammateCount(project, userId),
+        lastMessage: last ? { ...last, files: last._count.attachments, at: last.createdAt.toISOString() } : null,
       };
     }),
   );
+}
+
+/** One row per project chat, sorted for the Chats hub. */
+export async function getChatSummaries(user: ChatUser): Promise<ChatSummary[]> {
+  const [chats, timeZone] = await Promise.all([loadProjectChats(user.id), getUserTimeZone()]);
+  const now = new Date();
+  return chats.map(({ lastMessage: last, ...chat }) => ({
+    ...chat,
+    lastMessage: last
+      ? {
+          author: last.user.id === user.id ? "You" : firstName(last.user),
+          text: messagePreview(last.message),
+          attachmentCount: last.files,
+          at: last.at,
+          timeLabel: formatChatTime(last.createdAt, now, timeZone),
+        }
+      : null,
+  }));
 }
 
 export type OpenedProjectChat = NonNullable<Awaited<ReturnType<typeof openProjectChat>>>;
@@ -103,9 +103,7 @@ export async function openProjectChat(projectId: string, user: ChatUser) {
   });
   if (!project) return null;
 
-  const previousRead = await getChatLastRead(user.id, project.id);
-  await markChatsRead(user.id, [project.id]);
-  const newSince = previousRead ?? new Date(Date.now() - UNREAD_CHAT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const newSince = await chatNewSince(user.id, project.id, { read: true });
 
   return {
     id: project.id,
