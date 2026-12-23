@@ -16,8 +16,6 @@ export const CHAT_MAX_CHANGES = 200;
 export const CHAT_CHANGE_DAYS = 90;
 /** Files the phone may ask links for at once. */
 export const CHAT_MAX_FILE_LINKS = 50;
-/** A message comes this long after asking for its uploads at the latest: 100 MB takes a while on a phone. */
-export const CHAT_UPLOAD_KEEP_SECONDS = 60 * 60;
 
 const DAY_MS = 86_400_000;
 

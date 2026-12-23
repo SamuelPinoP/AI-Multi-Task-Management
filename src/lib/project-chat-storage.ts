@@ -466,6 +466,7 @@ export async function createProjectChatAttachmentUploadPlan(
   }
 }
 
+/** Throws unless a file sent straight to the bucket is there, all of it. One that isn't what was announced is deleted. One the bucket couldn't be asked about is kept. */
 export async function confirmProjectChatDirectUploadedAttachment(attachment: ProjectChatStoredAttachment) {
   if (attachment.storageProvider !== "AWS_S3") throw new Error("Only AWS S3 direct uploads can be confirmed.");
   const config = s3Config();
@@ -473,10 +474,12 @@ export async function confirmProjectChatDirectUploadedAttachment(attachment: Pro
   try {
     await checkS3Upload(config, { key: attachment.storageKey, type: attachment.fileType, size: attachment.fileSize });
   } catch (error) {
-    try {
-      await deleteS3File(config, attachment.storageKey);
-    } catch (cleanupError) {
-      console.error("project_chat_storage_upload_confirm_cleanup_failed", { provider: "aws-s3", operation: "DeleteObject", errorName: cleanupError instanceof Error ? cleanupError.name : "UnknownError" });
+    if (saysUploadIsMissing(error)) {
+      try {
+        await deleteS3File(config, attachment.storageKey);
+      } catch (cleanupError) {
+        console.error("project_chat_storage_upload_confirm_cleanup_failed", { provider: "aws-s3", operation: "DeleteObject", errorName: cleanupError instanceof Error ? cleanupError.name : "UnknownError" });
+      }
     }
     console.error("project_chat_storage_upload_confirm_failed", { provider: "aws-s3", operation: "HeadObject", errorName: error instanceof Error ? error.name : "UnknownError" });
     throw new Error("The uploaded attachment could not be verified.");

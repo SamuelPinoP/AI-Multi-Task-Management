@@ -1,6 +1,6 @@
 // Links for the files of a message that the Android app is about to send (#746). The phone PUTs each file straight to the
 // bucket, then sends the message with the uploads' IDs.
-import { CHAT_UPLOAD_KEEP_SECONDS, NO_FILES_HERE, parseNewFiles } from "@/lib/mobile/chat-core";
+import { NO_FILES_HERE, parseNewFiles } from "@/lib/mobile/chat-core";
 import { planUploads } from "@/lib/mobile/chat-files";
 import { answer, inChat, problem } from "@/lib/mobile/chat-server";
 import { projectChatQuotaConfig } from "@/lib/project-chat-quota";
@@ -25,12 +25,8 @@ export async function POST(request: Request, context: RouteContext) {
     if (!plans) return problem(400, NO_FILES_HERE);
 
     const now = Date.now();
-    const ids = await reserveChatUploads(
-      { projectId: project.id, userId: caller.userId },
-      // The link stops working long before the message has to come.
-      plans.map(({ stored, seconds }) => ({ stored, expiresAt: new Date(now + Math.max(seconds, CHAT_UPLOAD_KEEP_SECONDS) * 1000) })),
-      projectChatQuotaConfig(),
-    );
+    const ids = await reserveChatUploads({ projectId: project.id, userId: caller.userId }, plans.map(({ stored }) => stored), projectChatQuotaConfig());
+    // Each link stops working long before the message has to come.
     return answer({ uploads: plans.map(({ url, headers, seconds }, index) => ({ id: ids[index], url, headers, expiresAt: new Date(now + seconds * 1000).toISOString() })) });
   });
 }

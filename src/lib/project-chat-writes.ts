@@ -10,7 +10,13 @@ import type { Db } from "@/lib/db-client";
 import { notifyChatPhones } from "@/lib/mobile/push-server";
 import { notifyMentions } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
-import { assertProjectChatS3Quota, cleanupExpiredProjectChatUploads, lockProjectChatQuota, type ProjectChatQuotaConfig } from "@/lib/project-chat-quota";
+import {
+  assertProjectChatS3Quota,
+  CHAT_UPLOAD_KEEP_SECONDS,
+  cleanupExpiredProjectChatUploads,
+  lockProjectChatQuota,
+  type ProjectChatQuotaConfig,
+} from "@/lib/project-chat-quota";
 // The storage's code is big, so it's loaded (`import()`) only when there are files.
 import type { ProjectChatStoredAttachment } from "@/lib/project-chat-storage";
 import { markChatsRead } from "@/lib/project-chat-unread";
@@ -37,16 +43,13 @@ function tellTabs(projectId: string, { fromPhone = false }: ChatOrigin) {
 // Files that go straight to where they're kept, before their message
 
 /**
- * Makes room for these files: from now on they count, each as an upload that a message can bring along until its
- * `expiresAt`. Answers the uploads' IDs, in the same order. Throws a ProjectChatQuotaError when they don't fit.
+ * Makes room for these files: from now on they count, each as an upload that a message can bring along for an hour
+ * (CHAT_UPLOAD_KEEP_SECONDS), however soon its link stops working. Answers the uploads' IDs, in the same order. Throws a
+ * ProjectChatQuotaError when they don't fit.
  */
-export async function reserveChatUploads(
-  { projectId, userId }: InChat,
-  files: { stored: ProjectChatStoredAttachment; expiresAt: Date }[],
-  config: ProjectChatQuotaConfig,
-) {
+export async function reserveChatUploads({ projectId, userId }: InChat, files: ProjectChatStoredAttachment[], config: ProjectChatQuotaConfig) {
   if (files.length === 0) return [];
-  const incomingBytes = files.reduce((total, { stored }) => (stored.storageProvider === "AWS_S3" ? total + stored.fileSize : total), 0);
+  const incomingBytes = files.reduce((total, file) => (file.storageProvider === "AWS_S3" ? total + file.fileSize : total), 0);
   if (incomingBytes > 0) {
     const { deleteProjectChatAttachments } = await import("@/lib/project-chat-storage");
     await cleanupExpiredProjectChatUploads({ db: prisma, deleteStoredObjects: deleteProjectChatAttachments }).catch((error) => {
@@ -59,9 +62,10 @@ export async function reserveChatUploads(
       await lockProjectChatQuota(tx);
       await assertProjectChatS3Quota(tx, { userId, incomingBytes, config });
     }
+    const expiresAt = new Date(Date.now() + CHAT_UPLOAD_KEEP_SECONDS * 1000);
     const ids: string[] = [];
-    for (const { stored, expiresAt } of files) {
-      const upload = await tx.projectChatAttachmentUpload.create({ data: { projectId, userId, ...stored, expiresAt }, select: { id: true } });
+    for (const file of files) {
+      const upload = await tx.projectChatAttachmentUpload.create({ data: { projectId, userId, ...file, expiresAt }, select: { id: true } });
       ids.push(upload.id);
     }
     return ids;

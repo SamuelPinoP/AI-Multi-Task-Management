@@ -8,7 +8,7 @@ When either target is S3, also set `AWS_REGION` and `AWS_S3_BUCKET_NAME`. `PROJE
 
 On AWS, prefer an IAM role and omit static credentials so the SDK default credential chain is used. On Vercel, add `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` as encrypted server-side Environment Variables for the appropriate environments; never prefix them with `NEXT_PUBLIC_`, paste them into source control, or expose them to the browser. Redeploy after changing environment variables.
 
-S3 video uploads remain private and use collision-resistant keys under `project-chat/` (or the configured prefix). The application authorizes the user and project, creates a short-lived pending upload row, returns a presigned S3 PUT URL to the browser, and records the attachment only after confirming the object with `HeadObject`. Downloads are authorized by the application before it returns a short-lived presigned GET redirect. The S3 client adds only the checksums an operation requires (`requestChecksumCalculation` and `responseChecksumValidation` are `WHEN_REQUIRED`). With the SDK defaults, a presigned PUT URL would carry a CRC32 of the still-empty body (`x-amz-checksum-crc32=AAAAAA==`), and storage could reject the real file as a checksum mismatch. Deletion accepts only database-loaded keys inside that prefix. The application does not need `ListBucket`, public ACLs, CloudFront, Lambda, or any other AWS service.
+S3 video uploads remain private and use collision-resistant keys under `project-chat/` (or the configured prefix). The application authorizes the user and project, creates a short-lived pending upload row, returns a presigned S3 PUT URL to the browser, and records the attachment only after confirming the object with `HeadObject`. That URL has to work only when the upload starts: S3 checks its expiration [when the request arrives](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html), and R2 authenticates a request [before it writes the object](https://developers.cloudflare.com/r2/how-r2-works/), so a slow upload may go on after it. The message can come up to an hour after its URLs were issued (`CHAT_UPLOAD_KEEP_SECONDS` in `src/lib/project-chat-quota.ts`), from the website and the Android app alike. Downloads are authorized by the application before it returns a short-lived presigned GET redirect. The S3 client adds only the checksums an operation requires (`requestChecksumCalculation` and `responseChecksumValidation` are `WHEN_REQUIRED`). With the SDK defaults, a presigned PUT URL would carry a CRC32 of the still-empty body (`x-amz-checksum-crc32=AAAAAA==`), and storage could reject the real file as a checksum mismatch. Deletion accepts only database-loaded keys inside that prefix. The application does not need `ListBucket`, public ACLs, CloudFront, Lambda, or any other AWS service.
 
 ## Storage cap
 
@@ -20,7 +20,7 @@ Some S3-compatible providers, such as Cloudflare R2, have no spending cap, so th
 
 Usage is the sum of `fileSize` for saved `AWS_S3` attachments plus every pending direct upload row. The check runs before an upload URL is issued and before a multipart request stores files, and refuses with HTTP 413 when the new files would pass either limit. Upload URLs are issued under a Postgres advisory lock, so parallel requests can't each claim the same free space. Each presigned PUT signs `content-length`, so the browser can only upload the number of bytes that were counted.
 
-Pending upload rows keep counting after they expire, because the browser may already have put the object. One hour after expiry, the next upload request deletes the object and then the row. If the delete fails, the row stays and keeps counting until a later request removes it.
+Pending upload rows expire an hour after their URL was issued. They keep counting after that, because the browser may already have put the object, or still be sending it. One hour after expiry, the next upload request deletes the object and then the row. If the delete fails, the row stays and keeps counting until a later request removes it.
 
 ## Attached files on their way
 
@@ -74,7 +74,7 @@ Do these steps manually; the repository does not create or deploy AWS resources.
 ]
 ```
 
-4. Add the lifecycle rule for `waiting-files/` ([above](#attached-files-on-their-way)), and no other expiration rule: chat files are kept until someone deletes them. Direct uploads that complete in S3 but are never attached to a comment are deleted by the application about an hour after their upload URL expires (see Storage cap).
+4. Add the lifecycle rule for `waiting-files/` ([above](#attached-files-on-their-way)), and no other expiration rule: chat files are kept until someone deletes them. Direct uploads that complete in S3 but are never attached to a comment are deleted by the application about two hours after their upload URL was issued (see Storage cap).
 5. Create an IAM role/user dedicated to this application. Replace both placeholders below and attach only this object policy:
 
 ```json
@@ -109,7 +109,7 @@ In PowerShell, set `$env:DOTENV_CONFIG_PATH=".env.r2"` first.
 
 - Treat filenames and MIME headers as untrusted. The shared policy allows the application's existing document, image, video, archive, and text extensions, sanitizes stored names, and enforces 10 MB ordinary-file and 100 MB video limits.
 - Presigned URLs are bearer credentials until expiration. Do not log or share them. A user can still download and copy a file while authorized.
-- Direct upload rows are scoped to the authenticated user and project, expire quickly, and are consumed when the comment is created.
+- Direct upload rows are scoped to the authenticated user and project, expire after an hour, and are consumed when the comment is created.
 - Rotate static keys, use a dedicated IAM principal, and prefer short-lived role credentials where the host supports them.
 - Keep versioning off unless recovery requirements justify its retained-version costs. If enabled, add an intentional noncurrent-version lifecycle policy.
 

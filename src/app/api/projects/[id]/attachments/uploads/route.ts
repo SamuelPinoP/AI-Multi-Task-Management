@@ -71,11 +71,10 @@ export async function POST(req: Request, context: RouteContext) {
       plan: await createProjectChatAttachmentUploadPlan(file),
     })));
     const now = Date.now();
-    const expiresAt = (plan: { expiresIn: number }) => new Date(now + plan.expiresIn * 1000);
     // One ID for each file that goes straight to the bucket, in their order.
     const uploadIds = await reserveChatUploads(
       { projectId, userId: user.id },
-      preparedFiles.flatMap(({ plan }) => (plan.strategy === "direct-s3" ? [{ stored: plan.storedAttachment, expiresAt: expiresAt(plan) }] : [])),
+      preparedFiles.flatMap(({ plan }) => (plan.strategy === "direct-s3" ? [plan.storedAttachment] : [])),
       quotaConfig,
     );
 
@@ -90,7 +89,8 @@ export async function POST(req: Request, context: RouteContext) {
               uploadUrl: plan.uploadUrl,
               uploadMethod: plan.uploadMethod,
               uploadHeaders: plan.uploadHeaders,
-              expiresAt: expiresAt(plan).toISOString(),
+              // The link's own time: the upload has to start by then, and may go on after it.
+              expiresAt: new Date(now + plan.expiresIn * 1000).toISOString(),
             },
       ),
     });
