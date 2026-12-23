@@ -33,6 +33,6 @@ test("says in words why files can't go in one message", () => {
   assert.equal(attachmentsRefusal([file("report.pdf"), file("clip.mp4", VIDEO_FILE_SIZE_LIMIT)]), null);
   assert.equal(attachmentsRefusal([file("a.png")], 5), null);
   assert.equal(attachmentsRefusal([file("a.png")], 6), "Please attach 5 files or fewer per message.", "with the ones sent before");
-  assert.equal(attachmentsRefusal([file("payload.exe"), file("report.pdf", 2 * STANDARD_FILE_SIZE_LIMIT)]), "report.pdf is 20 MB and exceeds the 10 MB limit for this file type.");
+  assert.equal(attachmentsRefusal([file("payload.exe"), file("report.pdf", 12_345_678)]), "report.pdf is 11.8 MB and exceeds the 10.0 MB limit for this file type.");
   assert.equal(attachmentsRefusal([file("report.pdf"), file("payload.exe")]), "payload.exe is not an allowed attachment type.");
 });

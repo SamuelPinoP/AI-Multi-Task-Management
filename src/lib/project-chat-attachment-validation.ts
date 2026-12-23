@@ -1,6 +1,6 @@
 // Which files can be attached, how big they can be and what they're called. The project chat, notes and tasks (#743) share
 // these rules, and so do the browser and the server, so this file has no Node or browser-only APIs.
-import { fileExtension, shownType } from "@/lib/attachments/display";
+import { fileExtension, formatFileSize, shownType } from "@/lib/attachments/display";
 
 export const STANDARD_FILE_SIZE_LIMIT = 10 * 1024 * 1024;
 export const VIDEO_FILE_SIZE_LIMIT = 100 * 1024 * 1024;
@@ -55,16 +55,12 @@ export function validateProjectChatAttachment(
   return null;
 }
 
-export function formatAttachmentSize(size: number) {
-  return `${size / (1024 * 1024)} MB`;
-}
-
 /** Why these files can't go in one message, in words for the person, or null when they can. `total` also counts files that were sent before. */
 export function attachmentsRefusal(files: Pick<File, "name" | "type" | "size">[], total = files.length) {
   if (total > MAX_FILES_PER_MESSAGE) return `Please attach ${MAX_FILES_PER_MESSAGE} files or fewer per message.`;
   const tooLarge = files.find((file) => validateProjectChatAttachment(file) === "too-large");
   if (tooLarge) {
-    return `${tooLarge.name} is ${formatAttachmentSize(tooLarge.size)} and exceeds the ${formatAttachmentSize(attachmentSizeLimit(tooLarge))} limit for this file type.`;
+    return `${tooLarge.name} is ${formatFileSize(tooLarge.size)} and exceeds the ${formatFileSize(attachmentSizeLimit(tooLarge))} limit for this file type.`;
   }
   const notAllowed = files.find((file) => validateProjectChatAttachment(file));
   return notAllowed ? `${notAllowed.name} is not an allowed attachment type.` : null;

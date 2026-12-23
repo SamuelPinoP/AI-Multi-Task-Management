@@ -383,7 +383,7 @@ test("files go straight to where they're kept and back, without the app's token"
   const refusal = async (files: unknown) => (await json<{ error: string }>(await ask(files), 400)).error;
   expect(await refusal(Array.from({ length: 6 }, () => wanted[0]))).toBe("Please attach 5 files or fewer per message.");
   expect(await refusal([{ name: "setup.exe", size: 1 }])).toBe("setup.exe is not an allowed attachment type.");
-  expect(await refusal([{ name: "big.pdf", size: 20 * 1024 * 1024 }])).toBe("big.pdf is 20 MB and exceeds the 10 MB limit for this file type.");
+  expect(await refusal([{ name: "big.pdf", size: 20 * 1024 * 1024 }])).toBe("big.pdf is 20.0 MB and exceeds the 10.0 MB limit for this file type.");
 });
 
 test("every new message reaches the other people's phones within seconds, with only its project's ID", async ({ browser, request }) => {

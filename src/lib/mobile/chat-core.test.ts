@@ -141,8 +141,8 @@ test("files follow the website's rules: how many, how big and which types", () =
   assert.equal(refused(Array.from({ length: 6 }, () => ({ name: "a.png", size: 1 }))), "Please attach 5 files or fewer per message.");
   assert.equal(refused([{ name: "photo.heic", size: 1 }]), "photo.heic is not an allowed attachment type.");
   assert.equal(refused([{ name: "../plan.pdf", size: 1 }]), "../plan.pdf is not an allowed attachment type.");
-  assert.equal(refused([{ name: "plan.pdf", size: 2 * STANDARD_FILE_SIZE_LIMIT }]), "plan.pdf is 20 MB and exceeds the 10 MB limit for this file type.");
-  assert.equal(refused([{ name: "clip.mp4", size: 2 * VIDEO_FILE_SIZE_LIMIT }]), "clip.mp4 is 200 MB and exceeds the 100 MB limit for this file type.");
+  assert.equal(refused([{ name: "plan.pdf", size: 2 * STANDARD_FILE_SIZE_LIMIT }]), "plan.pdf is 20.0 MB and exceeds the 10.0 MB limit for this file type.");
+  assert.equal(refused([{ name: "clip.mp4", size: 2 * VIDEO_FILE_SIZE_LIMIT }]), "clip.mp4 is 200.0 MB and exceeds the 100.0 MB limit for this file type.");
   for (const bad of [undefined, [], "plan.pdf", [null], [{ name: "plan.pdf" }], [{ size: 1 }], [{ name: "plan.pdf", size: -1 }], [{ name: "plan.pdf", size: 1.5 }], [{ name: "plan.pdf", size: "1" }]]) {
     assert.equal(refused(bad), UNREADABLE_CHAT_REQUEST, JSON.stringify(bad));
   }
