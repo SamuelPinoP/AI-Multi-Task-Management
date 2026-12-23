@@ -329,7 +329,7 @@ test("turned off, the tasks stay, are people's to change, and never follow again
   await page.reload();
   await syncIssues(page).click();
   const dialog = page.getByRole("dialog", { name: "Stop syncing new issues?" });
-  await expect(dialog).toContainText("The task made from an issue stays, and people can change it here. It stops following GitHub for good, also if you turn this on again.");
+  await expect(dialog).toContainText("The task that follows an issue stays, and people can change it here. It stops following GitHub for good, also if you turn this on again.");
   await expectAccessible(page, "the question before it's turned off");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
@@ -385,7 +385,7 @@ test("moving a task out of the project, or disconnecting it, ends the following 
   await page.goto(`/projects/${projectId}`);
   await panel(page).getByRole("button", { name: "Disconnect" }).click();
   const dialog = page.getByRole("dialog", { name: `Disconnect ${github.full("plans")}?` });
-  await expect(dialog).toContainText("Tasks made from its issues stay, and stop following them.");
+  await expect(dialog).toContainText("Tasks that follow its issues stay, and stop following them.");
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("Repository disconnected")).toBeVisible();
   expect((await tasksOf(page, projectId)).get("Too slow")).toMatchObject({ status: "TODO", links: [] });

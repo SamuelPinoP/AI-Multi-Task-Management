@@ -74,7 +74,7 @@ export const STAMP_SKIPPED: Record<string, string> = {
   ProjectChatChange: "Read only by the Android app's chats (#746), never by a page: each row comes with a change to a message, which counts.",
   PhonePush: "Where the Android app's push messages go (#689), read only to send them; no page shows it.",
   GithubRepositoryList: "What the GitHub picker offers (#487): read once, by the page that opens it right after it's written.",
-  SyncedIssue: "Which GitHub issues became tasks (#488), read only by the sync; each comes with its task.",
+  SyncedIssue: "Which GitHub issues became tasks (#488) or were made from one (#490), read only by the sync; each comes with its task, or the task's link.",
   ProjectImport: "How far an import got (#489): the tasks it makes count.",
   GoogleSignInNonce: "One-time values for the Android app's Google sign-in (#725), never shown.",
 };

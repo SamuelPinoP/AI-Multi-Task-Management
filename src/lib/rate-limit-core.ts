@@ -80,7 +80,7 @@ export const RATE_LIMITS = {
    * and what they can connect. Enough to go back and forth choosing repositories, too few for a script.
    */
   githubConnectUser: { name: "github-connect-user", limit: 20, windowMs: 10 * MINUTE },
-  /** Pull requests and issues linked by their address (#283), per person: each one asks GitHub about it, twice at most. */
+  /** Pull requests and issues linked by their address (#283), and tasks sent to GitHub as issues (#490), per person: each one asks GitHub a few times at most. */
   githubLinksUser: { name: "github-links-user", limit: 40, windowMs: 10 * MINUTE },
   /**
    * The Android app's syncs (#688) per person, all their phones together. A phone syncs about 30 times a day; its

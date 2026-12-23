@@ -660,10 +660,10 @@ model TaskLink {
   /// The pull request says "Fixes AM-142", so merging it finishes the task. Otherwise it's part of the task.
   closes       Boolean        @default(false)
   /// Someone pasted its address, and nothing in it names the task: it stays until someone removes it. So does the issue of
-  /// a task that no longer follows it.
+  /// a task that no longer follows it, or was sent to GitHub (#490) and never did.
   pasted       Boolean        @default(false)
-  /// The task was made from this issue and follows it (#488): its title, description, status, labels and assignee are the
-  /// issue's, so nobody changes them here. Turning the project's switch off ends it.
+  /// The task was made from this issue, or sent to GitHub as it (#490), and follows it (#488): its title, description,
+  /// status, labels and assignee are the issue's, so nobody changes them here. Turning the project's switch off ends it.
   follows      Boolean        @default(false)
   /// When it was merged, closed or, while open, last updated on GitHub.
   changedAt    DateTime?
@@ -906,9 +906,9 @@ model Project {
   imports           ProjectImport[]
 }
 
-/// An issue of the connected repository that became a task of the project (#488). It's written together with the task, so
-/// two runs at once can't make two, and it stays when the task leaves the project or is deleted for good, so no later run
-/// makes it again. It goes when the project gets another repository.
+/// An issue of the connected repository that became a task of the project (#488), or was made from one (#490). It's written
+/// together with the task, or its link, so two runs at once can't make two tasks of it, and it stays when the task leaves the
+/// project or is deleted for good, so no later run makes one again. It goes when the project gets another repository.
 model SyncedIssue {
   projectId    String
   /// The repository's own ID, as in Project.githubRepositoryId.
