@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { EditInGithub } from "@/components/tasks/follows-issue";
 import { PullRequestBadge } from "@/components/tasks/github-state";
-import { descriptionPreview } from "@/lib/description-sections";
 import { followedIssue, type TaskGithubLink } from "@/lib/github-links";
 import { formatTaskDueDate } from "@/lib/task-date-buckets";
 import { priorityLabels, type Priority } from "@/lib/priority";
@@ -17,7 +16,8 @@ type Member = { id: string; name: string };
 type Task = {
   id: string;
   title: string;
-  description: string | null;
+  /** The start of its description (#768): the page never has the whole, so what it saves leaves it out. */
+  preview: string | null;
   status: TaskStatus;
   priority: Priority;
   dueDate: string | null;
@@ -47,7 +47,6 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: task.title,
-          description: task.description ?? "",
           status: task.status,
           statusSeen: task.status,
           priority: task.priority,
@@ -91,7 +90,7 @@ export function ProjectAssignedTasksSection({ projectId, tasks, members }: Proje
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-lg font-semibold">{task.title}</h3>
-                    <p className="mt-2 text-zinc-700 dark:text-zinc-300">{descriptionPreview(task.description) || "No description."}</p>
+                    <p className="mt-2 text-zinc-700 dark:text-zinc-300">{task.preview ?? "No description."}</p>
                   </div>
                   {/* The issue a task follows says who has it (#488). */}
                   {issue ? (

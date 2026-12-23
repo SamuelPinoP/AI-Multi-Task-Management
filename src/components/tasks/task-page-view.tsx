@@ -131,6 +131,9 @@ function Property({ label, issue, value, children }: { label: string; issue?: Sh
   );
 }
 
+/** A task this one could wait on. */
+type BlockerCandidate = Omit<Task, "description">;
+
 const noopSubscribe = () => () => {};
 
 /**
@@ -167,7 +170,7 @@ export function TaskPageView({
   const [title, setTitle] = useState(initialTask.title);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [members, setMembers] = useState<{ projectId: string; list: Member[] } | null>(null);
-  const [candidates, setCandidates] = useState<Task[] | null>(null);
+  const [candidates, setCandidates] = useState<BlockerCandidate[] | null>(null);
   const [subtaskTitle, setSubtaskTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -414,9 +417,9 @@ export function TaskPageView({
 
   async function loadCandidates(open: boolean) {
     if (!open || candidates) return;
-    const response = await fetch("/api/tasks", { cache: "no-store" });
+    const response = await fetch("/api/tasks?description=none", { cache: "no-store" });
     if (!response.ok) return;
-    const all = (await response.json()) as Task[];
+    const all = (await response.json()) as BlockerCandidate[];
     const taken = new Set([task.id, ...blockers.map((blocker) => blocker.id)]);
     setCandidates(all.filter((item) => !taken.has(item.id) && item.status !== "DONE" && item.parentId !== task.id));
   }

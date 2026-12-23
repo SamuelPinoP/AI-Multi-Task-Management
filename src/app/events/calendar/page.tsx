@@ -25,7 +25,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crosshair } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarHeader } from "@/components/events/calendar-header";
 import {
   CalendarDayCell,
@@ -97,7 +97,7 @@ export default function EventsCalendarPage() {
   // Data
   // ---------------------------------------------------------------------
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  /** Every task the user can see; the calendar shows those with a due date. */
+  /** The tasks with a due date, and the highlighted one, which may not have one yet. */
   const [tasks, setTasks] = useState<CalendarTask[]>([]);
   const [projects, setProjects] = useState<CalendarProject[]>([]);
   /** ALL_PROJECTS_FILTER, NO_PROJECT_FILTER or a project id; `?project=<id>` (or `none`) sets it (#348). */
@@ -175,8 +175,9 @@ export default function EventsCalendarPage() {
   /**
    * Fetches events, tasks and projects in parallel: on mount, and quietly on
    * coming back to the page. A quiet refresh keeps what's shown if it fails.
+   * The tasks are those with a due date, and the one `taskId` names.
    */
-  async function loadItems(showLoading = true) {
+  async function loadItems(taskId: string | null, showLoading = true) {
     try {
       if (showLoading) {
         setFetching(true);
@@ -184,7 +185,7 @@ export default function EventsCalendarPage() {
       }
       const [eventsResponse, tasksResponse, projectsData] = await Promise.all([
         fetch("/api/events", { cache: "no-store" }),
-        fetch("/api/tasks", { cache: "no-store" }),
+        fetch(`/api/tasks?description=none&due=1${taskId ? `&task=${encodeURIComponent(taskId)}` : ""}`, { cache: "no-store" }),
         fetch("/api/projects", { cache: "no-store" }).then(async (res) => {
           if (!res.ok) throw new Error("Failed to fetch projects");
           return res.json() as Promise<CalendarProject[]>;
@@ -203,15 +204,19 @@ export default function EventsCalendarPage() {
     }
   }
 
+  // Another link, or none, loads them again, quietly: its task may have no due date, and so not be here yet.
+  const loadedOnce = useRef(false);
   useEffect(() => {
-    async function loadInitialData() {
-      await loadItems();
+    async function load() {
+      const first = !loadedOnce.current;
+      loadedOnce.current = true;
+      await loadItems(linkedTaskId, first);
     }
-    void loadInitialData();
-  }, []);
+    void load();
+  }, [linkedTaskId]);
 
   // Events and tasks changed on another device show up on coming back.
-  useRefreshOnReturn(() => void loadItems(false));
+  useRefreshOnReturn(() => void loadItems(linkedTaskId, false));
 
   // ---------------------------------------------------------------------
   // Derived data
@@ -360,8 +365,9 @@ export default function EventsCalendarPage() {
 
   /**
    * Saves a change to a task. The API takes the whole task, so its other
-   * fields go along as they are (labels stay when `labelIds` is left out, and
-   * the status when `statusSeen` says this page didn't change it).
+   * fields go along as they are (the description and the labels stay when
+   * they're left out, and the status when `statusSeen` says this page didn't
+   * change it).
    */
   async function patchTask(task: CalendarTask, change: { status?: CalendarTaskStatus; dueDate?: string | null }) {
     try {
@@ -373,7 +379,6 @@ export default function EventsCalendarPage() {
           title: task.title,
           status: change.status ?? task.status,
           statusSeen: change.status ? undefined : task.status,
-          description: task.description ?? "",
           priority: task.priority,
           dueDate: change.dueDate !== undefined ? change.dueDate : task.dueDate,
           recurrence: normalizeRecurrence(task.recurrence),

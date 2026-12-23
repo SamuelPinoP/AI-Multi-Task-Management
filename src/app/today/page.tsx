@@ -14,6 +14,8 @@ export default async function TodayPage() {
         prisma.task.findMany({
           where: { userId: user.id, deletedAt: null },
           orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+          // Today shows no descriptions, and saves a task without its own (#768).
+          omit: { description: true },
           include: { project: { select: { id: true, name: true, color: true } } },
         }),
         prisma.event.findMany({

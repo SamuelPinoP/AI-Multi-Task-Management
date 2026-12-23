@@ -72,7 +72,7 @@ import {
 } from "@/components/tasks/task-list-menus";
 import { TaskRow, TaskRowPhone } from "@/components/tasks/task-row";
 import { taskRequestBody } from "@/components/tasks/task-sheet";
-import type { Project, Task, TaskInput, TaskStatus } from "@/components/tasks/types";
+import type { ListTask, Project, TaskInput, TaskStatus } from "@/components/tasks/types";
 import { uiButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -87,7 +87,9 @@ import { describeBulkChange, type BulkTaskChange, type TaskSnapshot } from "@/li
 import { compareTaskDueDates, formatTaskDueDateInput } from "@/lib/task-date-buckets";
 import { parseTaskNumberQuery } from "@/lib/task-number";
 import { TASK_ORDER_KEY } from "@/lib/task-order";
+import { asListTask } from "@/lib/task-preview";
 import { topLevelTasks } from "@/lib/task-relations";
+import { useDescriptionSearch } from "@/lib/use-description-search";
 import { useRefreshOnReturn } from "@/lib/use-page-activity";
 import { usePhoneLayout } from "@/lib/use-phone-layout";
 import { notifyWorkspaceChanged, openNewProject, openNewTask, TASK_CREATED_EVENT } from "@/lib/workspace-events";
@@ -105,9 +107,9 @@ const DATE_GROUP_ORDER: DateGroupKey[] = ["OVERDUE", "TODAY", "UPCOMING", "NO_DA
  * section, then each section, then Done (a date group).
  */
 type BandPart =
-  | { kind: "dates"; key: DateGroupKey; tasks: Task[]; shut: boolean }
-  | { kind: "loose"; tasks: Task[] }
-  | { kind: "section"; section: Section; index: number; tasks: Task[]; folded: boolean };
+  | { kind: "dates"; key: DateGroupKey; tasks: ListTask[]; shut: boolean }
+  | { kind: "loose"; tasks: ListTask[] }
+  | { kind: "section"; section: Section; index: number; tasks: ListTask[]; folded: boolean };
 
 /** The tasks being dragged into a section (#650): the one pressed, or every selected open task of its project. */
 type TaskDrag = { projectId: string; ids: string[]; title: string; fromSection: boolean };
@@ -134,17 +136,17 @@ const bandButtonClass =
 const phoneHeaderButtonClass =
   "relative grid h-11 w-11 shrink-0 place-items-center rounded-[0.625rem] text-ink outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent sm:hidden [&_svg]:h-5 [&_svg]:w-5";
 
-function dateGroupFor(task: Task, now: Date): DateGroupKey {
+function dateGroupFor(task: ListTask, now: Date): DateGroupKey {
   if (task.status === "DONE") return "DONE";
   if (!task.dueDate) return "NO_DATE";
   const diff = daysFrom(task.dueDate, now);
   return diff < 0 ? "OVERDUE" : diff === 0 ? "TODAY" : "UPCOMING";
 }
 
-function inputFromTask(task: Task, overrides: Partial<TaskInput> = {}): TaskInput {
+/** What a save sends of a task: all but its description, which a list doesn't have, so the task keeps its own (#768). */
+function inputFromTask(task: ListTask, overrides: Partial<TaskInput> = {}): TaskInput {
   return {
     title: task.title,
-    description: task.description ?? "",
     status: task.status,
     priority: task.priority,
     dueDate: task.dueDate ? formatTaskDueDateInput(task.dueDate) : "",
@@ -183,7 +185,7 @@ export default function TasksPage() {
   const searchParams = useSearchParams();
   const linkedTaskId = searchParams.get("task");
 
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<ListTask[]>([]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [fetching, setFetching] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -202,9 +204,9 @@ export default function TasksPage() {
   const [doneOpen, setDoneOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [foldedSections, setFoldedSections] = useState<ReadonlySet<string>>(() => new Set());
 
-  const [confirmDelete, setConfirmDelete] = useState<Task | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<ListTask | null>(null);
   // The task that "Send to GitHub" (#490) asks about.
-  const [sending, setSending] = useState<Task | null>(null);
+  const [sending, setSending] = useState<ListTask | null>(null);
   // Selection for bulk changes (#281): ids, plus the last clicked row for Shift+click ranges.
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
@@ -245,9 +247,9 @@ export default function TasksPage() {
   async function fetchTasks(showLoading = true) {
     try {
       if (showLoading) setFetching(true);
-      const response = await fetch("/api/tasks");
+      const response = await fetch("/api/tasks?description=preview");
       if (!response.ok) throw new Error();
-      setTasks((await response.json()) as Task[]);
+      setTasks((await response.json()) as ListTask[]);
       setLoadError("");
     } catch {
       setLoadError("Could not load tasks.");
@@ -289,14 +291,21 @@ export default function TasksPage() {
     if (linkedTaskId) router.replace(`/tasks/${encodeURIComponent(linkedTaskId)}`);
   }, [linkedTaskId, router]);
 
+  // The page has only the start of each description, so the server looks through the rest (#768).
+  const query = searchQuery.trim().toLowerCase();
+  const inDescriptions = useDescriptionSearch(query, tasks);
+
   const visibleTasks = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
     // "AM-142" or "142" also finds task 142 by its permanent number (#486).
     const queryNumber = parseTaskNumberQuery(query);
     // Subtasks show inside their parent, except when searching.
     const filtered = (query ? tasks : topLevelTasks(tasks)).filter(
       (task) =>
-        (!query || task.number === queryNumber || task.title.toLowerCase().includes(query) || (task.description ?? "").toLowerCase().includes(query)) &&
+        (!query ||
+          task.number === queryNumber ||
+          task.title.toLowerCase().includes(query) ||
+          task.preview?.toLowerCase().includes(query) ||
+          inDescriptions.ids.has(task.id)) &&
         (statusFilter === "ALL" || (statusFilter === "DONE") === (task.status === "DONE")) &&
         (!filters.priorities.size || filters.priorities.has(task.priority)) &&
         (!filters.projects.size || filters.projects.has(task.projectId ?? NO_PROJECT)) &&
@@ -308,7 +317,7 @@ export default function TasksPage() {
       const comparison = compareTaskDueDates(a.dueDate, b.dueDate);
       return sortBy === "DUE_DATE_ASC" ? comparison : -comparison;
     });
-  }, [tasks, searchQuery, statusFilter, filters, sortBy]);
+  }, [tasks, query, inDescriptions.ids, statusFilter, filters, sortBy]);
 
   const now = new Date();
   // A search, priorities or labels show only the tasks that match, so a section with none of them hides (#650).
@@ -319,7 +328,7 @@ export default function TasksPage() {
       .sort((a, b) => comparePriority(a.priority ?? "NONE", b.priority ?? "NONE") || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
       .map((project, index) => [project.id, index]),
   );
-  const byProject = new Map<string, Task[]>();
+  const byProject = new Map<string, ListTask[]>();
   for (const task of visibleTasks) byProject.set(task.projectId ?? "", [...(byProject.get(task.projectId ?? "") ?? []), task]);
   // A project with sections keeps its band while none of its tasks show, all done say, so its sections stay in reach.
   if (!narrowed && statusFilter !== "DONE") {
@@ -398,7 +407,7 @@ export default function TasksPage() {
   const filtersActive =
     Boolean(searchQuery.trim()) || statusFilter !== "ALL" || filters.priorities.size > 0 || filters.projects.size > 0 || filters.labels.size > 0;
 
-  function selectTask(task: Task, range: boolean) {
+  function selectTask(task: ListTask, range: boolean) {
     setSelected((current) => {
       const next = new Set(current);
       const from = anchorId ? shownIds.indexOf(anchorId) : -1;
@@ -562,7 +571,7 @@ export default function TasksPage() {
   }
 
   /** Opens a task as its page, remembering the order shown for its previous and next buttons. */
-  function openTask(task: Task) {
+  function openTask(task: ListTask) {
     try {
       window.sessionStorage.setItem(TASK_ORDER_KEY, JSON.stringify(shownIds));
     } catch {
@@ -572,7 +581,7 @@ export default function TasksPage() {
   }
 
   /** Saves a new status; false if it failed, which the message explains. */
-  async function setTaskStatus(task: Task, status: TaskStatus) {
+  async function setTaskStatus(task: ListTask, status: TaskStatus) {
     setBusyIds((ids) => [...ids, task.id]);
     try {
       const response = await fetch(`/api/tasks/${task.id}`, {
@@ -594,7 +603,7 @@ export default function TasksPage() {
     }
   }
 
-  async function toggleTask(task: Task) {
+  async function toggleTask(task: ListTask) {
     if (sendToIssue(task)) return;
     const status: TaskStatus = task.status === "DONE" ? "TODO" : "DONE";
     if (!(await setTaskStatus(task, status)) || status !== "DONE") return;
@@ -605,7 +614,7 @@ export default function TasksPage() {
     });
   }
 
-  async function deleteTask(task: Task) {
+  async function deleteTask(task: ListTask) {
     setDeleting(true);
     try {
       const response = await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
@@ -625,7 +634,7 @@ export default function TasksPage() {
   }
 
   /** "No project" moves its tasks into a project: the selected ones in the band, or all of them. */
-  function moveUnfiled(groupTasks: Task[], project: ProjectItem) {
+  function moveUnfiled(groupTasks: ListTask[], project: ProjectItem) {
     const chosen = groupTasks.filter((task) => selected.has(task.id));
     const ids = (chosen.length ? chosen : groupTasks).filter((task) => !task.parentId).map((task) => task.id);
     if (!ids.length) {
@@ -723,6 +732,11 @@ export default function TasksPage() {
           {loadError}{" "}
           <button type="button" onClick={() => void fetchTasks()} className="font-semibold underline">Try again</button>
         </p>
+      ) : inDescriptions.failed ? (
+        <p role="status" className="border-b border-line px-4 py-3 text-sm text-muted sm:px-6">
+          Could not search inside the descriptions, so some tasks may be missing.{" "}
+          <button type="button" onClick={() => void fetchTasks(false)} className="font-semibold underline">Try again</button>
+        </p>
       ) : null}
 
       {fetching ? (
@@ -733,6 +747,8 @@ export default function TasksPage() {
             </div>
           ))}
         </div>
+      ) : projectGroups.length === 0 && inDescriptions.searching ? (
+        <p role="status" className="px-6 py-14 text-center text-sm text-muted">Searching descriptions…</p>
       ) : projectGroups.length === 0 ? (
         <div className="px-6 py-14 text-center">
           <h2 className="text-base font-semibold">{tasks.length === 0 ? "No tasks yet." : "No tasks match these filters."}</h2>
@@ -775,7 +791,7 @@ export default function TasksPage() {
               const dropDisabled = !group.projectId || taskDrag?.projectId !== group.projectId;
 
               /** One task: two lines on a phone; on a computer one line, which drags into a section of its project. */
-              const renderTask = (task: Task) => {
+              const renderTask = (task: ListTask) => {
                 if (phone) {
                   return (
                     <TaskRowPhone
@@ -1112,7 +1128,7 @@ export default function TasksPage() {
           task={sending}
           repository={sendingTo}
           onClose={() => setSending(null)}
-          onSent={(updated) => setTasks((current) => current.map((item) => (item.id === updated.id ? updated : item)))}
+          onSent={(updated) => setTasks((current) => current.map((item) => (item.id === updated.id ? asListTask(updated) : item)))}
         />
       ) : null}
     </div>

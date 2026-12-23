@@ -17,7 +17,7 @@ import type { Task } from "./types";
 // project's repository. The issue can't be taken back from here, so a dialog says first where it goes and who reads it.
 
 /** Whether a task's menu has it, for someone who can edit the task: its project is connected to `repository`, and the task has no issue yet. */
-export function canSendToGithub(task: Task, repository: ConnectedRepository | null | undefined): repository is ConnectedRepository {
+export function canSendToGithub(task: Pick<Task, "links">, repository: ConnectedRepository | null | undefined): repository is ConnectedRepository {
   return Boolean(repository) && githubLinksOf(task.links, "ISSUE").length === 0;
 }
 
@@ -35,7 +35,7 @@ export function SendToGithubItem({ onSelect }: { onSelect: () => void }) {
 }
 
 /** What becomes of the task's labels and its assignee, which GitHub may not have. */
-function extrasText(task: Task, syncIssues: boolean) {
+function extrasText(task: Pick<Task, "labels" | "assignee">, syncIssues: boolean) {
   const labels = Boolean(task.labels?.length);
   if (!labels && !task.assignee) return null;
   const go = !task.assignee
@@ -52,7 +52,7 @@ export function SendToGithubDialog({
   onClose,
   onSent,
 }: {
-  task: Task;
+  task: Omit<Task, "description">;
   repository: ConnectedRepository;
   /** Someone has a section of the description open to edit it, so the issue would come without what they typed. */
   editing?: boolean;

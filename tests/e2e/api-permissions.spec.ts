@@ -30,6 +30,8 @@ let ownerCommentId = "";
 let attachmentId = "";
 let projectTaskId = "";
 let projectTaskTitle = "";
+/** Words of its description. */
+let projectTaskWords = "";
 /** Its permanent number (#486). */
 let projectTaskNumber = 0;
 let editorMemberId = "";
@@ -114,9 +116,10 @@ test.beforeAll(async ({ browser }, testInfo) => {
   attachmentId = comment.attachments[0].id;
 
   projectTaskTitle = uniqueName("Owner project task");
+  projectTaskWords = uniqueName("Described with");
   const task = await json<{ id: string; number: number }>(
     await api.owner.post("/api/tasks", {
-      data: { title: projectTaskTitle, projectId },
+      data: { title: projectTaskTitle, projectId, description: `${projectTaskWords}, for its members.` },
     }),
   );
   projectTaskId = task.id;
@@ -172,6 +175,10 @@ test("members can open the project; outsiders can't see it exists", async () => 
     expect
       .soft(taskResults.tasks.some((task) => task.id === projectTaskId), `task search as ${role}`)
       .toBe(role !== "outsider");
+
+    // So do words in its description, which the lists' own search boxes look up (#768).
+    const { ids } = await json<{ ids: string[] }>(await api[role].get(`/api/search/descriptions?q=${encodeURIComponent(projectTaskWords)}`));
+    expect.soft(ids, `description search as ${role}`).toEqual(role === "outsider" ? [] : [projectTaskId]);
 
     // By its number too (#486), and only for those who can see it.
     const numberResults = await json<{ tasks: { id: string }[] }>(await api[role].get(`/api/search?q=AM-${projectTaskNumber}`));
@@ -759,6 +766,7 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["GET notes", () => anonymous.get("/api/notes")],
     ["GET events", () => anonymous.get("/api/events")],
     ["GET search", () => anonymous.get("/api/search?q=x")],
+    ["GET description search", () => anonymous.get("/api/search/descriptions?q=x")],
     ["GET trash", () => anonymous.get("/api/trash")],
     ["PATCH trash", () => anonymous.patch("/api/trash", { data: { type: "task", id: projectTaskId } })],
     ["GET my invitations", () => anonymous.get("/api/project-invitations")],

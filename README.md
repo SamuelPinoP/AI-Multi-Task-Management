@@ -881,9 +881,11 @@ The service worker, `public/sw.js`, is plain JavaScript, so Turbopack and
 webpack builds ship the same file. `src/components/pwa.tsx` registers it in
 production builds only. It keeps a copy of each page you open and of the data
 those pages load (tasks, notes, events, projects, goals), and offline it
-serves those copies with an "offline" notice. Saving, signing in, uploads and
-downloads of chat attachments always go to the network; files on notes and tasks
-open offline too, from the browser's own copies (see "Attachments" above). Saved
+serves those copies with an "offline" notice. A list of tasks loads only the
+start of each description, or none of it (#768), so a search offline doesn't
+look through the rest. Saving, signing in, uploads and downloads of chat
+attachments always go to the network; files on notes and tasks open offline
+too, from the browser's own copies (see "Attachments" above). Saved
 pages are deleted when you log out or open a signed-out page. Icons are drawn by
 `node scripts/generate-app-icons.mjs`. Playwright blocks the service worker
 except in `tests/e2e/pwa.spec.ts`, which runs against a production build.
