@@ -46,7 +46,6 @@ const dueDate = z
   })
   .default(null);
 
-const description = trimmedText.default("");
 const labelIds = z.unknown().optional();
 
 /**
@@ -69,7 +68,7 @@ export const taskCreateSchema = z.object({
   priority: unlessEmpty(priority),
   recurrence: unlessEmpty(recurrence),
   dueDate,
-  description,
+  description: trimmedText.default(""),
   projectId: optionalId,
   assigneeId: optionalId,
   parentId: optionalId,
@@ -79,9 +78,10 @@ export const taskCreateSchema = z.object({
 });
 
 /**
- * A task's new state: every field, as the task's edit form sends it. A save that changes something else says which
- * status it started from in `statusSeen`: the task then keeps the status it has by now, which a merged pull request may
- * have changed (#283).
+ * A task's new state: every field, as the task's edit form sends it, except that a description left out stays as it is.
+ * Lists leave it out, since they only have its start (#768). A save that changes something else says which status it
+ * started from in `statusSeen`: the task then keeps the status it has by now, which a merged pull request may have
+ * changed (#283).
  */
 export const taskUpdateSchema = z.object({
   title,
@@ -89,7 +89,7 @@ export const taskUpdateSchema = z.object({
   priority,
   recurrence,
   dueDate,
-  description,
+  description: trimmedText.optional(),
   projectId: optionalId,
   assigneeId: optionalId,
   labelIds,

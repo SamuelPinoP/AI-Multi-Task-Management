@@ -143,13 +143,14 @@ async function rewritesTask(
   input: Pick<TaskUpdateData, "title" | "description" | "assigneeId"> & { labelIds?: string[] },
   db: Db,
 ) {
-  if (input.title !== task.title || (input.description || null) !== task.description || input.assigneeId !== task.assigneeId) return true;
+  if (input.title !== task.title || input.assigneeId !== task.assigneeId) return true;
+  if (input.description !== undefined && (input.description || null) !== task.description) return true;
   if (!input.labelIds) return false;
   const labels = await db.taskLabel.findMany({ where: { taskId: task.id }, select: { labelId: true } });
   return !sameSet(input.labelIds, labels.map((label) => label.labelId));
 }
 
-/** Replaces a task's fields with `input`, as the task's edit form saves it. */
+/** Replaces a task's fields with `input`, as the task's edit form saves it. A description left out stays, as lists save (#768). */
 export async function updateTask(actor: WriteActor, id: string, input: TaskUpdateData, db: Db = prisma): Promise<WriteResult<TaskWithDetails>> {
   let { projectId, assigneeId, sectionId, labelIds } = input;
 
@@ -229,7 +230,7 @@ export async function updateTask(actor: WriteActor, id: string, input: TaskUpdat
     where: { id, deletedAt: null },
     data: {
       // The page that moves a followed task out of the project had these from its issue, and may have them as they were.
-      ...(issue !== null && !actor.via ? {} : { title: input.title, description: input.description || null }),
+      ...(issue !== null && !actor.via ? {} : { title: input.title, description: input.description === undefined ? undefined : input.description || null }),
       ...(keepsStatus || follows ? {} : { status: input.status, completedAt: nextCompletedAt(existingTask.status, input.status) }),
       priority: input.priority,
       dueDate: input.dueDate,
