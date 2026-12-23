@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { activity, connect, connectedProject, dueAgain, panel, settled, sync } from "./github-projects";
-import { addEditor, expectAccessible, leaveAiBox, middayTimeZone, queryDatabase } from "./helpers";
+import { addEditor, expectAccessible, leaveAiBox, middayTimeZone, queryDatabase, sessionUserId } from "./helpers";
+import { realtimeStubPort } from "./realtime-stub";
 
 // #489: the owner and admins import the issues that a connected repository already has, 100 with each request, and go on
 // with an import that was cancelled or left. GitHub is played by tests/e2e/github-app-stub.ts.
@@ -241,6 +242,64 @@ test("a long import shows how far it is, and goes on after Cancel or leaving the
   await expect(importButton(page)).toBeVisible();
 });
 
+test("an import that was started over doesn't come back", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { projectId } = await connectedProject(page, context, "GitHub import restarter", [{ name: "plans", issues: issues(120) }]);
+  const pages = await holdPages(page);
+  await importButton(page).click();
+  await press(page, "Import").click();
+  await pages.asked();
+  await press(page, "Cancel").click();
+  await pages.next();
+  await expect(press(page, "Resume")).toBeVisible();
+  // The page behind the dialog has the tasks, and this import, by the time it's started over.
+  await expect(page.locator("article").filter({ hasText: "Issue 100" })).toBeAttached();
+  await press(page, "Start over").click();
+  await expect(dialog(page).getByText("120 open issues")).toBeVisible();
+  await press(page, "Cancel").click();
+  await expect(importButton(page)).toBeVisible();
+
+  // One that takes this tab's place in another tab is the one that goes on.
+  await importButton(page).click();
+  await press(page, "Import").click();
+  await pages.asked();
+  await press(page, "Cancel").click();
+  await pages.next();
+  await expect(press(page, "Resume")).toBeVisible();
+  const { start, next } = importer(page.request, projectId);
+  await next(await start("open"));
+  await press(page, "Resume").click();
+  await pages.next();
+  await expect(dialog(page).getByRole("alert")).toHaveText("Someone started this import over. Close this, then import again.");
+  await press(page, "Close").click();
+  await importButton(page, "Resume import").click();
+  await expect(dialog(page).getByRole("alert")).toHaveCount(0);
+  await expect(progress(page)).toHaveAttribute("aria-valuetext", "100 of 120 issues");
+  await press(page, "Resume").click();
+  await pages.next();
+  await expectSummary(page, 20, 100, 0);
+});
+
+test("an import that loses the connection says so, and goes on once it's back", async ({ page, context }) => {
+  await connectedProject(page, context, "GitHub import traveler", [{ name: "plans", issues: issues(120) }]);
+  const pages = await holdPages(page);
+  await importButton(page).click();
+  await press(page, "Import").click();
+  await pages.next();
+  await expect(progress(page)).toHaveAttribute("aria-valuetext", "100 of 120 issues");
+  await pages.asked();
+  await context.setOffline(true);
+  await pages.next();
+  await expect(dialog(page).getByRole("alert")).toHaveText("Couldn't import the next issues. Try again.");
+  // The page stays as it is: loading it again would bring the browser's own page for that.
+  await page.waitForTimeout(1_000);
+  await expect(press(page, "Resume")).toBeVisible();
+  await context.setOffline(false);
+  await press(page, "Resume").click();
+  await pages.next();
+  await expectSummary(page, 120, 0, 0);
+});
+
 test("the keyboard alone imports issues, and Escape cancels", async ({ page, context }) => {
   const { projectId } = await connectedProject(page, context, "GitHub import typist", [{ name: "plans", issues: issues(120) }]);
   const pages = await holdPages(page);
@@ -371,6 +430,38 @@ test("two tabs, or an import and a sync at once, make one task for each issue", 
   await expect(page.getByText("Repository disconnected")).toBeVisible();
   await connect(page, projectId, github);
   await expect(importButton(page)).toBeVisible();
+});
+
+test("others who have the project open see the tasks once an import stops or ends", async ({ page, context, browser }) => {
+  test.setTimeout(120_000);
+  const { projectId } = await connectedProject(page, context, "GitHub import teller", [{ name: "plans", issues: issues(320) }]);
+  const member = await addEditor(browser, page, projectId, "GitHub import watcher");
+  const memberId = await sessionUserId(member.context());
+  const live = async (path: string) => (await (await fetch(`http://127.0.0.1:${realtimeStubPort()}/test/${path}?user=${memberId}`)).json()) as { open: number; hints: number };
+  await member.goto(`/projects/${projectId}`);
+  await expect.poll(async () => (await live("sockets")).open).toBe(1);
+  const task = (name: string) => member.getByRole("heading", { name, exact: true });
+  const { hints } = await live("notified");
+  // Once each time, and not for every page.
+  const expectTold = (times: number) => expect.poll(async () => (await live("notified")).hints - hints, { message: "how often the others are told", timeout: 15_000 }).toBe(times);
+
+  const pages = await holdPages(page);
+  await importButton(page).click();
+  await press(page, "Import").click();
+  await pages.next();
+  await pages.asked();
+  await press(page, "Cancel").click();
+  await pages.next();
+  await expect(press(page, "Resume")).toBeVisible();
+  await expectTold(1);
+  await expect(task("Issue 200")).toBeVisible();
+  await press(page, "Resume").click();
+  await pages.next();
+  await pages.next();
+  await expectSummary(page, 320, 0, 0);
+  await expect(task("Issue 320")).toBeVisible();
+  await expectTold(2);
+  await member.context().close();
 });
 
 test("importing is for the project's owner and admins", async ({ page, context, browser }) => {

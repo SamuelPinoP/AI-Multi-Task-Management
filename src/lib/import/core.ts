@@ -58,7 +58,8 @@ export type ImportAnswer = ImportRun | { problem: string | null };
 
 /**
  * Asks for one page after another until the import is finished, `stopped` says to stop, or a page brings a problem. Gives the
- * import as it was left, which can go on from there at any time: today, next week, or in someone else's browser.
+ * import as it was left, which can go on from there at any time: today, next week, or in someone else's browser. It has a
+ * `problem` only when one stopped it.
  */
 export async function runImport({
   run,
@@ -71,7 +72,7 @@ export async function runImport({
   nextPage: (run: ImportRun) => Promise<ImportAnswer>;
   stopped: () => boolean;
   onProgress: (run: ImportRun) => void;
-}): Promise<{ run: ImportRun; problem: string | null }> {
+}): Promise<{ run: ImportRun; problem?: string | null }> {
   let current = run;
   while (!current.finished && !stopped()) {
     const next = await nextPage(current);
@@ -82,7 +83,7 @@ export async function runImport({
     onProgress(current);
     if (stuck) return { run: current, problem: IMPORT_STUCK };
   }
-  return { run: current, problem: null };
+  return { run: current };
 }
 
 /**

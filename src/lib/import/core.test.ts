@@ -29,7 +29,7 @@ test("an import asks for one page after another until the last", async () => {
   const { run, problem } = await runImport({ run: RUN, nextPage, stopped: () => false, onProgress: (run) => seen.push(importProgress(run).percent) });
   assert.deepEqual(asked, [null, "1", "2"]);
   assert.deepEqual(seen, [40, 80, 100]);
-  assert.equal(problem, null);
+  assert.equal(problem, undefined);
   assert.deepEqual([run.created, run.finished], [250, true]);
 });
 
@@ -37,7 +37,7 @@ test("a cancelled import finishes its page, and resumes with the next one", asyn
   const github = server([100, 100, 50]);
   let cancelled = false;
   const left = await runImport({ run: RUN, nextPage: github.nextPage, stopped: () => cancelled, onProgress: () => (cancelled = true) });
-  assert.deepEqual([left.run.created, left.run.position, left.run.finished, left.problem], [100, "1", false, null]);
+  assert.deepEqual([left.run.created, left.run.position, left.run.finished, left.problem], [100, "1", false, undefined]);
 
   const resumed = await runImport({ run: left.run, nextPage: github.nextPage, stopped: () => false, onProgress: () => {} });
   assert.deepEqual(github.asked, [null, "1", "2"], "no page twice");
@@ -45,7 +45,7 @@ test("a cancelled import finishes its page, and resumes with the next one", asyn
 
   // Cancelled before its first page, it asks for none.
   const none = server([100]);
-  assert.deepEqual(await runImport({ run: RUN, nextPage: none.nextPage, stopped: () => true, onProgress: () => {} }), { run: RUN, problem: null });
+  assert.deepEqual(await runImport({ run: RUN, nextPage: none.nextPage, stopped: () => true, onProgress: () => {} }), { run: RUN });
   assert.deepEqual(none.asked, []);
 });
 
@@ -56,7 +56,7 @@ test("an import that another tab brought further goes on from there", async () =
   // This one was drawn before both pages: it hears where the import is, then asks for the last page.
   const { run, problem } = await runImport({ run: RUN, nextPage: github.nextPage, stopped: () => false, onProgress: () => {} });
   assert.deepEqual(github.asked, [null, "1", null, "2"]);
-  assert.deepEqual([run.created, run.finished, problem], [250, true, null]);
+  assert.deepEqual([run.created, run.finished, problem], [250, true, undefined]);
 });
 
 test("a problem stops an import where it is", async () => {

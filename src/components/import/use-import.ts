@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { runImport, type ImportAnswer, type ImportRun } from "@/lib/import/core";
+import { IMPORT_REPLACED, runImport, type ImportAnswer, type ImportRun } from "@/lib/import/core";
 
 const samePlace = (a: ImportRun | null, b: ImportRun | null) => a?.id === b?.id && a?.position === b?.position;
 
@@ -21,8 +21,11 @@ export function useImport({
   shown: boolean;
   /** Has the server import the next page of `run`. */
   nextPage: (run: ImportRun) => Promise<ImportAnswer>;
-  /** It's finished, cancelled or stopped by a problem, and its tasks so far are there. */
-  onEnd: (run: ImportRun) => void;
+  /**
+   * It's finished, cancelled or someone else's by now, so the page needs to be drawn again. Any other problem leaves the page
+   * as it is: without a connection, drawing it again would lose it.
+   */
+  onEnd: () => void;
 }) {
   const [run, setRun] = useState(unfinished);
   const [state, setState] = useState<"idle" | "running" | "stopping">("idle");
@@ -31,11 +34,14 @@ export function useImport({
   // Leaving the page stops it too.
   useEffect(() => () => void (stop.current = true), []);
 
+  // The last import that's over here, which a page drawn before that still has as unfinished.
+  const [over, setOver] = useState<string | null>(null);
   // Someone else can start one, bring it further or finish it, and the page comes again (#496).
-  const [seen, setSeen] = useState(unfinished);
-  if (!shown && !samePlace(seen, unfinished)) {
-    setSeen(unfinished);
-    setRun(unfinished);
+  const theirs = unfinished?.id === over ? null : unfinished;
+  const [seen, setSeen] = useState(theirs);
+  if (!shown && (run?.id === over || !samePlace(seen, theirs))) {
+    setSeen(theirs);
+    setRun(theirs);
     setProblem(null);
   }
 
@@ -49,8 +55,10 @@ export function useImport({
     } else {
       setRun(started);
       const left = await runImport({ run: started, nextPage, stopped: () => stop.current, onProgress: setRun });
-      setProblem(left.problem);
-      onEnd(left.run);
+      const replaced = left.problem === IMPORT_REPLACED;
+      setProblem(left.problem ?? null);
+      if (replaced) setOver(left.run.id);
+      if (replaced || left.problem === undefined) onEnd();
     }
     setState("idle");
   }
@@ -73,6 +81,7 @@ export function useImport({
     },
     /** Puts it away, for the next one. */
     clear: () => {
+      setOver(run?.id ?? null);
       setRun(null);
       setProblem(null);
     },

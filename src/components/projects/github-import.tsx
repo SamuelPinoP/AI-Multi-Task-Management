@@ -52,8 +52,7 @@ export function GithubImport({
     unfinished,
     shown: open,
     nextPage: ({ id, position }) => send("PATCH", { id, position }, "Couldn't import the next issues. Try again."),
-    onEnd: ({ created }) => {
-      if (created === 0) return;
+    onEnd: () => {
       router.refresh();
       notifyWorkspaceChanged();
     },

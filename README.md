@@ -1029,10 +1029,10 @@ takes up to 2,000 at once.
   skipped (`SyncedIssue`), also when that task was deleted for good.
 - **How it runs:** the browser asks for one page of 100 issues after another, and
   each request writes the page's tasks and how far the import got
-  (`ProjectImport`) together. So nothing is lost when someone clicks Cancel or
-  closes the page, and **Resume import** goes on from there, for another admin
-  too. GitHub lists pull requests among the issues, so a repository with many of
-  them takes more requests.
+  (`ProjectImport`) together. So nothing is lost when someone clicks Cancel,
+  closes the page or loses the connection, and **Resume import** goes on from
+  there, for another admin too. GitHub lists pull requests among the issues, so a
+  repository with many of them takes more requests.
 - **The summary** says how many issues it created, skipped and failed, and why.
   One that can't be saved keeps none of the others out.
 
