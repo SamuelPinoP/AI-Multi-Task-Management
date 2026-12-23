@@ -113,7 +113,7 @@ test("a token opens one repository for reading, and is kept until a minute befor
   const [mint] = github.to(MINT);
   assert.equal(mint.method, "POST");
   assert.equal(mint.headers.get("authorization"), `Bearer ${githubAppJwt(SETTINGS, NOON)}`);
-  assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" } });
+  assert.deepEqual(JSON.parse(mint.body), { repository_ids: [9001], permissions: { metadata: "read", issues: "read", pull_requests: "read" } });
   assert.equal(github.to(READ)[0].headers.get("authorization"), "Bearer ghs_token-1");
 
   now += 58 * MINUTE;
@@ -459,6 +459,21 @@ test("runs GitHub doesn't give are a problem, not a branch where everything pass
   assert.ok(log().length > 0);
 });
 
+test("an app that may not read runs still reads the rest (#491)", async (t) => {
+  const log = watchLog(t);
+  const asksFor = (call: Call) => (JSON.parse(call.body) as { permissions: Record<string, string> }).permissions;
+  const github = installedGithub(() => NOON, (call) => (new URL(call.url).pathname === MINT && "actions" in asksFor(call) ? { status: 422 } : undefined));
+  const installations = githubInstallations(SETTINGS, { fetch: github.fetch, now: () => NOON });
+  const [checks, repository] = await Promise.all([installations.checkRuns(CONNECTION, { branch: "main", etag: null }), installations.repository(CONNECTION)]);
+  assert.ok("problem" in checks);
+  assert.ok("repository" in repository);
+  assert.deepEqual(github.to(MINT).map(asksFor), [
+    { metadata: "read", actions: "read" },
+    { metadata: "read", issues: "read", pull_requests: "read" },
+  ]);
+  assert.deepEqual(log(), [["github_app_request_failed", { step: "installation-runs-token", status: 422 }]]);
+});
+
 test("the repository's workflows come with their own names (#491)", async () => {
   const github = installedGithub(
     () => NOON,
@@ -568,7 +583,7 @@ test("a task's issue is opened with a token of its own, the only one that may wr
   assert.deepEqual(
     github.to(MINT).map((call) => (JSON.parse(call.body) as { permissions: unknown }).permissions),
     [
-      { metadata: "read", issues: "read", pull_requests: "read", actions: "read" },
+      { metadata: "read", issues: "read", pull_requests: "read" },
       { metadata: "read", issues: "write" },
     ],
   );

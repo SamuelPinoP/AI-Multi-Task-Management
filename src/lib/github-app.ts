@@ -97,11 +97,13 @@ const TOKEN_MARGIN_MS = 60_000;
 /** For a few seconds, some of GitHub's servers can still refuse a token it just gave. */
 const NEW_TOKEN_MS = 5_000;
 /**
- * What a token may do. `read` is all a project's panel and its sync need. Only sending a task as an issue (#490) writes, with a
- * token of its own.
+ * What a token may do. `read` is all that a project's panel and the sync of its tasks need. Failing checks (#491) take a token
+ * of their own, because GitHub gives none at all when the App may not do one of the things it asks for: then only they stay
+ * away. So does sending a task as an issue (#490), the only thing that writes.
  */
 const TOKEN_PERMISSIONS = {
-  read: { metadata: "read", issues: "read", pull_requests: "read", actions: "read" },
+  read: { metadata: "read", issues: "read", pull_requests: "read" },
+  runs: { metadata: "read", actions: "read" },
   write: { metadata: "read", issues: "write" },
 };
 type Access = keyof typeof TOKEN_PERMISSIONS;
@@ -139,10 +141,17 @@ type Answer<T> = T | { problem: GithubProblem };
 type Reply = { status: number; headers: Headers; data: unknown } | { problem: GithubProblem; unsure?: boolean };
 type InstallationOptions = { fetch?: typeof globalThis.fetch; now?: () => number; wait?: (ms: number) => Promise<unknown> };
 
-/** Why GitHub gave no token: the App was uninstalled (404) or suspended (403), or no longer includes the repository (422). */
-async function tokenProblem(response: Response): Promise<GithubProblem> {
+/**
+ * Why GitHub gave no token: the App was uninstalled (404) or suspended (403), or no longer includes the repository or may not
+ * do what the token is for (422).
+ */
+async function tokenProblem(response: Response, access: Access): Promise<GithubProblem> {
   if (response.status === 404) return "uninstalled";
-  if (response.status === 422) return "not-included";
+  if (response.status === 422) {
+    // The panel says when it can't open the repository, but nothing on the page says that the runs are missing.
+    if (access === "runs") logFailure("installation-runs-token", response.status);
+    return "not-included";
+  }
   if (await isRateLimited(response)) return "rate-limited";
   if (response.status === 403) return "suspended";
   logFailure("installation-token", response.status);
@@ -170,7 +179,7 @@ export function githubInstallations(
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) return { problem: await tokenProblem(response) };
+    if (!response.ok) return { problem: await tokenProblem(response, access) };
     const body = (await response.json()) as { token?: unknown; expires_at?: unknown };
     const expiresAt = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : NaN;
     if (typeof body.token !== "string" || !body.token || Number.isNaN(expiresAt)) {
@@ -344,7 +353,7 @@ export function githubInstallations(
       if (branch === null) return { problem: "unavailable" };
     }
     const query = new URLSearchParams({ branch, status: "completed", exclude_pull_requests: "true", per_page: String(RUNS_READ) });
-    const answer = await get(connection, `${repositoryPath(connection)}/actions/runs?${query}`, { etag });
+    const answer = await get(connection, `${repositoryPath(connection)}/actions/runs?${query}`, { etag, access: "runs" });
     if ("problem" in answer) return answer;
     if (answer.data === null) return { runs: null, etag, branch };
     const runs = (answer.data as { workflow_runs?: unknown }).workflow_runs;
@@ -353,7 +362,7 @@ export function githubInstallations(
 
   /** The names of the repository's workflows, by their IDs. Without GitHub's answer there are none. */
   async function workflowNames(connection: GithubConnection): Promise<Map<string, string>> {
-    const answer = await get(connection, `${repositoryPath(connection)}/actions/workflows?per_page=100`);
+    const answer = await get(connection, `${repositoryPath(connection)}/actions/workflows?per_page=100`, { access: "runs" });
     return readWorkflowNames("data" in answer ? (answer.data as { workflows?: unknown } | null)?.workflows : []);
   }
 

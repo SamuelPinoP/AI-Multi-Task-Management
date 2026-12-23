@@ -930,9 +930,10 @@ once. What's stored is their GitHub username, on their account, and the
 installation and repository, on the project, whose answers leave the two IDs
 out. From then on `src/lib/github-app.ts` reads the repository as the app: it
 signs a short JWT with the app's key and gets an installation token, good for
-an hour, for that one repository and for reading only. Only sending a task there
-(below) writes, with a token of its own. The server keeps the tokens in memory,
-never in the database, a cache or an answer to the browser.
+an hour, for that one repository and for reading only. Two things below take a
+token of their own: failing checks, which read workflow runs, and sending a task
+there, which writes. The server keeps the tokens in memory, never in the
+database, a cache or an answer to the browser.
 What the panel reads isn't stored either, except for failing checks (below):
 GitHub is asked when someone opens the project's page. When the app was
 uninstalled or suspended there, or lost the repository, the page says so and
