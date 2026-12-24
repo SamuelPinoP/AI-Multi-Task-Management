@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 export type BurnUpChartPoint = { date: string; scope: number; done: number };
 
@@ -33,9 +33,11 @@ export function BurnUpChart({ points, caption }: { points: BurnUpChartPoint[]; c
   const [width, setWidth] = useState<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
 
-  useEffect(() => {
+  // Measured before it's painted, so the chart comes with its page, not a frame later (#777).
+  useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element) return;
+    setWidth(Math.round(element.getBoundingClientRect().width));
     const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
     observer.observe(element);
     return () => observer.disconnect();

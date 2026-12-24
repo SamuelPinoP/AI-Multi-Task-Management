@@ -141,6 +141,27 @@ test.describe("offline reading", () => {
     expect(await isSaved(page, "ai-multi-user-pages", "/tasks")).toBe(false);
   });
 
+  test("offline, a page shows what its last visit brought, after a switch between tabs too (#777)", async ({ page, context }) => {
+    await signUpAndLogIn(page, "Offline switcher");
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { level: 1, name: "Notes" })).toBeVisible();
+    await expect.poll(() => isSaved(page, "ai-multi-user-pages", "/notes")).toBe(true);
+    await openSection(page, "Home");
+    await expectHome(page);
+
+    // The next visit is a switch from Home, which loads no new document for the worker to save.
+    const title = uniqueName("Written since");
+    expect((await page.request.post("/api/notes", { data: { title, content: "" } })).status()).toBe(201);
+    await openSection(page, "Notes");
+    await expect(page.getByText(title)).toBeVisible();
+    await expect.poll(() => anySavedHolds(page, title)).toBe(true);
+
+    await context.setOffline(true);
+    await page.goto("/notes");
+    await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+    await expect(page.getByText(title)).toBeVisible();
+  });
+
   test("a file on a task opens offline, from the copy this browser keeps (#743)", async ({ page, context }) => {
     await signUpAndLogIn(page, "Offline files");
     const created = await page.request.post("/api/tasks", { data: { title: uniqueName("Photo for the train") } });

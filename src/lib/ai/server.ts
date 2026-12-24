@@ -3,10 +3,12 @@ import "server-only";
 // The AI assistant on the server (#307): the real database, provider and
 // planner behind runAgentChat, the streamed response, the usage log, and the
 // chat history the question and its answer are stored in (#452).
-import { runAgentChat, type ChatEvent } from "@/lib/ai/chat";
+import { allowanceFor } from "@/lib/ai/allowance";
+import { answerMode, runAgentChat, type AgentStatus, type ChatEvent } from "@/lib/ai/chat";
 import { saveExchange, type ContinuedChat } from "@/lib/ai/chat-history";
 import { readAgentConfig } from "@/lib/ai/config";
 import { plannerAnswer } from "@/lib/ai/fallback";
+import { hasAcceptedNotice } from "@/lib/ai/notice";
 import { storeProposal } from "@/lib/ai/proposals-server";
 import { createProvider } from "@/lib/ai/providers";
 import { AGENT_TOOLS } from "@/lib/ai/tools";
@@ -15,6 +17,25 @@ import { prisma } from "@/lib/prisma";
 import { generateSmartPlanner } from "@/lib/smart-planner";
 import { toWallClock } from "@/lib/user-time";
 import { getUserTimeZone } from "@/lib/user-time-server";
+
+/**
+ * What the chat shows before the first question (#308): whether the person agreed to the data notice, how much of
+ * today's allowance is left, and whether a model or the planner would answer. Nothing is sent to a model. `country` is
+ * Vercel's `x-vercel-ip-country`, as for the chat itself (region.ts).
+ */
+export async function agentStatus(userId: string, country: string | null): Promise<AgentStatus> {
+  const [account, used] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { aiNoticeAcceptedAt: true } }),
+    modelRequestsToday(userId),
+  ]);
+  const config = readAgentConfig(process.env);
+  const allowance = allowanceFor(used, config.caps, new Date());
+  return {
+    ...answerMode({ config, hasProvider: createProvider(config, process.env) !== null, country, allowance }),
+    noticeAccepted: hasAcceptedNotice(account?.aiNoticeAcceptedAt),
+    allowance,
+  };
+}
 
 /**
  * Answers one message as a stream of JSON lines (see `ChatEvent`), stores it with its answer in the

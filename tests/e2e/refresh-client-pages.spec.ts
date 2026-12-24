@@ -99,7 +99,7 @@ test("coming back while offline waits for the connection", async ({ page }) => {
 
   const taskRequests: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/tasks") taskRequests.push(request.url());
+    if (["/tasks", "/api/tasks"].includes(new URL(request.url()).pathname)) taskRequests.push(request.url());
   });
   await page.context().setOffline(true);
   await comeBack(page);

@@ -2,6 +2,7 @@
 
 import { WifiOff } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { dropWaitingCopies } from "@/lib/offline-copies";
 import { turnOffPush } from "@/lib/push-client";
 
 /**
@@ -30,6 +31,7 @@ function setInstallPrompt(event: InstallPromptEvent | null) {
  * stuck storage layer never blocks logging out.
  */
 export async function clearOfflineData() {
+  dropWaitingCopies();
   if (typeof caches === "undefined") return;
   const clear = async () => {
     try {

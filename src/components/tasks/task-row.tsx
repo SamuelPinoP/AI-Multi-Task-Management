@@ -46,7 +46,6 @@ function TaskNumber({ number }: { number: number }) {
 export function TaskRow({
   task,
   now,
-  highlighted,
   selected,
   selecting,
   busy,
@@ -66,7 +65,6 @@ export function TaskRow({
 }: {
   task: ListTask;
   now: Date;
-  highlighted: boolean;
   selected: boolean;
   /** Some task is selected, so every row shows its select box. */
   selecting: boolean;
@@ -109,7 +107,7 @@ export function TaskRow({
       {...dragListeners}
       className={cn(
         "group/row flex h-10 items-center gap-1 pl-1.5 pr-2 transition-colors sm:pl-2 sm:pr-2.5",
-        selected ? "bg-accent-soft/70" : highlighted ? "bg-accent-soft/40" : "hover:bg-surface-hover/70",
+        selected ? "bg-accent-soft/70" : "hover:bg-surface-hover/70",
         dragging && "opacity-40",
       )}
     >
@@ -341,7 +339,6 @@ function useLongPress(onLongPress: () => void) {
 export function TaskRowPhone({
   task,
   now,
-  highlighted,
   selected,
   selecting,
   busy,
@@ -350,11 +347,9 @@ export function TaskRowPhone({
   onSelect,
   onToggle,
   onOpen,
-  ref,
 }: {
   task: ListTask;
   now: Date;
-  highlighted: boolean;
   selected: boolean;
   /** Some task is selected, so a tap selects rather than opens. */
   selecting: boolean;
@@ -365,7 +360,6 @@ export function TaskRowPhone({
   onSelect: (task: ListTask, range: boolean) => void;
   onToggle: (task: ListTask) => void;
   onOpen: (task: ListTask) => void;
-  ref?: Ref<HTMLLIElement>;
 }) {
   const done = task.status === "DONE";
   const days = task.dueDate ? daysFrom(task.dueDate, now) : null;
@@ -382,12 +376,11 @@ export function TaskRowPhone({
 
   return (
     <li
-      ref={ref}
       id={`task-${task.id}`}
       className={cn(
         // The line under each task starts at the title, as in iOS lists.
         "relative flex min-h-14 select-none items-start gap-0.5 py-1.5 pl-1 pr-3.5 transition-colors [-webkit-touch-callout:none] after:pointer-events-none after:absolute after:bottom-0 after:left-12 after:right-0 after:h-px after:bg-line",
-        selected ? "bg-accent-soft/70" : highlighted ? "bg-accent-soft/40" : "bg-surface",
+        selected ? "bg-accent-soft/70" : "bg-surface",
       )}
     >
       {selecting ? (

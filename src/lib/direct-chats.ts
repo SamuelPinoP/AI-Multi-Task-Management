@@ -133,16 +133,17 @@ export async function getDirectUnreadCounts(userId: string): Promise<Map<string,
   return new Map(rows.map((row) => [row.chatId, row.unread]));
 }
 
-/** Marks these direct chats as read up to now. Never moves a mark back. */
+/** Marks these direct chats as read up to now. Never moves a mark back, or while no message is newer, as `markChatsRead()`. */
 export async function markDirectChatsRead(userId: string, chatIds: string[]) {
   if (chatIds.length === 0) return;
   await prisma.$executeRaw`
-    INSERT INTO "DirectChatRead" ("userId", "chatId", "lastReadAt")
+    INSERT INTO "DirectChatRead" AS r ("userId", "chatId", "lastReadAt")
     SELECT ${userId}, c."id", now() AT TIME ZONE 'utc'
     FROM "DirectChat" c
     WHERE c."id" IN (${Prisma.join(chatIds)}) AND (c."userAId" = ${userId} OR c."userBId" = ${userId})
     ON CONFLICT ("userId", "chatId")
-    DO UPDATE SET "lastReadAt" = GREATEST("DirectChatRead"."lastReadAt", EXCLUDED."lastReadAt")`;
+    DO UPDATE SET "lastReadAt" = GREATEST(r."lastReadAt", EXCLUDED."lastReadAt")
+    WHERE EXISTS (SELECT 1 FROM "DirectMessage" m WHERE m."chatId" = r."chatId" AND m."createdAt" > r."lastReadAt")`;
 }
 
 /** Every direct chat the user is in, for Mark all read. */

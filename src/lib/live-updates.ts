@@ -16,12 +16,17 @@ import {
 } from "@/lib/live-updates-core";
 import { readHint, type LiveHint } from "@/lib/realtime-protocol";
 import { isPageIdle } from "@/lib/use-page-activity";
+import { WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
 
 /** Hints for this tab, gathered for a second, and when the newest arrived (`Date.now()`). */
 export type LiveBatch = { hints: LiveHint[]; newestAt: number };
 
-/** What the tabs of a browser tell each other. */
-type TabMessage = { type: "hint"; hint: unknown } | { type: "status"; status: LiveStatus } | { type: "ask" } | { type: "resync" };
+/** What the tabs of a browser tell each other. The answer to "ask" also says when the newest hint came. */
+type TabMessage =
+  | { type: "hint"; hint: unknown }
+  | { type: "status"; status: LiveStatus; newestAt?: number }
+  | { type: "ask" }
+  | { type: "resync" };
 
 const STATUSES: readonly LiveStatus[] = ["stopped", "connecting", "live", "waiting", "gave-up", "off"];
 
@@ -70,11 +75,12 @@ export function onLiveHints(listener: (batch: LiveBatch) => void) {
   };
 }
 
-async function getTicket(): Promise<LiveTicket | null> {
-  const response = await fetch("/api/realtime/token", { cache: "no-store" });
+/** A ticket, or null when live updates are off, and whether anything changed since the workspace had `stamp`. */
+async function askForTicket(stamp: string | null) {
+  const response = await fetch("/api/realtime/token", { cache: "no-store", headers: stamp ? { [WORKSPACE_STAMP_HEADER]: stamp } : {} });
   if (!response.ok) throw new Error(`The token route answered ${response.status}.`);
-  const answer = (await response.json()) as { ticket?: LiveTicket };
-  return answer.ticket ?? null;
+  const { ticket, changed } = (await response.json()) as { ticket?: LiveTicket; changed?: boolean };
+  return { ticket: ticket ?? null, changed: Boolean(changed) };
 }
 
 function openSocket(url: string, handlers: LiveSocketHandlers): LiveSocketHandle {
@@ -103,10 +109,14 @@ function openSocket(url: string, handlers: LiveSocketHandlers): LiveSocketHandle
 
 /**
  * Starts live updates for `userId` in this tab: it shares its browser's socket, or holds it while it's the
- * visible tab that asked first. Returns the stop. Without Web Locks, BroadcastChannel or WebSocket it does
- * nothing, and pages refresh when people come back to them, as before.
+ * visible tab that asked first. `shownStamp` gives the workspace stamp of what's on screen, or null when that
+ * can't tell whether the page is up to date. Returns the stop. Without Web Locks, BroadcastChannel or WebSocket it
+ * does nothing, and pages refresh when people come back to them, as before.
+ *
+ * What changed while the page was loading (#777), before this tab could hear of it, comes too: the tab that holds
+ * the socket says when the newest hint came, and with no such tab the app says whether the stamp still holds.
  */
-export function startLiveUpdates(userId: string) {
+export function startLiveUpdates(userId: string, shownStamp: () => string | null) {
   if (typeof window === "undefined" || !navigator.locks || typeof BroadcastChannel === "undefined" || typeof WebSocket === "undefined") {
     return () => {};
   }
@@ -124,6 +134,8 @@ export function startLiveUpdates(userId: string) {
   let hiddenTimer: number | undefined;
   /** When the newest hint missed while hidden arrived, or 0. */
   let missedAt = 0;
+  /** When the newest hint for this browser arrived, as far as this tab knows, or 0. */
+  let newestAt = 0;
 
   const gatherer = createHintGatherer((batch) => {
     for (const listener of batchListeners) listener(batch);
@@ -132,20 +144,22 @@ export function startLiveUpdates(userId: string) {
   const post = (message: TabMessage) => channel.postMessage(message);
 
   function receive(hint: LiveHint) {
+    newestAt = Date.now();
     if (hint.from === liveTabId()) return;
     if (document.visibilityState !== "visible") {
-      missedAt = Date.now();
+      missedAt = newestAt;
       return;
     }
     // Ten minutes without anyone here: coming back refreshes the page anyway.
     if (isPageIdle()) return;
-    gatherer.add(hint, Date.now());
+    gatherer.add(hint, newestAt);
   }
 
-  /** Connected again after a gap: refresh as if come back to. */
-  function resync() {
-    if (document.visibilityState === "visible") gatherer.add({ kind: "change" }, Date.now());
-    else missedAt = Date.now();
+  /** A hint may have been missed, the newest at `at`, as after connecting again: refresh as if come back to. */
+  function resync(at = Date.now()) {
+    newestAt = at;
+    if (document.visibilityState === "visible") gatherer.add({ kind: "change" }, at);
+    else missedAt = at;
   }
 
   function showStatus(next: LiveStatus) {
@@ -158,7 +172,11 @@ export function startLiveUpdates(userId: string) {
       ...timers,
       now: () => Date.now(),
       random: Math.random,
-      getTicket,
+      async getTicket() {
+        const { ticket, changed } = await askForTicket(shownStamp());
+        if (changed && !stopped) resync();
+        return ticket;
+      },
       open: openSocket,
       onStatus(next) {
         showStatus(next);
@@ -237,8 +255,10 @@ export function startLiveUpdates(userId: string) {
       if (hint) receive(hint);
     } else if (message?.type === "status" && STATUSES.includes(message.status)) {
       if (!leader) showStatus(message.status);
+      // The newest hint came while this tab was loading, so its page may be from before that change.
+      if (message.newestAt && message.newestAt > Math.max(newestAt, performance.timeOrigin)) resync(message.newestAt);
     } else if (message?.type === "ask") {
-      if (leader) post({ type: "status", status: leader.connection.status() });
+      if (leader) post({ type: "status", status: leader.connection.status(), newestAt });
     } else if (message?.type === "resync") {
       resync();
     }

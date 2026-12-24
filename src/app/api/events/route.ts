@@ -1,19 +1,15 @@
-import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
-import { normalizeRecurrence } from "@/lib/recurrence";
 import { NextResponse } from "next/server";
 import { createEvent, parseEventCreateBody } from "@/lib/event-writes";
-import { projectAccessWhere } from "@/lib/project-access";
-import { visibleNoteWhere } from "@/lib/note-access";
 import { guestLimitResponse } from "@/lib/guest-limits";
+import { listEvents } from "@/lib/workspace-lists";
 import { runFollowUps } from "@/lib/writes";
 
-export async function GET() { /* unchanged */
+export async function GET() {
   try {
     const authUser = await requireApiUser();
     if (!authUser) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    const events = await prisma.event.findMany({ where: { deletedAt: null, OR: [{ userId: authUser.id }, { project: projectAccessWhere(authUser.id) }] }, orderBy: [{ startTime: "asc" }, { createdAt: "desc" }], include: { project: { select: { id: true, name: true, color: true } }, notes: { where: visibleNoteWhere(authUser.id), orderBy: { createdAt: "asc" }, select: { id: true, title: true } } } });
-    return NextResponse.json(events.map((event) => ({ ...event, recurrence: normalizeRecurrence(event.recurrence) })));
+    return NextResponse.json(await listEvents(authUser.id));
   } catch (error) {
     console.error("GET /api/events error:", error);
     return NextResponse.json({ error: "Failed to fetch events" }, { status: 500 });

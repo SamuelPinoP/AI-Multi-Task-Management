@@ -35,9 +35,13 @@ test("a session that ended says so, and logging in again comes back to the page"
   await logIn(page, email, password);
   await expect(page).toHaveURL(/\/today$/);
 
-  // A page that loads its data in the browser, which the app shell sends to log in.
   await endSession(context);
   await page.goto("/trash");
   await expect(page).toHaveURL(/\/login\?error=session-ended&next=%2Ftrash$/);
+  await expect(page.getByText(ENDED_LINE)).toBeVisible();
+
+  // One that doesn't ask who's there, such as an address with no page: the app shell sends them to log in.
+  await page.goto("/nowhere");
+  await expect(page).toHaveURL(/\/login\?error=session-ended&next=%2Fnowhere$/);
   await expect(page.getByText(ENDED_LINE)).toBeVisible();
 });

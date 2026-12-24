@@ -1,9 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
+import { Suspense } from "react";
 import "./globals.css";
 import { AiChatProvider } from "@/components/ai/ai-chat-provider";
 import { AppShell } from "@/components/app-shell";
+import { LastShell } from "@/components/last-shell";
+import { PageSkeleton } from "@/components/page-skeleton";
 import { ServiceWorkerRegistration } from "@/components/pwa";
 import { SessionWatch } from "@/components/session-watch";
 import { ThemeInitScript, ThemeProvider } from "@/components/theme-provider";
@@ -50,11 +54,8 @@ export const viewport: Viewport = {
   ],
 };
 
-export default async function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+/** The app around the page, for whoever is signed in. */
+async function drawApp(children: React.ReactNode) {
   const sessionUser = await getSessionUser();
   // An account whose email isn't confirmed yet only gets the "Check your email" page (#350).
   const awaitingEmailConfirmation = Boolean(sessionUser && mustConfirmEmail(sessionUser));
@@ -70,38 +71,59 @@ export default async function RootLayout({
   const sidebarProjectsOpen = parseSidebarProjects(cookieStore.get(SIDEBAR_PROJECTS_COOKIE)?.value);
 
   return (
+    <>
+      <TimeZoneCookie refresh={Boolean(sessionUser)} />
+      <ServiceWorkerRegistration signedIn={Boolean(currentUser)} />
+      {/* Every tab shares the session: one opened for someone else after logging out or in elsewhere says so (#611). */}
+      <SessionWatch user={sessionUser ? { id: sessionUser.id, isGuest: sessionUser.isGuest } : null} />
+      <ThemeProvider>
+        {/* Times render in the reader's zone, the same on the server and in the browser (#381). */}
+        <UserTimeZoneProvider timeZone={timeZone}>
+          {/* The AI chat (#308) sits above every page, so a conversation stays as people move around. Guests can't use it. */}
+          <AiChatProvider enabled={Boolean(currentUser && !currentUser.isGuest)} initialDock={aiDockFromStored(sessionUser?.aiDock)}>
+            <AppShell
+              currentUser={currentUser}
+              awaitingEmailConfirmation={awaitingEmailConfirmation}
+              initialNav={initialNav}
+              initialSidebarCollapsed={sidebarCollapsed}
+              initialSidebarWidth={sidebarWidth}
+              initialProjectsOpen={sidebarProjectsOpen}
+              googleSignIn={Boolean(currentUser?.isGuest) && isGoogleSignInEnabled()}
+              integrations={isMcpEnabled(process.env) || isMobileAppEnabled(process.env)}
+              liveUpdates={realtimeSettings(process.env) !== null}
+            >
+              <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+            </AppShell>
+          </AiChatProvider>
+        </UserTimeZoneProvider>
+        <Toaster />
+      </ThemeProvider>
+      {/* Anonymous visit counts (#428): production only, so previews, local servers and tests use none of
+          the free 50,000 events a month, and never for the app's admins. */}
+      {process.env.VERCEL_ENV === "production" && !currentUser?.isAppAdmin ? <WebAnalytics /> : null}
+    </>
+  );
+}
+
+export default async function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  let app: React.ReactNode = null;
+  try {
+    app = await drawApp(children);
+  } catch (error) {
+    // What Next.js throws for itself, such as that a page can't be drawn ahead of time, goes on to it.
+    unstable_rethrow(error);
+    console.error(error);
+  }
+
+  return (
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="h-full flex flex-col bg-canvas text-ink">
         <ThemeInitScript />
-        <TimeZoneCookie refresh={Boolean(sessionUser)} />
-        <ServiceWorkerRegistration signedIn={Boolean(currentUser)} />
-        {/* Every tab shares the session: one opened for someone else after logging out or in elsewhere says so (#611). */}
-        <SessionWatch user={sessionUser ? { id: sessionUser.id, isGuest: sessionUser.isGuest } : null} />
-        <ThemeProvider>
-          {/* Times render in the reader's zone, the same on the server and in the browser (#381). */}
-          <UserTimeZoneProvider timeZone={timeZone}>
-            {/* The AI chat (#308) sits above every page, so a conversation stays as people move around. Guests can't use it. */}
-            <AiChatProvider enabled={Boolean(currentUser && !currentUser.isGuest)} initialDock={aiDockFromStored(sessionUser?.aiDock)}>
-              <AppShell
-                currentUser={currentUser}
-                awaitingEmailConfirmation={awaitingEmailConfirmation}
-                initialNav={initialNav}
-                initialSidebarCollapsed={sidebarCollapsed}
-                initialSidebarWidth={sidebarWidth}
-                initialProjectsOpen={sidebarProjectsOpen}
-                googleSignIn={Boolean(currentUser?.isGuest) && isGoogleSignInEnabled()}
-                integrations={isMcpEnabled(process.env) || isMobileAppEnabled(process.env)}
-                liveUpdates={realtimeSettings(process.env) !== null}
-              >
-                {children}
-              </AppShell>
-            </AiChatProvider>
-          </UserTimeZoneProvider>
-          <Toaster />
-        </ThemeProvider>
-        {/* Anonymous visit counts (#428): production only, so previews, local servers and tests use none of
-            the free 50,000 events a month, and never for the app's admins. */}
-        {process.env.VERCEL_ENV === "production" && !currentUser?.isAppAdmin ? <WebAnalytics /> : null}
+        <LastShell>{app}</LastShell>
       </body>
     </html>
   );

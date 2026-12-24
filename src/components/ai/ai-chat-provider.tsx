@@ -54,7 +54,7 @@ type AiChatContextValue = {
   chats: AiChat[];
   /** The open chat, or null for a new one. */
   current: AiChat | null;
-  /** From GET /api/agent/status, then kept up to date by each answer; null until it arrives. */
+  /** From the AI page or GET /api/agent/status, then kept up to date by each answer; null until it arrives. */
   status: AgentStatus | null;
   /** An answer is arriving, or the open chat's messages are. */
   busy: boolean;
@@ -77,7 +77,9 @@ type AiChatContextValue = {
   openChat: (id: string) => void;
   /** Whether the stored chats have arrived. */
   listState: AiChatListState;
-  /** Reads the stored chats once (again after a failure); the lists of chats call it when they show. */
+  /** Takes in the stored chats and the status that the AI page brings along (#777), so neither has to be read. */
+  bring: (stored: ChatSummary[], status: AgentStatus) => void;
+  /** Reads the stored chats once (again after a failure); the AI bar's chat calls it when it opens. */
   loadChats: () => void;
   /** Opens the dialog that renames a stored chat. */
   renameChat: (id: string) => void;
@@ -427,6 +429,26 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
     [forget, putBack, showChat],
   );
 
+  const addStored = useCallback((stored: ChatSummary[]) => {
+    // Chats started here are already in the list, with their conversation.
+    setChats((list) => {
+      const known = new Set(list.flatMap((chat) => (chat.serverId ? [chat.serverId] : [])));
+      return newestFirst([...list, ...stored.filter((chat) => !known.has(chat.id)).map(fromSummary)]);
+    });
+    listLoad.current = "done";
+    setListState("ready");
+  }, []);
+
+  const bring = useCallback(
+    (stored: ChatSummary[], brought: AgentStatus) => {
+      addStored(stored);
+      // What an answer said since knows better.
+      setStatus((current) => current ?? brought);
+      statusLoad.current = "done";
+    },
+    [addStored],
+  );
+
   const loadChats = useCallback(() => {
     if (!enabled || listLoad.current !== "idle") return;
     listLoad.current = "loading";
@@ -436,20 +458,14 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
         const response = await fetch("/api/agent/chats", { cache: "no-store" });
         if (!response.ok) throw new Error(String(response.status));
         const { chats: stored } = (await response.json()) as { chats: ChatSummary[] };
-        // Chats started here are already in the list, with their conversation.
-        setChats((list) => {
-          const known = new Set(list.flatMap((chat) => (chat.serverId ? [chat.serverId] : [])));
-          return newestFirst([...list, ...stored.filter((chat) => !known.has(chat.id)).map(fromSummary)]);
-        });
-        listLoad.current = "done";
-        setListState("ready");
+        addStored(stored);
       } catch {
         // Offline, say: the list says so, and asks again the next time it shows.
         listLoad.current = "idle";
         setListState("error");
       }
     })();
-  }, [enabled]);
+  }, [addStored, enabled]);
 
   const renameChat = useCallback((id: string) => {
     setDialogError(null);
@@ -633,6 +649,7 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
       newChat,
       openChat,
       listState,
+      bring,
       loadChats,
       renameChat,
       deleteChat,
@@ -657,6 +674,7 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
       newChat,
       openChat,
       listState,
+      bring,
       loadChats,
       renameChat,
       deleteChat,

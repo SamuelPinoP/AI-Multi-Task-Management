@@ -889,7 +889,10 @@ The service worker, `public/sw.js`, is plain JavaScript, so Turbopack and
 webpack builds ship the same file. `src/components/pwa.tsx` registers it in
 production builds only. It keeps a copy of each page you open and of the data
 those pages load (tasks, notes, events, projects, goals), and offline it
-serves those copies with an "offline" notice. A list of tasks loads only the
+serves those copies with an "offline" notice. A switch between tabs loads no
+document, so the page hands the worker the lists it brought, which it saves as
+the API's answers (`src/lib/offline-copies.ts`, #777); offline, a saved page
+shows those when they're newer than its own. A list of tasks loads only the
 start of each description, or none of it (#768), so a search offline doesn't
 look through the rest. Saving, signing in, uploads and downloads of chat
 attachments always go to the network; files on notes and tasks open offline
@@ -1285,7 +1288,10 @@ Worker (`realtime/`), and the pages it reaches ask the app what changed.
   the open chat stops checking on a timer and checks on a hint. A hidden tab
   only notes that it missed something and refreshes when it's shown, and a
   request a tab makes carries its ID (`x-live-tab`), so its own change doesn't
-  refresh it again.
+  refresh it again. What changed while a page was loading, before its tab could
+  hear of it, shows too (#777): the tab with the socket says when the newest
+  hint came, and a tab that opens the socket itself sends its stamp along when
+  it asks for the token, and hears whether anything changed since.
 - **Guarding the free plan's 100,000 requests a day**, which everyone shares
   (`src/lib/live-updates-core.ts`): only someone who shares a project with
   another member, or has the Android app connected, connects (`hearsLive` in

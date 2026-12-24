@@ -17,7 +17,7 @@ import {
   Undo2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AiChatList, KEPT_CHATS_TEXT } from "@/components/ai/ai-chat-list";
 import { useAiChat, useAiDock } from "@/components/ai/ai-chat-provider";
 import { AiComposer, AiFooter } from "@/components/ai/ai-composer";
@@ -32,9 +32,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { keepToastsAbove } from "@/components/ui/toaster";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { AgentStatus } from "@/lib/ai/chat";
 import { allowanceLine } from "@/lib/ai/chat-client";
+import type { ChatSummary } from "@/lib/ai/chat-history-core";
 import type { AiDock } from "@/lib/ai/dock";
 import { cn } from "@/lib/cn";
+import { tabsChanged } from "@/lib/kept-pages";
 import { AI_CHAT_LIST_COLLAPSED_COOKIE, AI_CHAT_LIST_LIMITS, AI_CHAT_LIST_WIDTH_COOKIE, savePanelCookies, shownWidth, type PanelSize } from "@/lib/panel-resize";
 import { isAskAiShortcut } from "@/lib/shortcuts";
 import { useWideScreen } from "@/lib/use-wide-screen";
@@ -204,9 +207,19 @@ const railButtonClass =
  * and a draft full screen. The chat itself lives above the page (AiChatProvider in the root
  * layout), so a conversation stays while people look at the items it links to.
  */
-export function AiPage({ firstName, initialList }: { firstName: string; initialList: PanelSize }) {
+export function AiPage({
+  firstName,
+  initialList,
+  storedChats,
+  initialStatus,
+}: {
+  firstName: string;
+  initialList: PanelSize;
+  storedChats: ChatSummary[];
+  initialStatus: AgentStatus | null;
+}) {
   const chat = useAiChat();
-  const { enabled, chats, current, status, busy, opening, notice, announcement, listState, loadStatus, loadChats } = chat;
+  const { enabled, chats, current, status, busy, opening, notice, announcement, listState, bring } = chat;
   const [list, setList] = useState<PanelSize>(initialList);
   const [showList, setShowList] = useState(false);
   const [query, setQuery] = useState("");
@@ -218,10 +231,10 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
   // Whether the reader is at the end of the conversation, so new words keep it in view.
   const atEnd = useRef(true);
 
-  useEffect(() => {
-    loadStatus();
-    loadChats();
-  }, [loadStatus, loadChats]);
+  // Before the page is painted, so its first frame has them (#777).
+  useLayoutEffect(() => {
+    if (initialStatus) bring(storedChats, initialStatus);
+  }, [bring, storedChats, initialStatus]);
 
   // Ctrl J (Cmd J), which opens the AI bar's chat on other pages, puts the cursor in this page's box.
   useEffect(() => {
@@ -270,7 +283,9 @@ export function AiPage({ firstName, initialList }: { firstName: string; initialL
   // next visit starts the same way.
   function resizeList(next: PanelSize, done: boolean) {
     setList(next);
-    if (done) savePanelCookies(AI_CHAT_LIST_WIDTH_COOKIE, AI_CHAT_LIST_COLLAPSED_COOKIE, next);
+    if (!done) return;
+    savePanelCookies(AI_CHAT_LIST_WIDTH_COOKIE, AI_CHAT_LIST_COLLAPSED_COOKIE, next);
+    tabsChanged();
   }
 
   /** The rail's magnifier: the whole list again, with the cursor in its search. */

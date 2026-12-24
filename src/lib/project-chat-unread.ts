@@ -49,14 +49,18 @@ export async function chatNewSince(userId: string, projectId: string, { read }: 
   return previousRead ?? new Date(Date.now() - UNREAD_CHAT_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 }
 
-/** Marks these projects' chats as read up to now. Never moves a mark back. */
+/**
+ * Marks these projects' chats as read up to now. Never moves a mark back, and leaves it where it is while no message is
+ * newer: a mark that moves counts as a change, and opening a chat again would make every open tab out of date (#777).
+ */
 export async function markChatsRead(userId: string, projectIds: string[]) {
   if (projectIds.length === 0) return;
   await prisma.$executeRaw`
-    INSERT INTO "ProjectChatRead" ("userId", "projectId", "lastReadAt")
+    INSERT INTO "ProjectChatRead" AS r ("userId", "projectId", "lastReadAt")
     SELECT ${userId}, p."id", now() AT TIME ZONE 'utc'
     FROM "Project" p
     WHERE p."id" IN (${Prisma.join(projectIds)})
     ON CONFLICT ("userId", "projectId")
-    DO UPDATE SET "lastReadAt" = GREATEST("ProjectChatRead"."lastReadAt", EXCLUDED."lastReadAt")`;
+    DO UPDATE SET "lastReadAt" = GREATEST(r."lastReadAt", EXCLUDED."lastReadAt")
+    WHERE EXISTS (SELECT 1 FROM "ProjectComment" c WHERE c."projectId" = r."projectId" AND c."createdAt" > r."lastReadAt")`;
 }
