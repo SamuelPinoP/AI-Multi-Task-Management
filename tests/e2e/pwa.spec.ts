@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { expectHome, openAccountMenu, openSection, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, expectHome, openAccountMenu, openSection, signUpAndLogIn, uniqueName } from "./helpers";
 
 // SMART-10: the installable app and offline reading.
 
@@ -134,7 +134,7 @@ test.describe("offline reading", () => {
     // Logging out lands in a new guest workspace (#544), which saves the pages it opens, but nothing
     // the account saved is left: not its task, nor any page with its name.
     await openAccountMenu(page);
-    await page.getByRole("menuitem", { name: "Log out" }).click();
+    await accountMenuItem(page, "Log out").click();
     await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
     expect(await anySavedHolds(page, title)).toBe(false);
     expect(await anySavedHolds(page, account.name)).toBe(false);

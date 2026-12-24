@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogIn } from "../e2e/helpers";
+import { accountMenu, accountMenuChoice, continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogIn } from "../e2e/helpers";
 
 /*
  * Screenshots of the main pages, compared with reference images (TEST-05, #269).
@@ -27,10 +27,7 @@ function dateInputValue(daysFromToday: number) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-/**
- * A new account for the test. Its name is the same in every run: a phone's top bar sizes the profile
- * button to the name (#461), and a mask as wide as a random name changed size from run to run.
- */
+/** A new account for the test. Its name is the same in every run, for the pictures that show it. */
 function signUp(page: Page) {
   return signUpAndLogIn(page, "E2E visual", { name: "E2E visual" });
 }
@@ -91,13 +88,15 @@ async function addTeammate(page: Page, browser: Browser, baseURL: string | undef
 function changing(page: Page) {
   return [
     page.locator("time"),
-    // The profile button's avatar color differs per account (#404). includeHidden: an open menu
-    // hides the rest of the page, the button included, from role queries.
-    page.getByRole("button", { name: /Settings and theme$/, includeHidden: true }),
+    // The account button's avatar color differs per account, in the sidebar (#404) and in a phone's top bar
+    // (#779). includeHidden: an open menu hides the rest of the page, the button included, from role queries.
+    page.getByRole("button", { name: /^Account: |Settings and theme$/, includeHidden: true }),
     page.locator("#main-content .rounded-full[style*='background-color']"),
-    // An open profile menu starts with the account's name and email, which is random in every run
-    // (#458). The mask covers the label holding both (the email's parent), whose size doesn't change.
-    page.getByRole("menu").getByText(/@example\.test$/).locator(".."),
+    // An open account menu starts with the account's name and email, which is random in every run
+    // (#458). The mask covers what holds both (the email's parent), whose size doesn't change. A phone's
+    // sheet has the avatar beside them.
+    accountMenu(page).getByText(/@example\.test$/).locator(".."),
+    accountMenu(page).locator("[style*='background-color']"),
   ];
 }
 
@@ -158,9 +157,9 @@ test("Tasks with the Blue accent", async ({ page }) => {
   await page.goto("/tasks");
   await expect(page.getByRole("button", { name: "Plan the next sprint", exact: true })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  // On a phone the profile menu opens from the top bar (#461), beside the menu button.
+  // On a phone it's the account sheet (#779).
   await openAccountMenu(page);
-  await expect(page.getByRole("menuitemradio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
+  await expect(accountMenuChoice(page, "Blue")).toBeChecked();
   await expect(page).toHaveScreenshot("tasks-blue.png", { mask: changing(page) });
 });
 

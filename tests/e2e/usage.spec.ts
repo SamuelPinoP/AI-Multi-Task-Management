@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, openAccountMenu, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
+import { accountMenuItem, continueAsGuest, openAccountMenu, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
 
 // #286: the free-tier usage page opens only for the accounts in ADMIN_EMAILS (the e2e server lists
 // each worker's appAdminEmail()). Everyone else gets the same 404 as for a page that doesn't exist, and no menu item.
@@ -8,7 +8,7 @@ const USAGE_TITLE = "Free-tier usage";
 
 async function expectNotFound(page: Page) {
   await expect(page.getByText("This page could not be found.").filter({ visible: true })).toBeVisible();
-  // Not even hidden: the phone bar's title or a menu item would give the page away.
+  // Not even hidden: a menu item would give the page away.
   await expect(page.getByText(USAGE_TITLE)).toHaveCount(0);
 }
 
@@ -16,8 +16,8 @@ test("an account that isn't an admin gets a 404 and no menu item", async ({ page
   await signUpAndLogIn(page, "Not an admin");
 
   await openAccountMenu(page);
-  await expect(page.getByRole("menuitem", { name: "Account settings" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: USAGE_TITLE })).toHaveCount(0);
+  await expect(accountMenuItem(page, "Account settings")).toBeVisible();
+  await expect(accountMenuItem(page, USAGE_TITLE)).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   await page.goto("/usage");
@@ -43,7 +43,7 @@ test("an admin opens it from the profile menu and sees each limit", async ({ pag
   await signUpAsAppAdmin(page);
 
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: USAGE_TITLE }).click();
+  await accountMenuItem(page, USAGE_TITLE).click();
   await expect(page).toHaveURL(/\/usage$/);
   await expect(page.getByRole("heading", { level: 1, name: USAGE_TITLE }).filter({ visible: true })).toBeVisible();
 

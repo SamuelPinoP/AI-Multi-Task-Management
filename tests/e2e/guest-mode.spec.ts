@@ -1,6 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { confirmationLink, continueAsGuest, expectHome, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import {
+  accountMenu,
+  accountMenuItem,
+  confirmationLink,
+  continueAsGuest,
+  expectHome,
+  openAccountMenu,
+  queryDatabase,
+  sessionUserId,
+  signUpAndLogIn,
+  uniqueName,
+} from "./helpers";
 
 /*
  * Guest mode (#458): a guest workspace holds 5 tasks, 2 events, 3 notes and 1 project of its own,
@@ -129,22 +140,22 @@ test("guests can't invite people or link a calendar, and the AI asks them to sig
   await expect(dialog).toBeVisible();
 });
 
-test("leaving a guest workspace asks first, then starts a new one", async ({ page, context }) => {
+test("leaving a guest workspace asks first, then starts a new one", async ({ page, context, isMobile }) => {
   await continueAsGuest(page);
   const guest = await sessionUserId(context);
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
+  await accountMenuItem(page, "Leave guest workspace").click();
   const confirm = page.getByRole("dialog", { name: "Leave the guest workspace?" });
   await expect(confirm).toContainText("you can't come back to it");
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toHaveCount(0);
-  // Still in the workspace (on a phone, back in the menu it was opened from).
-  await expect(page.getByRole("region", { name: "Guest workspace" })).toBeVisible();
+  // Still in the workspace (on a phone, back in the account sheet, which asked).
+  await expect(isMobile ? accountMenu(page) : page.getByRole("region", { name: "Guest workspace" })).toBeVisible();
   await page.goto("/");
   await expectHome(page);
 
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
+  await accountMenuItem(page, "Leave guest workspace").click();
   await page.getByRole("dialog", { name: "Leave the guest workspace?" }).getByRole("button", { name: "Leave" }).click();
   // Like any signed-out visitor (#544): a new guest workspace on Home, with its sample content, not the
   // log-in page. The one left behind can't be opened again.

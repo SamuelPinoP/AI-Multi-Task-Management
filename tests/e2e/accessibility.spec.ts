@@ -3,7 +3,18 @@ import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { ACCENTS } from "../../src/lib/accent";
 import { PRIORITIES, priorityLabels } from "../../src/lib/priority";
-import { continueAsGuest, holdGuestStart, openAccountMenu, plusTab, refuseGuestStart, signUpAndLogIn, signUpAsAppAdmin, uniqueName } from "./helpers";
+import {
+  accountMenu,
+  accountMenuItem,
+  continueAsGuest,
+  holdGuestStart,
+  openAccountMenu,
+  plusTab,
+  refuseGuestStart,
+  signUpAndLogIn,
+  signUpAsAppAdmin,
+  uniqueName,
+} from "./helpers";
 
 // TEST-04 (#140) and DES-06 (#134): every page passes axe's WCAG 2.1 A and AA rules.
 const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -309,7 +320,7 @@ test("every accent palette has no WCAG A/AA violations", async ({ page, isMobile
 });
 
 // Send feedback (#430) is for accounts only, so an account opens it, empty and then with an error showing.
-test("the Send feedback dialog has no WCAG A/AA violations", async ({ page }) => {
+test("the account menu and the Send feedback dialog have no WCAG A/AA violations", async ({ page, isMobile }) => {
   await signUpAndLogIn(page, "A11y feedback");
   const found: string[] = [];
   for (const theme of ["light", "dark"]) {
@@ -317,7 +328,10 @@ test("the Send feedback dialog has no WCAG A/AA violations", async ({ page }) =>
     await page.goto("/");
     await page.waitForLoadState("networkidle");
     await openAccountMenu(page);
-    await page.getByRole("menuitem", { name: "Send feedback" }).click();
+    await expect(accountMenu(page)).toBeVisible();
+    // On a phone it's a sheet (#779), and with the page behind a sheet hidden, axe looks at that alone.
+    found.push(...(await violations(page, `account menu (${theme})`, isMobile ? undefined : '[role="menu"]')));
+    await accountMenuItem(page, "Send feedback").click();
     const dialog = page.getByRole("dialog", { name: "Send feedback" });
     await expect(dialog).toBeVisible();
     found.push(...(await violations(page, `Send feedback dialog (${theme})`)));
