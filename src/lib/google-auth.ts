@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
+import { ACCOUNT_IDENTITY, type AccountIdentity } from "@/lib/account-name";
 import { isPublicSignupEnabled } from "@/lib/auth";
 import {
   checkIdToken,
@@ -103,25 +104,30 @@ const linkedAccount = (sub: string) => ({ provider_providerAccountId: { provider
  * The AI Multi account a verified Google identity logs in as: found by the
  * Google account's id, linked by address when Google vouches for it, or made
  * now. `clientIp` limits how many accounts one network makes, as sign-up does.
+ * `account` is who that account is on AI Multi (#760), whose address and name
+ * may not be the Google account's.
  */
 export async function accountForGoogleIdentity(
   identity: GoogleIdentity,
   clientIp: string | null,
   /** The guest workspace this browser is in, which a new account keeps (#459). */
   guestId: string | null = null,
-): Promise<{ userId: string; created: boolean } | { error: GoogleSignInError } | { retryAfterSeconds: number }> {
+): Promise<{ userId: string; created: boolean; account: AccountIdentity } | { error: GoogleSignInError } | { retryAfterSeconds: number }> {
   const [linked, existingUser] = await Promise.all([
     prisma.oAuthAccount.findUnique({ where: linkedAccount(identity.sub), select: { id: true, userId: true, email: true } }),
-    prisma.user.findUnique({ where: { email: identity.email }, select: { id: true, emailVerifiedAt: true } }),
+    prisma.user.findUnique({ where: { email: identity.email }, select: { id: true, emailVerifiedAt: true, ...ACCOUNT_IDENTITY } }),
   ]);
   const plan = planGoogleSignIn({ linkedUserId: linked?.userId ?? null, existingUser, identity, signupEnabled: isPublicSignupEnabled() });
+  // Read already, unless the account's address isn't Google's any more.
+  const accountOf = async (userId: string): Promise<AccountIdentity> =>
+    existingUser?.id === userId ? existingUser : prisma.user.findUniqueOrThrow({ where: { id: userId }, select: ACCOUNT_IDENTITY });
 
   switch (plan.action) {
     case "sign-in":
       if (linked && linked.email !== identity.email) {
         await prisma.oAuthAccount.update({ where: { id: linked.id }, data: { email: identity.email } });
       }
-      return { userId: plan.userId, created: false };
+      return { userId: plan.userId, created: false, account: await accountOf(plan.userId) };
 
     case "link": {
       const now = new Date();
@@ -139,7 +145,7 @@ export async function accountForGoogleIdentity(
             ]
           : []),
       ]);
-      return { userId: plan.userId, created: false };
+      return { userId: plan.userId, created: false, account: await accountOf(plan.userId) };
     }
 
     case "create": {
@@ -154,7 +160,7 @@ export async function accountForGoogleIdentity(
         };
         // A guest who continues with Google keeps the guest workspace (#459).
         const user = (guestId ? await upgradeGuest(guestId, details) : null) ?? (await prisma.user.create({ data: details, select: { id: true } }));
-        return { userId: user.id, created: true };
+        return { userId: user.id, created: true, account: { email: details.email, name: details.name, username: null } };
       } catch (error) {
         // The same sign-in finished in another tab a moment ago, or the address was just taken.
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { error: "google-failed" };

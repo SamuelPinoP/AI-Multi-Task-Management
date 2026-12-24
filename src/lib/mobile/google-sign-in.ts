@@ -13,6 +13,7 @@
 //    links or creates the account as web sign-in does (planGoogleSignIn) and answers as the token
 //    endpoint does, in the grant the consent page would join. Refreshing is the token endpoint's job.
 import type { PrismaClient } from "@prisma/client";
+import type { AccountIdentity } from "@/lib/account-name";
 import { checkIdToken, randomUrlSafe, type GoogleIdentity, type GoogleSignInError } from "@/lib/google-auth-core";
 import type { IdTokenSignature } from "@/lib/google-id-token";
 import { mcpTokenSecret } from "@/lib/mcp/access-token";
@@ -59,7 +60,7 @@ export function prismaNonceStore(db: Pick<PrismaClient, "googleSignInNonce">): N
 export type GoogleAccountFinder = (
   identity: GoogleIdentity,
   request: { ip: string | null },
-) => Promise<{ userId: string; created: boolean } | { error: GoogleSignInError } | { retryAfterSeconds: number }>;
+) => Promise<{ userId: string; created: boolean; account: AccountIdentity } | { error: GoogleSignInError } | { retryAfterSeconds: number }>;
 
 export type MobileGoogleSignInDeps = {
   env: Env;
@@ -173,6 +174,7 @@ export function createMobileGoogleSignIn(deps: MobileGoogleSignInDeps) {
         at,
         codeHash: null,
         userId: account.userId,
+        account: account.account,
         clientId: client.id,
         // As the consent page names the app and its address (oauth-server.ts, prepareConsent).
         clientName: MOBILE_APP_NAME,

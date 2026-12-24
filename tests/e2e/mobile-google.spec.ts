@@ -10,7 +10,7 @@ import { queryDatabase, sessionUserId, signUpAndLogIn } from "./helpers";
 
 const PHONE_REDIRECT = `${MOBILE_APP_IDS[0]}:/oauth2redirect`;
 
-type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string };
+type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string; email: string; name: string };
 
 const gmailAccount = () => {
   const id = randomUUID().slice(0, 8);
@@ -54,6 +54,9 @@ async function refusal(response: Awaited<ReturnType<typeof signIn>>) {
   return ((await response.json()) as { error: string }).error;
 }
 
+const refreshWith = (request: APIRequestContext, clientId: string, refreshToken: string) =>
+  request.post("/api/oauth/token", { form: { grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken } });
+
 async function userFor(email: string) {
   const { rows } = await queryDatabase<{ id: string; passwordHash: string | null; emailVerifiedAt: Date | null }>(
     `SELECT id, "passwordHash", "emailVerifiedAt" FROM "User" WHERE email = $1`,
@@ -87,7 +90,8 @@ test("a new person signs in with Google in the app, with no browser and no Allow
   const response = await signIn(request, clientId, await idToken(request, { ...account, nonce: await newNonce(request) }));
   expect(response.status(), await response.text()).toBe(200);
   const tokens = (await response.json()) as Tokens;
-  expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "read write offline_access" });
+  // With them, who is signed in (#760).
+  expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "read write offline_access", email: account.email, name: account.name });
 
   // Made as web sign-in makes it: confirmed by Google, no password, linked by Google's id, with the app's grant.
   const user = await userFor(account.email);
@@ -106,9 +110,11 @@ test("a new person signs in with Google in the app, with no browser and no Allow
     data: { account: user.id, cursor: null, changes: [] },
   });
   expect(sync.status(), await sync.text()).toBe(200);
-  const refreshed = await request.post("/api/oauth/token", { form: { grant_type: "refresh_token", client_id: clientId, refresh_token: tokens.refresh_token } });
+  // A new name reaches the phone with its next refresh.
+  await queryDatabase(`UPDATE "User" SET name = 'Ana Ruiz' WHERE id = $1`, [user.id]);
+  const refreshed = await refreshWith(request, clientId, tokens.refresh_token);
   expect(refreshed.status(), await refreshed.text()).toBe(200);
-  expect(((await refreshed.json()) as Tokens).scope).toBe("read write offline_access");
+  expect(await refreshed.json()).toMatchObject({ scope: "read write offline_access", email: account.email, name: "Ana Ruiz" });
 });
 
 test("someone with an account signs in to it, and Connected apps lists the phone", async ({ page, request }) => {
@@ -122,6 +128,13 @@ test("someone with an account signs in to it, and Connected apps lists the phone
   expect(await grantsOf(userId)).toEqual([{ clientId, clientName: MOBILE_APP_NAME, scopes: ["read", "write"] }]);
   // Google vouches for Gmail addresses, so the account is linked; its password still works.
   expect((await userFor(account.email)).passwordHash).not.toBeNull();
+
+  // Someone who changed their address on AI Multi still signs in with the same Google account, and the app hears AI Multi's (#760).
+  const newAddress = `e2e-moved-${randomUUID().slice(0, 8)}@example.test`;
+  await queryDatabase(`UPDATE "User" SET email = $1 WHERE id = $2`, [newAddress, userId]);
+  const again = await signIn(request, clientId, await idToken(request, { ...account, name: "Another name", nonce: await newNonce(request) }));
+  expect(again.status(), await again.text()).toBe(200);
+  expect(await again.json()).toMatchObject({ email: newAddress, name: account.name });
 
   await page.goto("/integrations");
   const row = page.getByRole("region", { name: "Connected apps" }).getByRole("listitem").filter({ hasText: MOBILE_APP_NAME });

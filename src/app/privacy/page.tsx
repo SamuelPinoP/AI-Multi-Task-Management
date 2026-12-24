@@ -46,8 +46,9 @@ export default function PrivacyPage() {
           </li>
           <li>
             If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
-            your phone, with the files attached to them, the names of the people in your projects and the project chats you
-            open there. If you allow that, it changes them and sends your messages. You can disconnect it at any time.
+            your phone, with the files attached to them, the names of the people in your projects, the project chats you
+            open there, and your own name and email address. If you allow that, it changes your work and sends your
+            messages. You can disconnect it at any time.
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
@@ -469,7 +470,8 @@ export default function PrivacyPage() {
             including those in projects you share with other people and those in the Trash, the files attached to tasks and
             notes (with a version of the app that keeps files), the names of the people in those projects, and whom each
             task is assigned to. With a version of the app that has chats, also the project chats you open there: their
-            messages, who wrote them, and the files you open. It never gets your password or anyone&apos;s email address.
+            messages, who wrote them, and the files you open. It also keeps your own name and email address, to show who is
+            signed in. It never gets your password or anyone else&apos;s email address.
           </li>
           <li>
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
