@@ -15,6 +15,7 @@ import {
   Map as MapIcon,
   MessageSquareText,
   MessagesSquare,
+  Monitor,
   Moon,
   NotebookPen,
   PanelLeftClose,
@@ -732,6 +733,11 @@ function AccountMenu({
         ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Theme</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => setTheme("system")} aria-checked={theme === "system"} role="menuitemradio">
+          <Monitor />
+          System
+          {theme === "system" ? <span className="ml-auto text-xs text-accent">On</span> : null}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setTheme("light")} aria-checked={theme === "light"} role="menuitemradio">
           <Sun />
           Light
