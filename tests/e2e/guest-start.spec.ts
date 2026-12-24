@@ -1,8 +1,9 @@
 import { expect, test, type APIRequestContext, type APIResponse } from "@playwright/test";
 import {
-  accountMenuButton,
+  accountMenuItem,
   endSession,
   expectHome,
+  expectSignedInAs,
   holdGuestStart,
   isServerAction,
   openAccountMenu,
@@ -78,7 +79,7 @@ test("logging out lands in a guest workspace like every visitor, and Log in open
   const account = await signUpAndLogIn(page, "Returning");
   const accountId = await sessionUserId(context);
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await accountMenuItem(page, "Log out").click();
 
   // Like every visitor (#544): Home in a new guest workspace, not the log-in page, with no form open.
   await expectHome(page);
@@ -99,7 +100,7 @@ test("logging out lands in a guest workspace like every visitor, and Log in open
   await dialog.getByLabel("Email or username").fill(account.username);
   await dialog.getByLabel("Password").fill(account.password);
   await dialog.getByRole("button", { name: "Log in", exact: true }).click();
-  await expect(accountMenuButton(page)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectSignedInAs(page, account.name);
   await expectHome(page);
   await expect(page.getByRole("region", { name: "Guest workspace" })).toHaveCount(0);
 

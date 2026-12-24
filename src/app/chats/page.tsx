@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { ChatsHub, type SelectedChat } from "@/components/chats/chats-hub";
 import { requirePageUser } from "@/lib/auth";
 import { CHATS_LIST_COMPACT_COOKIE, CHATS_LIST_WIDTH_COOKIE, sortDirectChats } from "@/lib/chats";
@@ -28,6 +29,8 @@ export default async function ChatsPage({ searchParams }: ChatsPageProps) {
     const chat = await openDirectChat(person, user);
     if (chat) selected = { kind: "person", chat };
   }
+  // A chat that isn't theirs, or any more: the list, at its own address. The app's bar goes by the address (isOpenChat).
+  if ((project || person) && !selected) redirect("/chats");
   const [chats, teammates, cookieStore] = await Promise.all([getChatSummaries(user), getTeammates(user.id), cookies()]);
   const directs = sortDirectChats(await getDirectChatSummaries(user, teammates));
   // Read here so the first paint already has the list at its width, or as photos, without a jump (#416).

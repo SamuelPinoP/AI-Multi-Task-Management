@@ -38,7 +38,7 @@ test("the sign-in fields use 16px text on phones and 14px on wider screens", asy
 test("the command palette's search field uses 16px text on phones and 14px on wider screens", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   if (isMobile) {
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Search" }).click();
   } else {
     await openSearchWithShortcut(page);
   }

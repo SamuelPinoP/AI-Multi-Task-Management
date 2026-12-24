@@ -21,8 +21,6 @@ import {
   PanelLeftOpen,
   Plug,
   Plus,
-  Search,
-  Settings,
   SquareCheckBig,
   SquareKanban,
   Sun,
@@ -33,27 +31,29 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AccentMenuItems } from "@/components/accent-menu";
+import { AccountButton, shellUserName, type ShellUser } from "@/components/account-button";
+import { AccountSheet } from "@/components/account-sheet";
 import { useAiDock } from "@/components/ai/ai-chat-provider";
 import { AiDock } from "@/components/ai/ai-dock";
 import { AiFocus } from "@/components/ai/ai-focus";
 import { AiSpark } from "@/components/ai/ai-spark";
 import { LogoMark } from "@/components/brand/logo-mark";
 import { CommandPalette } from "@/components/command-palette";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { GuestProfileCard, GuestProfileChip, GuestProfileRail } from "@/components/guest/guest-profile";
+import { GuestProfileCard, GuestProfileRail } from "@/components/guest/guest-profile";
 import { GuestAuthDialog, type GuestAuthView } from "@/components/guest/guest-auth-dialog";
-import { MobileMenuButton, MobileMenuContext, type MobileMenu } from "@/components/mobile-menu";
+import { useLogOut } from "@/components/log-out";
 import { NewTaskDialog } from "@/components/new-task-dialog";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { ProjectSheet, type ProjectInput } from "@/components/projects/project-sheet";
-import { clearOfflineData, OfflineBanner, promptInstall, useInstallPrompt } from "@/components/pwa";
+import { OfflineBanner, promptInstall, useInstallPrompt } from "@/components/pwa";
 import { SessionChangedBanner } from "@/components/session-watch";
 import { FeedbackDialog } from "@/components/feedback-dialog";
 import { ShortcutsDialog } from "@/components/shortcuts-dialog";
 import { TextSizeMenuItems } from "@/components/text-size-menu";
 import { ThemeToggle, useTheme } from "@/components/theme-provider";
+import { TopBar } from "@/components/top-bar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -63,27 +63,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { uiPrimaryButtonClass } from "@/components/ui";
 import { IntentLink } from "@/components/ui/intent-link";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
-import { isFullHeightPage, isNavItemActive, pageTitleFor, type NavMatch } from "@/lib/app-nav";
-import { dropAccountFiles, lostOnLogOut, useFilesOnEveryPage } from "@/lib/attachments/on-every-page";
+import { isFullHeightPage, isNavItemActive, type NavMatch } from "@/lib/app-nav";
+import { useFilesOnEveryPage } from "@/lib/attachments/on-every-page";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
 import { LEGAL_LINK_PREFETCH, PRIVACY_PATH, TERMS_PATH } from "@/lib/legal";
 import { onLiveHints, startLiveUpdates } from "@/lib/live-updates";
 import { pageShowsChats } from "@/lib/live-updates-core";
-import { dropAccountDrafts } from "@/lib/local-drafts";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { calendarNavItem } from "@/lib/calendar-view";
 import { formatUnreadCount } from "@/lib/chats";
 import { savePanelCookies, shownWidth, SIDEBAR_LIMITS, type PanelSize } from "@/lib/panel-resize";
-import { avatarColor, projectColor } from "@/lib/project-color";
+import { projectColor } from "@/lib/project-color";
 import {
   SIDEBAR_COLLAPSED_COOKIE,
   SIDEBAR_PROJECTS_COOKIE,
@@ -105,20 +103,10 @@ import {
   OPEN_NEW_TASK_EVENT,
   OPEN_SEARCH_EVENT,
   openGuestSignup,
-  openSearch,
   WORKSPACE_CHANGED_EVENT,
   type NewTaskDraft,
 } from "@/lib/workspace-events";
 import type { WorkspaceNav, WorkspaceNavAnswer, WorkspaceNavProject } from "@/lib/workspace-nav";
-
-type ShellUser = {
-  id: string;
-  name: string | null;
-  email: string;
-  isGuest: boolean;
-  /** Listed in ADMIN_EMAILS, so owner-only pages such as Free-tier usage open (#286). Decided on the server. */
-  isAppAdmin: boolean;
-} | null;
 
 type NavItem = NavMatch & {
   label: string;
@@ -130,15 +118,6 @@ type NavItem = NavMatch & {
 
 // The consent page for AI apps (#477) has the bare header too, signed in or not: it stands between the app and the account.
 const publicPaths = new Set(["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email", "/privacy", "/terms", "/oauth/authorize"]);
-
-function firstName(user: NonNullable<ShellUser>) {
-  if (user.isGuest) return "Guest";
-  return (user.name || user.email).trim().split(/[\s@]/)[0] || "You";
-}
-
-function initial(user: NonNullable<ShellUser>) {
-  return firstName(user).charAt(0).toUpperCase();
-}
 
 /** One Calendar item for the agenda and the month (DES-13): it opens the view used last and is active on both. */
 function useCalendarItem(): NavItem {
@@ -455,12 +434,11 @@ function Sidebar({
   onToggleProject,
   onNewTask,
   onNewProject,
-  onShowShortcuts,
-  onSendFeedback,
   onNavigate,
+  account,
   integrations,
 }: {
-  user: NonNullable<ShellUser>;
+  user: ShellUser;
   nav: WorkspaceNav;
   pathname: string;
   collapsed: boolean;
@@ -469,9 +447,9 @@ function Sidebar({
   onToggleProject: (projectId: string, open: boolean) => void;
   onNewTask: () => void;
   onNewProject: () => void;
-  onShowShortcuts: () => void;
-  onSendFeedback: () => void;
   onNavigate?: () => void;
+  /** "Settings and theme" at the bottom: the account menu on a computer, and in the phone's menu what opens the account sheet (#779). */
+  account: ReactNode;
   integrations: boolean;
 }) {
   // Tasks sits with Home and Chats, and My day under Notes (#519).
@@ -504,17 +482,7 @@ function Sidebar({
   const linkProps = { pathname, collapsed, onNavigate };
   const aiActive = pathname === "/ai";
   const trash = nav.trashItems ? <TrashButton count={nav.trashItems} active={pathname === "/trash"} onNavigate={onNavigate} /> : null;
-  const guestProfile =
-    user.isGuest && nav.guest
-      ? {
-          userId: user.id,
-          usage: nav.guest,
-          trash,
-          settings: (
-            <AccountMenu user={user} collapsed={false} variant="gear" onShowShortcuts={onShowShortcuts} onSendFeedback={onSendFeedback} onNavigate={onNavigate} />
-          ),
-        }
-      : null;
+  const guestProfile = user.isGuest && nav.guest ? { userId: user.id, usage: nav.guest, trash, settings: account } : null;
 
   return (
     <div className="flex h-full flex-col">
@@ -676,7 +644,7 @@ function Sidebar({
             collapsed ? "flex-col items-center gap-1 px-0" : "items-center px-2",
           )}
         >
-          <AccountMenu user={user} collapsed={collapsed} onShowShortcuts={onShowShortcuts} onSendFeedback={onSendFeedback} onNavigate={onNavigate} />
+          {account}
           <NotificationsMenu pendingInvitations={nav.pendingInvitations} unreadNotifications={nav.unreadNotifications} onNavigate={onNavigate} />
           {trash}
         </div>
@@ -688,385 +656,128 @@ function Sidebar({
 const legalItemClass = "text-xs text-muted data-[highlighted]:text-ink";
 
 /**
- * The profile menu, opened from the sidebar's bottom bar (#404): account
- * settings, theme, accent color, text size, shortcuts, log out and the legal documents.
- * The visible words are the button's name; collapsed, they stay for screen readers.
- * In a guest's profile (#458) a gear opens it, and leaving the workspace asks first.
+ * The profile menu, opened from the sidebar's bottom bar (#404) or a guest's profile (#458):
+ * account settings, theme, accent color, text size, shortcuts, log out and the legal documents.
+ * Phones and tablets have the same as a sheet, AccountSheet (#779): what one gets, the other gets.
  */
 function AccountMenu({
   user,
   collapsed,
-  variant = "row",
-  folded = false,
   onShowShortcuts,
   onSendFeedback,
-  onNavigate,
+  onLogOut,
 }: {
-  user: NonNullable<ShellUser>;
+  user: ShellUser;
   collapsed: boolean;
-  /** `chip`: the phone top bar's picture and name beside the menu button (#461, design A). */
-  variant?: "row" | "gear" | "chip";
-  /** The chip's name folds into the picture while the page's name is in the bar. */
-  folded?: boolean;
   onShowShortcuts: () => void;
   onSendFeedback: () => void;
-  onNavigate?: () => void;
+  onLogOut: () => void;
 }) {
   const { theme, setTheme } = useTheme();
-  const logoutForm = useRef<HTMLFormElement>(null);
   const installPrompt = useInstallPrompt();
-  const [leaving, setLeaving] = useState(false);
-  /** The attached files that logging out would delete for good (#743), as words. */
-  const [lost, setLost] = useState<string | null>(null);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const displayName = user.isGuest ? "Guest" : user.name || user.email;
-  const logOut = async () => {
-    // Saved offline copies, attached files, and text this account typed and didn't save (#619), go before the session does.
-    setLoggingOut(true);
-    dropAccountDrafts();
-    await Promise.allSettled([clearOfflineData(), dropAccountFiles()]);
-    logoutForm.current?.requestSubmit();
-  };
-  const askToLogOut = async () => {
-    const warning = await lostOnLogOut();
-    if (warning) setLost(warning);
-    else await logOut();
-  };
-
-  const trigger = variant === "gear" ? (
-    <DropdownMenuTrigger
-      aria-label="Settings and theme"
-      className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover max-lg:h-11 max-lg:w-11"
-    >
-      <Settings aria-hidden="true" className="h-4 w-4" />
-    </DropdownMenuTrigger>
-  ) : variant === "chip" ? (
-    <DropdownMenuTrigger
-      className={cn(
-        "flex h-10 min-w-0 shrink-0 items-center gap-2 rounded-[0.625rem] pl-1 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover",
-        folded ? "pr-1" : "pr-2.5",
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-2xs font-bold text-white"
-        style={{ backgroundColor: avatarColor(user.id) }}
-      >
-        {initial(user)}
-      </span>
-      {/* Folded, the name stays for screen readers: the button keeps its name. */}
-      <span
-        className={cn(
-          "truncate text-[0.8125rem] font-semibold text-ink transition-[max-width,opacity] duration-200 motion-reduce:transition-none",
-          folded ? "max-w-0 opacity-0" : "max-w-40 opacity-100",
-        )}
-      >
-        {displayName}
-      </span>
-      <span className="sr-only"> Settings and theme</span>
-    </DropdownMenuTrigger>
-  ) : (
-    <DropdownMenuTrigger
-      className={cn(
-        "flex min-w-0 items-center gap-2 rounded-lg text-left outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover",
-        collapsed ? "p-1" : "flex-1 p-1",
-      )}
-    >
-      {/* The same color as the person's avatar in Chats and members lists, dark enough for white text.
-          On the rail it's a little smaller, like the logo (#415). */}
-      <span
-        aria-hidden="true"
-        className={cn("grid shrink-0 place-items-center rounded-full font-bold text-white", collapsed ? "h-7 w-7 text-2xs" : "h-8 w-8 text-xs")}
-        style={{ backgroundColor: avatarColor(user.id) }}
-      >
-        {initial(user)}
-      </span>
-      <span className={collapsed ? "sr-only" : "grid min-w-0"}>
-        <span className="truncate text-sm font-semibold text-ink">{displayName}</span>{" "}
-        <span className="truncate text-2xs text-muted">Settings and theme</span>
-      </span>
-    </DropdownMenuTrigger>
-  );
 
   return (
-    <>
-      <form ref={logoutForm} action="/api/auth/logout" method="post" className="hidden" />
-      <DropdownMenu>
-        {variant === "gear" ? (
-          <Tooltip content="Settings and theme">{trigger}</Tooltip>
-        ) : collapsed ? (
-          <Tooltip
-            content={
-              <>
-                {displayName} <TooltipDetail>Settings and theme</TooltipDetail>
-              </>
-            }
-          >
-            {trigger}
-          </Tooltip>
-        ) : (
-          trigger
-        )}
-        {/* A long menu: on a short window at a large text size it scrolls rather than running off the screen. */}
-        <DropdownMenuContent
-          side={variant === "chip" ? "bottom" : "top"}
-          align="start"
-          className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto"
-        >
-          <DropdownMenuLabel className="text-ink">
-            <span className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold">{user.isGuest ? "Guest workspace" : user.name || user.email}</span>
-              {user.isGuest ? <span className="rounded-full bg-warning-soft px-2 py-0.5 text-2xs font-semibold text-warning">Guest</span> : null}
-            </span>
-            {user.isGuest ? (
-              <span className="mt-0.5 block text-xs font-normal text-muted">Saved on this browser for 30 days after your last visit.</span>
-            ) : (
-              <span className="mt-0.5 block truncate text-xs font-normal text-muted">{user.email}</span>
-            )}
-          </DropdownMenuLabel>
-          {user.isGuest ? null : (
-            <>
-              <DropdownMenuItem asChild>
-                <Link href="/account" onClick={onNavigate}>
-                  <CircleUserRound />
-                  Account settings
-                </Link>
-              </DropdownMenuItem>
-              {/* Send feedback (#430), design A: right under Account settings. Guests can't send. */}
-              <DropdownMenuItem onSelect={onSendFeedback}>
-                <MessageSquareText />
-                Send feedback
-              </DropdownMenuItem>
-            </>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <AccountButton user={user} collapsed={collapsed} />
+      </DropdownMenuTrigger>
+      {/* A long menu: on a short window at a large text size it scrolls rather than running off the screen. */}
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto"
+      >
+        <DropdownMenuLabel className="text-ink">
+          <span className="flex items-center gap-2">
+            <span className="truncate text-sm font-semibold">{user.isGuest ? "Guest workspace" : shellUserName(user)}</span>
+            {user.isGuest ? <span className="rounded-full bg-warning-soft px-2 py-0.5 text-2xs font-semibold text-warning">Guest</span> : null}
+          </span>
+          {user.isGuest ? (
+            <span className="mt-0.5 block text-xs font-normal text-muted">Saved on this browser for 30 days after your last visit.</span>
+          ) : (
+            <span className="mt-0.5 block truncate text-xs font-normal text-muted">{user.email}</span>
           )}
-          {/* Only for the accounts in ADMIN_EMAILS; for everyone else the pages are a 404 (#286). */}
-          {user.isAppAdmin ? (
-            <>
-              <DropdownMenuItem asChild>
-                <Link href="/usage" onClick={onNavigate}>
-                  <Gauge />
-                  Free-tier usage
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/users" onClick={onNavigate}>
-                  <UsersRound />
-                  Users
-                </Link>
-              </DropdownMenuItem>
-            </>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={() => setTheme("light")} aria-checked={theme === "light"} role="menuitemradio">
-            <Sun />
-            Light
-            {theme === "light" ? <span className="ml-auto text-xs text-accent">On</span> : null}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setTheme("dark")} aria-checked={theme === "dark"} role="menuitemradio">
-            <Moon />
-            Dark
-            {theme === "dark" ? <span className="ml-auto text-xs text-accent">On</span> : null}
-          </DropdownMenuItem>
-          <AccentMenuItems />
-          <TextSizeMenuItems />
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={onShowShortcuts}>
-            <Keyboard />
-            Keyboard shortcuts
-            <span className="ml-auto text-xs text-muted">?</span>
-          </DropdownMenuItem>
-          {installPrompt ? (
-            <DropdownMenuItem onSelect={() => void promptInstall(installPrompt)}>
-              <Download />
-              Install app
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuSeparator />
-          {/* A guest workspace has no password, so leaving it is for good (#458): it asks first. */}
-          <DropdownMenuItem onSelect={() => (user.isGuest ? setLeaving(true) : void askToLogOut())}>
-            <LogOut />
-            {user.isGuest ? "Leave guest workspace" : "Log out"}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {/* The legal documents (#545), on every page and for guests too, who have no Account settings.
-              Small and last, like the links at the foot of a page: Home has none. */}
-          <DropdownMenuGroup aria-label="Legal" className="flex flex-wrap">
-            <DropdownMenuItem asChild className={legalItemClass}>
-              <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH} onClick={onNavigate}>
-                Privacy Policy
-              </Link>
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild className={legalItemClass}>
-              <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH} onClick={onNavigate}>
-                Terms of Service
-              </Link>
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {user.isGuest ? (
-        <ConfirmDialog
-          open={leaving}
-          kind="confirm"
-          title="Leave the guest workspace?"
-          message="A guest workspace has no password, so you can't come back to it after you leave. Sign up free first to keep your work."
-          confirmLabel="Leave"
-          loading={loggingOut}
-          onConfirm={() => void logOut()}
-          onCancel={() => setLeaving(false)}
-        />
-      ) : (
-        <ConfirmDialog
-          open={Boolean(lost)}
-          kind="confirm"
-          title="Log out and delete files?"
-          message={lost ?? ""}
-          confirmLabel="Log out"
-          loading={loggingOut}
-          onConfirm={() => void logOut()}
-          onCancel={() => setLost(null)}
-        />
-      )}
-    </>
-  );
-}
-
-/**
- * Whether the page's own title, its first `h1` that takes up room, is on screen in the scrolling
- * page. Pages stream in, so the title is looked for again as the page changes; a page that has
- * loaded without one counts as having its title out of view. Until the page says otherwise, and
- * right after moving to another page, the title counts as on screen.
- */
-function usePageTitleInView(pathname: string) {
-  const [seen, setSeen] = useState({ pathname, inView: true });
-
-  useEffect(() => {
-    const main = document.getElementById("main-content");
-    if (!main) return;
-    const report = (inView: boolean) =>
-      setSeen((current) => (current.pathname === pathname && current.inView === inView ? current : { pathname, inView }));
-
-    let heading: Element | null = null;
-    let frame = 0;
-    const intersections = new IntersectionObserver((entries) => report(entries[entries.length - 1].isIntersecting), { root: main });
-    const findHeading = () => {
-      frame = 0;
-      // Skips the screen-reader-only headings (1px wide) and the hidden copy of a page still streaming in.
-      const visible = Array.from(main.querySelectorAll("h1")).find((element) => element.getBoundingClientRect().width > 1) ?? null;
-      if (visible !== heading) {
-        if (heading) intersections.unobserve(heading);
-        heading = visible;
-        if (heading) intersections.observe(heading);
-      }
-      // Loaded without a title of its own (Tree view, a task's page): the bar names the page.
-      if (!heading && !main.querySelector('[aria-busy="true"]')) report(false);
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(findHeading);
-    };
-    schedule();
-    const mutations = new MutationObserver(schedule);
-    mutations.observe(main, { childList: true, subtree: true });
-    return () => {
-      cancelAnimationFrame(frame);
-      mutations.disconnect();
-      intersections.disconnect();
-    };
-  }, [pathname]);
-
-  return seen.pathname === pathname ? seen.inView : true;
-}
-
-/**
- * The bar above the page on phones and tablets: the menu button and where you are. Desktop has
- * none (#410): the sidebar is always there, each page's heading says where you are, and search
- * is Home's button or Ctrl+K. A page's name shows once (#420, design 3A, like iOS large titles):
- * while the page's own title is on screen the bar holds the menu button and the profile, in the
- * page's color and without a line, and the name moves in once the title has scrolled under the bar.
- * The profile sits beside the menu button (#461, design A): a guest's avatar and tasks left, or an
- * account's picture and name, which fold into the picture while the page's name is in the bar.
- * At the right, a guest gets Sign up free and an account gets search.
- */
-function TopBar({
-  user,
-  nav,
-  pathname,
-  onShowShortcuts,
-  onSendFeedback,
-  integrations,
-}: {
-  user: NonNullable<ShellUser>;
-  nav: WorkspaceNav;
-  pathname: string;
-  onShowShortcuts: () => void;
-  onSendFeedback: () => void;
-  integrations: boolean;
-}) {
-  const { parent, title } = pageTitleFor(pathname, nav.projects, { appAdmin: user.isAppAdmin, integrations });
-  const titleInView = usePageTitleInView(pathname);
-  const folded = !titleInView;
-  const settings = (
-    <AccountMenu user={user} collapsed={false} variant="gear" onShowShortcuts={onShowShortcuts} onSendFeedback={onSendFeedback} />
-  );
-
-  return (
-    <header
-      className={cn(
-        "sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1.5 border-b px-3 transition-colors duration-200 motion-reduce:transition-none sm:gap-3 sm:px-5 lg:hidden",
-        titleInView ? "border-transparent bg-canvas" : "border-line bg-surface/95 backdrop-blur",
-      )}
-    >
-      <MobileMenuButton />
-      {user.isGuest && nav.guest ? (
-        <GuestProfileChip
-          userId={user.id}
-          usage={nav.guest}
-          settings={settings}
-          trash={nav.trashItems ? <TrashButton count={nav.trashItems} active={pathname === "/trash"} /> : undefined}
-          folded={folded}
-        />
-      ) : (
-        <AccountMenu user={user} collapsed={false} variant="chip" folded={folded} onShowShortcuts={onShowShortcuts} onSendFeedback={onSendFeedback} />
-      )}
-      {/* inert while the title is on screen: no second name for screen readers, and no hidden link to tab to. */}
-      <div
-        inert={titleInView}
-        aria-hidden={titleInView || undefined}
-        className={cn(
-          "flex min-w-0 flex-1 items-center gap-1.5 text-sm transition-[opacity,translate] duration-200 motion-reduce:transition-none",
-          titleInView ? "translate-y-1 opacity-0" : "opacity-100",
-        )}
-      >
-        {/* Tablets show a project page's place under Projects (DES-10). */}
-        {parent ? (
+        </DropdownMenuLabel>
+        {user.isGuest ? null : (
           <>
-            <IntentLink href="/projects" className="hidden text-muted hover:text-ink sm:inline">{parent}</IntentLink>
-            <span aria-hidden="true" className="hidden text-muted sm:inline">/</span>
+            <DropdownMenuItem asChild>
+              <Link href="/account">
+                <CircleUserRound />
+                Account settings
+              </Link>
+            </DropdownMenuItem>
+            {/* Send feedback (#430), design A: right under Account settings. Guests can't send. */}
+            <DropdownMenuItem onSelect={onSendFeedback}>
+              <MessageSquareText />
+              Send feedback
+            </DropdownMenuItem>
+          </>
+        )}
+        {/* Only for the accounts in ADMIN_EMAILS; for everyone else the pages are a 404 (#286). */}
+        {user.isAppAdmin ? (
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/usage">
+                <Gauge />
+                Free-tier usage
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/users">
+                <UsersRound />
+                Users
+              </Link>
+            </DropdownMenuItem>
           </>
         ) : null}
-        <span className="truncate font-bold">{title}</span>
-      </div>
-      {user.isGuest ? (
-        <button
-          type="button"
-          onClick={() => openGuestSignup("signup")}
-          className={cn(uiPrimaryButtonClass, "shine h-9 shrink-0 px-3 text-[0.8125rem] font-semibold")}
-        >
-          Sign up free
-        </button>
-      ) : (
-        // On phones, search was only on Home (#410); the bar keeps it on every page.
-        <button
-          type="button"
-          onClick={openSearch}
-          aria-label="Search"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-ink"
-        >
-          <Search aria-hidden="true" className="h-5 w-5" />
-        </button>
-      )}
-    </header>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Theme</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => setTheme("light")} aria-checked={theme === "light"} role="menuitemradio">
+          <Sun />
+          Light
+          {theme === "light" ? <span className="ml-auto text-xs text-accent">On</span> : null}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setTheme("dark")} aria-checked={theme === "dark"} role="menuitemradio">
+          <Moon />
+          Dark
+          {theme === "dark" ? <span className="ml-auto text-xs text-accent">On</span> : null}
+        </DropdownMenuItem>
+        <AccentMenuItems />
+        <TextSizeMenuItems />
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onShowShortcuts}>
+          <Keyboard />
+          Keyboard shortcuts
+          <span className="ml-auto text-xs text-muted">?</span>
+        </DropdownMenuItem>
+        {installPrompt ? (
+          <DropdownMenuItem onSelect={() => void promptInstall(installPrompt)}>
+            <Download />
+            Install app
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onLogOut}>
+          <LogOut />
+          {user.isGuest ? "Leave guest workspace" : "Log out"}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {/* The legal documents (#545), on every page and for guests too, who have no Account settings.
+            Small and last, like the links at the foot of a page: Home has none. */}
+        <DropdownMenuGroup aria-label="Legal" className="flex flex-wrap">
+          <DropdownMenuItem asChild className={legalItemClass}>
+            <Link href={PRIVACY_PATH} prefetch={LEGAL_LINK_PREFETCH}>
+              Privacy Policy
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild className={legalItemClass}>
+            <Link href={TERMS_PATH} prefetch={LEGAL_LINK_PREFETCH}>
+              Terms of Service
+            </Link>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -1139,8 +850,8 @@ export function AppShell({
   integrations,
   liveUpdates,
 }: {
-  children: React.ReactNode;
-  currentUser: ShellUser;
+  children: ReactNode;
+  currentUser: ShellUser | null;
   /** Signed in, but the email isn't confirmed yet, so only "Check your email" opens (#350). */
   awaitingEmailConfirmation: boolean;
   initialNav: WorkspaceNav | null;
@@ -1248,10 +959,10 @@ export function AppShell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
-  // What a page needs for a menu button of its own (#420). It changes only with the count: a new value
-  // reaching a page that's still hydrating makes React throw away the server's HTML and draw it again.
-  const news = nav ? nav.pendingInvitations + nav.unreadNotifications : 0;
-  const mobileMenu = useMemo<MobileMenu>(() => ({ open: () => setMenuOpen(true), news }), [news]);
+  // The account sheet of phones and tablets (#779), opened from the bar and from the menu.
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountOpener = useRef<HTMLButtonElement>(null);
+  const { logOut, logOutDialogs } = useLogOut(isGuest);
 
   useEffect(() => {
     if (!currentUser && !isPublicPage) {
@@ -1542,8 +1253,15 @@ export function AppShell({
           onToggleProject={toggleProject}
           onNewTask={openNewTask}
           onNewProject={openNewProject}
-          onShowShortcuts={() => setShortcutsOpen(true)}
-          onSendFeedback={() => setFeedbackOpen(true)}
+          account={
+            <AccountMenu
+              user={currentUser}
+              collapsed={sidebar.collapsed}
+              onShowShortcuts={() => setShortcutsOpen(true)}
+              onSendFeedback={() => setFeedbackOpen(true)}
+              onLogOut={() => void logOut()}
+            />
+          }
           integrations={integrations}
         />
         <ResizeHandle
@@ -1569,67 +1287,78 @@ export function AppShell({
             onToggleProject={toggleProject}
             onNewTask={openNewTask}
             onNewProject={openNewProject}
-            onShowShortcuts={() => {
-              setMenuOpen(false);
-              setShortcutsOpen(true);
-            }}
-            onSendFeedback={() => {
-              setMenuOpen(false);
-              setFeedbackOpen(true);
-            }}
             onNavigate={() => setMenuOpen(false)}
+            account={
+              <AccountButton
+                user={currentUser}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setAccountOpen(true);
+                }}
+              />
+            }
             integrations={integrations}
           />
         </SheetContent>
       </Sheet>
 
-      {/* Pages reach the phone menu through this, for a menu button in a header of their own (#420).
-          On phones the bell is inside the menu (#404), so the button shows a dot for anything new. */}
-      <MobileMenuContext.Provider value={mobileMenu}>
-        {/* relative: the AI bar floats at the bottom of this column, centred over the page (#308). */}
-        <div className="relative flex min-w-0 flex-1 flex-col">
-          {/* The chats fill the screen with a header that never scrolls away, so it's their only bar (#420). */}
-          {fullHeight ? null : (
-            <TopBar
-              user={currentUser}
-              nav={nav}
-              pathname={pathname}
-              onShowShortcuts={() => setShortcutsOpen(true)}
-              onSendFeedback={() => setFeedbackOpen(true)}
-              integrations={integrations}
-            />
+      {/* relative: the AI bar floats at the bottom of this column, centred over the page (#308). */}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <TopBar
+          user={currentUser}
+          news={nav.pendingInvitations + nav.unreadNotifications}
+          accountOpen={accountOpen}
+          onOpenMenu={() => setMenuOpen(true)}
+          onOpenAccount={() => setAccountOpen(true)}
+          accountOpener={accountOpener}
+        />
+        <OfflineBanner />
+
+        <SessionChangedBanner />
+        {/* relative: hidden (sr-only) text is absolutely positioned, and it scrolls only inside a positioned
+            scroller. Otherwise it escapes, and the whole window scrolls beside main, a second scrollbar.
+            Pages end above the AI bar, and on phones above the bar and the tabs: --page-end is that space,
+            which a page's own floating bar keeps clear too (the Tasks page's bulk bar, #520). The chats
+            reach the bottom: the AI floats over their messages, which make room for it themselves
+            (AiDockSlot), and on phones their tabs take their own row.
+            A page whose root has data-page-surface turns main, that space included, its surface color. */}
+        <main
+          id="main-content"
+          className={cn(
+            "relative min-h-0 flex-1 overflow-y-auto pb-(--page-end) has-[>[data-page-surface]]:bg-surface",
+            // On computers the space grows as the bar does with a long message (--ai-bar-grow, AiDock, #569).
+            fullHeight
+              ? "[--page-end:0rem]"
+              : aiBarShown
+                ? "[--page-end:9rem] lg:[--page-end:calc(6rem+var(--ai-bar-grow,0px))]"
+                : "[--page-end:6rem] lg:[--page-end:0rem]",
           )}
-          <OfflineBanner />
+        >
+          {children}
+        </main>
+        {aiDock ? <AiDock ownComposer={fullHeight} /> : null}
+        {/* The AI's message box keeps the keyboard on a computer, here and on the AI page (#609). */}
+        {currentUser.isGuest ? null : <AiFocus />}
+        <MobileTabs pathname={selectedPath} onNewTask={openNewTask} inFlow={fullHeight} />
+      </div>
 
-          <SessionChangedBanner />
-          {/* relative: hidden (sr-only) text is absolutely positioned, and it scrolls only inside a positioned
-              scroller. Otherwise it escapes, and the whole window scrolls beside main, a second scrollbar.
-              Pages end above the AI bar, and on phones above the bar and the tabs: --page-end is that space,
-              which a page's own floating bar keeps clear too (the Tasks page's bulk bar, #520). The chats
-              reach the bottom: the AI floats over their messages, which make room for it themselves
-              (AiDockSlot), and on phones their tabs take their own row.
-              A page whose root has data-page-surface turns main, that space included, its surface color. */}
-          <main
-            id="main-content"
-            className={cn(
-              "relative min-h-0 flex-1 overflow-y-auto pb-(--page-end) has-[>[data-page-surface]]:bg-surface",
-              // On computers the space grows as the bar does with a long message (--ai-bar-grow, AiDock, #569).
-              fullHeight
-                ? "[--page-end:0rem]"
-                : aiBarShown
-                  ? "[--page-end:9rem] lg:[--page-end:calc(6rem+var(--ai-bar-grow,0px))]"
-                  : "[--page-end:6rem] lg:[--page-end:0rem]",
-            )}
-          >
-            {children}
-          </main>
-          {aiDock ? <AiDock ownComposer={fullHeight} /> : null}
-          {/* The AI's message box keeps the keyboard on a computer, here and on the AI page (#609). */}
-          {currentUser.isGuest ? null : <AiFocus />}
-          <MobileTabs pathname={selectedPath} onNewTask={openNewTask} inFlow={fullHeight} />
-        </div>
-      </MobileMenuContext.Provider>
-
+      <AccountSheet
+        user={currentUser}
+        open={accountOpen}
+        onOpenChange={setAccountOpen}
+        onSendFeedback={() => {
+          setAccountOpen(false);
+          setFeedbackOpen(true);
+        }}
+        onShowShortcuts={() => {
+          setAccountOpen(false);
+          setShortcutsOpen(true);
+        }}
+        onLogOut={() => void logOut()}
+        returnFocusTo={accountOpener}
+      />
+      {logOutDialogs}
       <CommandPalette
         open={searchOpen}
         onOpenChange={setSearchOpen}

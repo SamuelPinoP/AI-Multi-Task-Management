@@ -27,7 +27,6 @@ import { AiSpark } from "@/components/ai/ai-spark";
 import { AI_SUGGESTIONS } from "@/components/ai/ai-suggestions";
 import { AiThread, AiThreadLoading } from "@/components/ai/ai-thread";
 import { useFollowEnd } from "@/components/ai/use-follow-end";
-import { MobileMenuButton } from "@/components/mobile-menu";
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ResizeHandle } from "@/components/ui/resize-handle";
@@ -62,9 +61,7 @@ function GuestAiPage() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <h1 className="sr-only">AI</h1>
-      {/* Phones and tablets have no bar above this page; its menu button sits here (#420). */}
-      <div className="flex h-14 shrink-0 items-center border-b border-line pl-1.5 pr-1 lg:hidden">
-        <MobileMenuButton className="mr-1 max-lg:h-11 max-lg:w-11" />
+      <div className="flex h-14 shrink-0 items-center border-b border-line px-4 lg:hidden">
         <p className="text-[0.9375rem] font-semibold">AI</p>
       </div>
       <div className="m-auto flex w-full flex-col items-center gap-4 px-4 py-6 text-center sm:px-6">
@@ -408,9 +405,7 @@ export function AiPage({
       </section>
 
       <section aria-label="Conversation" className={cn("min-w-0 flex-1 flex-col bg-surface", showList ? "hidden lg:flex" : "flex")}>
-        <div className="flex h-14 shrink-0 items-center gap-0.5 border-b border-line pl-1.5 pr-1 sm:gap-2 lg:pl-5 lg:pr-3">
-          {/* Phones and tablets have no bar above this page; its menu button sits here (#420). */}
-          <MobileMenuButton className="mr-1 max-lg:h-11 max-lg:w-11 lg:hidden" />
+        <div className="flex h-14 shrink-0 items-center gap-0.5 border-b border-line pl-4 pr-1 sm:gap-2 lg:pl-5 lg:pr-3">
           <p className="min-w-0 truncate text-[0.9375rem] font-semibold">
             <span className="lg:hidden">{current ? title : "AI"}</span>
             <span className="max-lg:hidden">{title}</span>

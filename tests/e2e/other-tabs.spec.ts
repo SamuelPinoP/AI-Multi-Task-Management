@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { accountMenuButton, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, expectSignedInAs, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 /*
  * Every tab of a browser shares one session cookie, so logging out or in in one tab changes who the others
@@ -16,7 +16,7 @@ async function savedFor(title: string) {
 /** Logs out from the profile menu: Home, in a new guest workspace with its sample. */
 async function logOut(page: Page) {
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await accountMenuItem(page, "Log out").click();
   await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
 }
 
@@ -29,7 +29,7 @@ async function logInFromGuest(page: Page, account: { name: string; username: str
   await dialog.getByLabel("Email or username").fill(account.username);
   await dialog.getByLabel("Password").fill(account.password);
   await dialog.getByRole("button", { name: "Log in", exact: true }).click();
-  await expect(accountMenuButton(page)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectSignedInAs(page, account.name);
 }
 
 function taskPosted(page: Page) {
@@ -100,7 +100,7 @@ test("after logging in from a guest workspace in one tab, another tab of the gue
   expect(await savedFor(title)).toEqual([]);
 
   await other.getByRole("button", { name: "Reload", exact: true }).click();
-  await expect(accountMenuButton(other)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectSignedInAs(other, account.name);
   await expect(other).toHaveURL(/\/tasks$/);
   await expect(other.getByText("You logged in from another tab.")).toHaveCount(0);
 });

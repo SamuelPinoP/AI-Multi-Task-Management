@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, openAccountMenu, openSearchWithShortcut } from "./helpers";
+import { accountMenuChoice, continueAsGuest, openAccountMenu, openSearchWithShortcut } from "./helpers";
 
 /*
  * Accent colors (DES-15, #321): the account menu's swatches and the command
@@ -21,17 +21,17 @@ test("the account menu switches the accent color, and a reload keeps it", async 
   const success = await token(page, "--success");
 
   await openAccountMenu(page);
-  const tealSwatch = page.getByRole("menuitemradio", { name: "Teal" });
-  const blueSwatch = page.getByRole("menuitemradio", { name: "Blue" });
-  await expect(tealSwatch).toHaveAttribute("aria-checked", "true");
+  const tealSwatch = accountMenuChoice(page, "Teal");
+  const blueSwatch = accountMenuChoice(page, "Blue");
+  await expect(tealSwatch).toBeChecked();
   await blueSwatch.click();
 
   await expect(html).toHaveAttribute("data-accent", "blue");
   // The menu stays open for trying more colors, and shows which one is picked.
-  await expect(blueSwatch).toHaveAttribute("aria-checked", "true");
-  await expect(tealSwatch).toHaveAttribute("aria-checked", "false");
+  await expect(blueSwatch).toBeChecked();
+  await expect(tealSwatch).not.toBeChecked();
   // The page takes the swatch's color, and status colors such as On track stay.
-  const blue = await blueSwatch.locator("span").evaluate((swatch) => getComputedStyle(swatch).getPropertyValue("--accent").trim());
+  const blue = await page.locator('span[data-accent="blue"]').evaluate((swatch) => getComputedStyle(swatch).getPropertyValue("--accent").trim());
   expect(blue).not.toBe(teal);
   expect(await token(page, "--accent")).toBe(blue);
   expect(await token(page, "--success")).toBe(success);
@@ -61,7 +61,7 @@ test("a saved accent applies before the app's JavaScript runs, and an unknown on
 test("the command palette switches the accent color", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   if (isMobile) {
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Search" }).click();
   } else {
     await openSearchWithShortcut(page);
   }

@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest, endSession, logIn, openAccountMenu, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, continueAsGuest, endSession, logIn, openAccountMenu, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // #619: text typed and not yet saved or sent is kept in this browser, for its account, until the server has
 // it: after the session ended and the person logs in again, and after the tab closed or reloaded.
@@ -60,7 +60,7 @@ async function keptKeys(page: Page) {
 
 async function logOut(page: Page) {
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Log out" }).click();
+  await accountMenuItem(page, "Log out").click();
   await page.waitForURL((url) => url.pathname !== "/ai");
 }
 

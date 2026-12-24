@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, expectHome, openAccountMenu, queryDatabase, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
+import { accountMenuItem, continueAsGuest, expectHome, openAccountMenu, queryDatabase, signUpAndLogIn, signUpAsAppAdmin } from "./helpers";
 
 // The owner-only Users page lists every account with dates and counts, never what people wrote. Like
 // the usage page (#286), only the accounts in ADMIN_EMAILS open it (the e2e server lists each worker's appAdminEmail());
@@ -23,8 +23,8 @@ test("an account that isn't an admin gets a 404 and no menu item", async ({ page
   const { email } = await signUpAndLogIn(page, "Not a users admin");
 
   await openAccountMenu(page);
-  await expect(page.getByRole("menuitem", { name: "Account settings" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Users" })).toHaveCount(0);
+  await expect(accountMenuItem(page, "Account settings")).toBeVisible();
+  await expect(accountMenuItem(page, "Users")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   await page.goto("/users");
@@ -63,7 +63,7 @@ test("an admin sees each account's sign-ins, last activity and what it made, nev
 
   await signUpAsAppAdmin(page);
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Users" }).click();
+  await accountMenuItem(page, "Users").click();
   await expect(page).toHaveURL(/\/users$/);
   await expect(page.getByRole("heading", { level: 1, name: "Users" }).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Summary" }).getByText("Accounts", { exact: true })).toBeVisible();
