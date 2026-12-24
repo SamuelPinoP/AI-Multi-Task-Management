@@ -1,17 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   expandRecurringEventsForRange,
   formatRecurrenceLabel,
-  normalizeRecurrence,
 } from "@/lib/recurrence";
 import { uiButtonClass, uiCardClass } from "@/components/ui";
 import { formatTaskDueDate, getLocalDateOnly } from "@/lib/task-date-buckets";
 import { eventWallTime, formatEventDateTime } from "@/lib/event-time";
 import { priorityLabels, type Priority } from "@/lib/priority";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 
 type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE";
@@ -85,20 +85,19 @@ function formatDateLabel(item: RoadmapItem) {
     : formatTaskDueDate(item.when);
 }
 
-export default function RoadmapPage() {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+export function RoadmapPage(brought: { tasks: Task[]; events: EventItem[]; projects: Project[]; loadedAt: string }) {
+  const [tasks, setTasks] = usePageData(brought.tasks, { address: "/api/tasks?description=none&due=1", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const [events, setEvents] = usePageData(brought.events, { address: "/api/events", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const [projects, setProjects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
   const [projectFilter, setProjectFilter] =
     useState<RoadmapProjectFilter>("ALL");
   const [typeFilter, setTypeFilter] = useState<RoadmapTypeFilter>("ALL");
-  const [loading, setLoading] = useState(true);
+  const loading = !useHydrated();
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
-  async function fetchData(showLoading = true) {
+  async function fetchData() {
     try {
-      if (showLoading) setLoading(true);
       setError("");
       const [tasksRes, eventsRes, projectsRes] = await Promise.all([
         fetch("/api/tasks?description=none&due=1"),
@@ -114,30 +113,12 @@ export default function RoadmapPage() {
       const projectsData = (await projectsRes.json()) as Project[];
 
       setTasks(tasksData);
-      setEvents(
-        eventsData.map((event) => ({
-          ...event,
-          recurrence: normalizeRecurrence(event.recurrence),
-        })),
-      );
+      setEvents(eventsData);
       setProjects(projectsData);
     } catch {
       setError("Could not load roadmap.");
-    } finally {
-      setLoading(false);
     }
   }
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void fetchData();
-    }, 0);
-
-    return () => clearTimeout(timer);
-  }, []);
-
-  // Changes made on another device show up on coming back, without the loading state.
-  useRefreshOnReturn(() => void fetchData(false));
 
   const expandedEvents = useMemo(() => {
     const now = new Date();
@@ -241,7 +222,7 @@ export default function RoadmapPage() {
       });
       if (!res.ok) throw new Error("Failed to update task");
       notifyWorkspaceChanged();
-      await fetchData(false);
+      await fetchData();
     } finally {
       setUpdatingTaskId(null);
     }

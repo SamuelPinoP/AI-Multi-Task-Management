@@ -120,7 +120,8 @@ test("nothing is sent before the notice; agreeing sends the question, and the an
   const source = conversation(page).getByRole("list", { name: "Used to answer" }).getByRole("link", { name: task });
   await expect(source).toHaveAttribute("href", /^\/tasks\?task=/);
   await source.click();
-  await expect(page).toHaveURL(/\/tasks\?task=/);
+  await expect(page).toHaveURL(/\/tasks\/[^/?]+$/);
+  await expect(page.locator("#main-content").getByRole("textbox", { name: "Title" })).toHaveValue(task);
   await page.goBack();
   await expect(conversation(page).getByText(`list_open_tasks found 1: ${task}`)).toBeVisible();
 });

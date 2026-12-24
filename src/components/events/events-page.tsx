@@ -46,7 +46,8 @@ import { describeRepeat, normalizeRecurrence, storedDayKey } from "@/lib/recurre
 import { formatTaskDayKey, getLocalDateOnly } from "@/lib/task-date-buckets";
 import { isPressingPriority, priorityLabels } from "@/lib/priority";
 import { useDescriptionSearch } from "@/lib/use-description-search";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 
 const AGENDA_DAYS = 60;
@@ -212,15 +213,15 @@ function TaskRow({ task, busy, onToggle }: { task: AgendaTask; busy: boolean; on
   );
 }
 
-export default function EventsPage() {
+export function EventsPage(brought: { events: EventItem[]; tasks: AgendaTask[]; projects: EventProject[]; loadedAt: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const linkedEventId = searchParams.get("event");
 
-  const [events, setEvents] = useState<EventItem[]>([]);
+  const [events, setEvents] = usePageData(brought.events, { address: "/api/events", loadedAt: brought.loadedAt, before: NO_ITEMS });
   /** Tasks with a due date; they show with the events while the shared "Show tasks" switch is on (DES-17). */
-  const [tasks, setTasks] = useState<AgendaTask[]>([]);
+  const [tasks, setTasks] = usePageData(brought.tasks, { address: "/api/tasks?description=none&due=1", loadedAt: brought.loadedAt, before: NO_ITEMS });
   const [showTasks] = useShowTasks();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   /** Today in the reader's zone; `new Date()` would give the server's day, which is UTC's (#381). */
@@ -235,8 +236,8 @@ export default function EventsPage() {
    * move the strip to an earlier day; any other position is the user scrolling.
    */
   const jumpScrollTop = useRef<number | null>(null);
-  const [projects, setProjects] = useState<EventProject[]>([]);
-  const [fetching, setFetching] = useState(true);
+  const [projects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const fetching = !useHydrated();
   const [loadError, setLoadError] = useState("");
   const [projectFilter, setProjectFilter] = useState(ALL);
   const [searchQuery, setSearchQuery] = useState("");
@@ -271,22 +272,10 @@ export default function EventsPage() {
     try {
       const response = await fetch("/api/events");
       if (!response.ok) throw new Error();
-      const data = (await response.json()) as EventItem[];
-      setEvents(data.map((event) => ({ ...event, recurrence: normalizeRecurrence(event.recurrence) })));
+      setEvents((await response.json()) as EventItem[]);
       setLoadError("");
     } catch {
       setLoadError("Could not load events.");
-    } finally {
-      setFetching(false);
-    }
-  }
-
-  async function fetchProjects() {
-    try {
-      const response = await fetch("/api/projects");
-      if (response.ok) setProjects((await response.json()) as EventProject[]);
-    } catch {
-      // The project selects stay empty; events still load.
     }
   }
 
@@ -298,18 +287,6 @@ export default function EventsPage() {
       // The agenda keeps the tasks it has; events still load.
     }
   }
-
-  useEffect(() => {
-    async function loadInitialData() {
-      await Promise.all([fetchEvents(), fetchTasks(), fetchProjects()]);
-    }
-    void loadInitialData();
-  }, []);
-
-  // Events and tasks added or moved on another device show up on coming back. An open event keeps its edits.
-  useRefreshOnReturn(() => {
-    void Promise.all([fetchEvents(), fetchTasks(), fetchProjects()]);
-  });
 
   /** `?event=<id>`: clear the filters, show its month and open it. */
   const openLinkedEvent = useEffectEvent((event: EventItem) => {

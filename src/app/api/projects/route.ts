@@ -3,17 +3,14 @@ import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
-import { connectedRepository } from "@/lib/github-connect";
-import { OMIT_GITHUB_CONNECTION } from "@/lib/github-connect-core";
 import { parseEventTimes, parseRepeatUntil } from "@/lib/event-time";
-import { projectAccessWhere, getProjectAccessForUser } from "@/lib/project-access";
 import { findProjectTemplate, planTemplate } from "@/lib/project-templates";
 import { parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { getUserNow } from "@/lib/user-time-server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createProject, parseProjectCreateBody } from "@/lib/project-writes";
 import { notifyLive } from "@/lib/realtime-server";
-import { SECTIONS_INCLUDE } from "@/lib/section-writes";
+import { listProjects } from "@/lib/workspace-lists";
 
 // About 20 inserts for the largest template; Prisma's 5-second default is tight on a cold database.
 const TEMPLATE_TRANSACTION = { maxWait: 10_000, timeout: 20_000 };
@@ -31,40 +28,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const statusFilter = parseProjectStatus(searchParams.get("status"));
 
-    const projects = await prisma.project.findMany({
-      where: {
-        AND: [
-          projectAccessWhere(user.id),
-          statusFilter ? { status: statusFilter } : {},
-        ],
-      },
-      // What tells whether it's connected comes along, for `github` below, and goes no further.
-      omit: { ...OMIT_GITHUB_CONNECTION, githubInstallationId: false, githubRepositoryId: false, githubIssuesSince: false },
-      include: {
-        members: { where: { userId: user.id }, select: { userId: true, role: true } },
-        _count: { select: { members: true, tasks: { where: { deletedAt: null, status: { not: "DONE" } } } } },
-        photo: { select: { updatedAt: true } },
-        // The Tasks page groups each project's tasks under them (#650).
-        sections: SECTIONS_INCLUDE,
-      },
-      orderBy: { createdAt: "desc" },
-    });
-
-    return NextResponse.json(projects.map((project) => {
-      const access = getProjectAccessForUser(project, user.id);
-      const { members, _count, photo, githubInstallationId, githubRepositoryId, githubIssuesSince, ...projectData } = project;
-      void members;
-      return {
-        ...projectData,
-        // The Tasks page offers "Send to GitHub" on the tasks of a project with one (#490).
-        github: connectedRepository({ githubRepo: project.githubRepo, githubInstallationId, githubRepositoryId, githubIssuesSince }),
-        photoUpdatedAt: photo?.updatedAt.toISOString() ?? null,
-        accessLevel: access?.accessLevel ?? "OWNER",
-        memberRole: access?.memberRole ?? "OWNER",
-        openTaskCount: _count.tasks,
-        memberCount: _count.members,
-      };
-    }));
+    return NextResponse.json(await listProjects(user.id, statusFilter));
   } catch (error) {
     console.error("GET /api/projects error:", error);
     return NextResponse.json({ error: "Failed to fetch projects" }, { status: 500 });

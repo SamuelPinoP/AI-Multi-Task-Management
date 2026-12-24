@@ -1,10 +1,8 @@
-import { prisma } from "@/lib/prisma";
-import { attachmentsFor } from "@/lib/attachments/reads";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createNote, parseNoteBody } from "@/lib/note-writes";
-import { projectAccessWhere } from "@/lib/project-access";
+import { listNotes } from "@/lib/workspace-lists";
 import { runFollowUps } from "@/lib/writes";
 
 export async function GET() {
@@ -16,19 +14,7 @@ export async function GET() {
         { status: 401 },
       );
 
-    const notes = await prisma.note.findMany({
-      where: {
-        deletedAt: null,
-        OR: [
-          { userId: authUser.id },
-          { project: projectAccessWhere(authUser.id) },
-        ],
-      },
-      orderBy: { createdAt: "desc" },
-      include: { project: { select: { id: true, name: true, color: true } }, attachments: attachmentsFor(authUser.id) },
-    });
-
-    return NextResponse.json(notes);
+    return NextResponse.json(await listNotes(authUser.id));
   } catch (error) {
     console.error("GET /api/notes error:", error);
     return NextResponse.json(

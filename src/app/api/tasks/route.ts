@@ -1,13 +1,10 @@
-import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { syncGithubAfter } from "@/lib/github-sync";
-import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { parseBody, taskCreateSchema } from "@/lib/schemas/task";
-import { withPreviews } from "@/lib/task-preview-server";
 import { createTask } from "@/lib/task-writes";
+import { listTasks, listTasksWithPreviews, listWholeTasks } from "@/lib/workspace-lists";
 import { changeOrigin, runFollowUps } from "@/lib/writes";
 
 // A new subtask under a task with an estimate gets its own after the response (#540), with a 20-second deadline.
@@ -27,18 +24,9 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const description = searchParams.get("description");
-    const named = searchParams.get("task");
-    const query = {
-      where: {
-        AND: [visibleTaskWhere(authUser.id), searchParams.get("due") === "1" ? { OR: [{ dueDate: { not: null } }, ...(named ? [{ id: named }] : [])] } : {}],
-      },
-      orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
-      include: taskInclude(authUser.id),
-    } satisfies Prisma.TaskFindManyArgs;
-    const tasks =
-      description === "preview"
-        ? await withPreviews(await prisma.task.findMany({ ...query, omit: { description: true } }))
-        : await prisma.task.findMany({ ...query, omit: { description: description === "none" } });
+    const options = { due: searchParams.get("due") === "1", named: searchParams.get("task") };
+    const read = description === "preview" ? listTasksWithPreviews : description === "none" ? listTasks : listWholeTasks;
+    const tasks = await read(authUser.id, options);
     await syncGithubAfter({ userId: authUser.id });
     return NextResponse.json(tasks);
   } catch (error) {

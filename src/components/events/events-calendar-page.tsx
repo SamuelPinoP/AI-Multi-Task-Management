@@ -25,7 +25,7 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crosshair } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { CalendarHeader } from "@/components/events/calendar-header";
 import {
   CalendarDayCell,
@@ -48,7 +48,8 @@ import { projectColor } from "@/lib/project-color";
 import { expandRecurringEventsForRange, normalizeRecurrence, storedDayKey } from "@/lib/recurrence";
 import { useShowTasks } from "@/lib/show-tasks";
 import { getLocalDateOnly } from "@/lib/task-date-buckets";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 
 /** Sentinel value for the "show items from every project" filter option. */
@@ -88,18 +89,23 @@ function bannerDayLabel(date: Date) {
   return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" }).format(date);
 }
 
-export default function EventsCalendarPage() {
+/** `tasks`: those with a due date, and the one `?task=` names, which may not have one yet. */
+export function EventsCalendarPage(brought: { events: CalendarEvent[]; tasks: CalendarTask[]; projects: CalendarProject[]; loadedAt: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const linkedTaskId = searchParams.get("task");
   const wide = useWideScreen();
 
   // ---------------------------------------------------------------------
   // Data
   // ---------------------------------------------------------------------
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
-  /** The tasks with a due date, and the highlighted one, which may not have one yet. */
-  const [tasks, setTasks] = useState<CalendarTask[]>([]);
-  const [projects, setProjects] = useState<CalendarProject[]>([]);
+  const [events, setEvents] = usePageData(brought.events, { address: "/api/events", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const [tasks, setTasks] = usePageData(brought.tasks, {
+    address: `/api/tasks?description=none&due=1${linkedTaskId ? `&task=${encodeURIComponent(linkedTaskId)}` : ""}`,
+    loadedAt: brought.loadedAt,
+    before: NO_ITEMS,
+  });
+  const [projects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
   /** ALL_PROJECTS_FILTER, NO_PROJECT_FILTER or a project id; `?project=<id>` (or `none`) sets it (#348). */
   const [projectFilter, setProjectFilter] = useState(() => {
     const project = searchParams.get("project");
@@ -108,7 +114,7 @@ export default function EventsCalendarPage() {
   /** Whether due tasks appear, shared with the Agenda tab; the server render always shows them. */
   const [showTasks] = useShowTasks();
   const [newEventSheet, setNewEventSheet] = useState<{ open: boolean; draft?: Partial<EventInput> }>({ open: false });
-  const [fetching, setFetching] = useState(true);
+  const fetching = !useHydrated();
   const [error, setError] = useState("");
 
   // ---------------------------------------------------------------------
@@ -144,7 +150,6 @@ export default function EventsCalendarPage() {
   // ---------------------------------------------------------------------
   // The highlighted task (`?task=<id>`, #363)
   // ---------------------------------------------------------------------
-  const linkedTaskId = searchParams.get("task");
   const linkedTask = linkedTaskId ? (tasks.find((task) => task.id === linkedTaskId) ?? null) : null;
   const [jumpedTo, setJumpedTo] = useState<string | null>(null);
   // Once the tasks load, open on the task's due day, with the day's details open on wider screens.
@@ -171,52 +176,6 @@ export default function EventsCalendarPage() {
   const [deleteTarget, setDeleteTarget] = useState<DeleteEventTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [completingTaskId, setCompletingTaskId] = useState<string | null>(null);
-
-  /**
-   * Fetches events, tasks and projects in parallel: on mount, and quietly on
-   * coming back to the page. A quiet refresh keeps what's shown if it fails.
-   * The tasks are those with a due date, and the one `taskId` names.
-   */
-  async function loadItems(taskId: string | null, showLoading = true) {
-    try {
-      if (showLoading) {
-        setFetching(true);
-        setError("");
-      }
-      const [eventsResponse, tasksResponse, projectsData] = await Promise.all([
-        fetch("/api/events", { cache: "no-store" }),
-        fetch(`/api/tasks?description=none&due=1${taskId ? `&task=${encodeURIComponent(taskId)}` : ""}`, { cache: "no-store" }),
-        fetch("/api/projects", { cache: "no-store" }).then(async (res) => {
-          if (!res.ok) throw new Error("Failed to fetch projects");
-          return res.json() as Promise<CalendarProject[]>;
-        }),
-      ]);
-      if (!eventsResponse.ok || !tasksResponse.ok) throw new Error("Failed to fetch calendar items");
-      const [eventsData, tasksData] = await Promise.all([eventsResponse.json() as Promise<CalendarEvent[]>, tasksResponse.json() as Promise<CalendarTask[]>]);
-      setEvents(eventsData.map((event) => ({ ...event, recurrence: normalizeRecurrence(event.recurrence) })));
-      setTasks(tasksData);
-      setProjects(projectsData);
-      setError("");
-    } catch {
-      if (showLoading) setError("Could not load calendar items.");
-    } finally {
-      if (showLoading) setFetching(false);
-    }
-  }
-
-  // Another link, or none, loads them again, quietly: its task may have no due date, and so not be here yet.
-  const loadedOnce = useRef(false);
-  useEffect(() => {
-    async function load() {
-      const first = !loadedOnce.current;
-      loadedOnce.current = true;
-      await loadItems(linkedTaskId, first);
-    }
-    void load();
-  }, [linkedTaskId]);
-
-  // Events and tasks changed on another device show up on coming back.
-  useRefreshOnReturn(() => void loadItems(linkedTaskId, false));
 
   // ---------------------------------------------------------------------
   // Derived data

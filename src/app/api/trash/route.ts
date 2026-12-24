@@ -6,49 +6,15 @@ import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { parseBulkIds } from "@/lib/task-bulk";
 import { trashWhere } from "@/lib/trash";
 import { notifyLive } from "@/lib/realtime-server";
+import { listTrash } from "@/lib/workspace-lists";
 
 const TRASH_TYPES = ["note", "task", "event"] as const;
 type TrashType = (typeof TRASH_TYPES)[number];
 
-const trashSelect = {
-  id: true,
-  title: true,
-  deletedAt: true,
-  deletedById: true,
-  userId: true,
-  project: { select: { name: true } },
-} as const;
-
 export async function GET() {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-
-  const where = trashWhere(user.id);
-  const [notes, tasks, events] = await Promise.all([
-    prisma.note.findMany({ where, select: trashSelect, orderBy: { deletedAt: "desc" } }),
-    prisma.task.findMany({ where, select: trashSelect, orderBy: { deletedAt: "desc" } }),
-    prisma.event.findMany({ where, select: trashSelect, orderBy: { deletedAt: "desc" } }),
-  ]);
-
-  // Name whoever deleted each item, unless it was you.
-  const deleterIds = [...new Set([...notes, ...tasks, ...events].map((item) => item.deletedById))].filter(
-    (id): id is string => Boolean(id) && id !== user.id,
-  );
-  const deleters = deleterIds.length
-    ? await prisma.user.findMany({ where: { id: { in: deleterIds } }, select: { id: true, name: true, email: true } })
-    : [];
-  const deleterNames = new Map(deleters.map((deleter) => [deleter.id, deleter.name || deleter.email]));
-
-  const serialize = (item: (typeof notes)[number]) => ({
-    id: item.id,
-    title: item.title,
-    deletedAt: item.deletedAt,
-    projectName: item.project?.name ?? null,
-    deletedByName: item.deletedById ? (deleterNames.get(item.deletedById) ?? null) : null,
-    ownedByYou: item.userId === user.id,
-  });
-
-  return NextResponse.json({ notes: notes.map(serialize), tasks: tasks.map(serialize), events: events.map(serialize) });
+  return NextResponse.json(await listTrash(user.id));
 }
 
 export async function PATCH(req: Request) {

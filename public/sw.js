@@ -6,7 +6,8 @@
 // src/components/pwa.tsx in production builds only.
 //
 // - Pages: network first; a copy of each page you open is kept for offline use.
-// - Read-only API data the pages load (tasks, notes, projects...): same.
+// - Read-only API data the pages load (tasks, notes, projects...): same. What a
+//   page brings itself is kept as that API's answer (src/lib/offline-copies.ts).
 // - Build assets under /_next/static: cache first (their names change on deploy).
 // - Everything else (sign-in, saving, uploads, downloads, files opened from
 //   /api or /uploads) goes straight to the network.
@@ -130,6 +131,22 @@ self.addEventListener("message", (event) => {
     event.waitUntil(clearUserCaches());
     return;
   }
+  // A page brought these answers itself, so no request for them goes through this worker.
+  if (event.data?.type === "save-answers" && Array.isArray(event.data.answers)) {
+    const started = generation;
+    event.waitUntil(
+      Promise.all(
+        event.data.answers.slice(0, 20).map(async ({ address, answer, loadedAt }) => {
+          const url = new URL(address, self.location.origin);
+          if (url.origin !== self.location.origin || !isReadableApi(url)) return;
+          // Like the API's own answers, it says when the server read it.
+          const headers = { "Content-Type": "application/json", Date: loadedAt };
+          await keep(API_CACHE, url.href, new Response(JSON.stringify(answer), { headers }), MAX_API_RESPONSES, started);
+        }),
+      ),
+    );
+    return;
+  }
   // The page sends the URLs it loaded before this worker took control (its own
   // address, build assets and API data), so the first page you open is readable
   // offline too.
@@ -180,6 +197,10 @@ async function saveResponse(cacheName, request, response, maxEntries, started) {
   if (!cacheable(response)) return;
   // Pages are saved only as HTML: a file opened from elsewhere isn't a page.
   if (cacheName === PAGE_CACHE && !(response.headers.get("content-type") ?? "").startsWith("text/html")) return;
+  await keep(cacheName, request, response, maxEntries, started);
+}
+
+async function keep(cacheName, request, response, maxEntries, started) {
   const userData = cacheName !== STATIC_CACHE;
   if (userData && started !== generation) return;
   const cache = await caches.open(cacheName);

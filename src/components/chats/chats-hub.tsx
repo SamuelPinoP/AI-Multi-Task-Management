@@ -48,6 +48,7 @@ import type { OpenedProjectChat } from "@/lib/chats-data";
 import { cn } from "@/lib/cn";
 import { sharedProjectsLine, type Teammate } from "@/lib/direct-chats-core";
 import type { OpenedDirectChat } from "@/lib/direct-chats";
+import { tabsChanged } from "@/lib/kept-pages";
 import { CHAT_LIST_LIMITS, savePanelCookies, shownWidth, type PanelSize } from "@/lib/panel-resize";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 
@@ -254,7 +255,9 @@ export function ChatsHub({
   // Dragging the edge updates the width as it goes and saves it when let go, so the server renders it next time.
   function resizeList(next: PanelSize, done: boolean) {
     setListSize(next);
-    if (done) savePanelCookies(CHATS_LIST_WIDTH_COOKIE, CHATS_LIST_COMPACT_COOKIE, next);
+    if (!done) return;
+    savePanelCookies(CHATS_LIST_WIDTH_COOKIE, CHATS_LIST_COMPACT_COOKIE, next);
+    tabsChanged();
   }
 
   // The column's magnifier opens the whole list again, with the cursor in its search.

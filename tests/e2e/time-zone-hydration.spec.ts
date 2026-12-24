@@ -25,7 +25,7 @@ async function post<T>(page: Page, url: string, data: Record<string, unknown>) {
 }
 
 /**
- * What the reader sees. Pages stream in (the root `loading.tsx`), and the server's HTML can sit in a
+ * What the reader sees. Pages stream in (the `Suspense` in the root layout), and the server's HTML can sit in a
  * hidden copy beside the shown page for a moment, still with the server's times.
  */
 const shown = (locator: Locator) => locator.filter({ visible: true });

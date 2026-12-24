@@ -1,4 +1,5 @@
 import { pageUserHeadersFor } from "@/components/session-watch";
+import { noticeRequest } from "@/lib/kept-pages";
 
 /** Like fetch, but reports upload progress, which fetch can't. The project chat's uploads and attachments (#743) use it. */
 export function sendWithProgress(
@@ -13,6 +14,7 @@ export function sendWithProgress(
     for (const [name, value] of Object.entries({ ...init.headers, ...pageUserHeadersFor(url) })) {
       xhr.setRequestHeader(name, value);
     }
+    xhr.onloadend = noticeRequest(url, init) ?? null;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };

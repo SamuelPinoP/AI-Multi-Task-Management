@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { IntentLink } from "@/components/ui/intent-link";
 
 const boardViewLinkClass = (isActive: boolean) =>
   `inline-flex items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 ${
@@ -25,20 +25,20 @@ export function BoardViews({ active, children }: { active: "kanban" | "tree"; ch
               </p>
             </div>
             <div className="inline-flex w-full rounded-2xl bg-zinc-100 p-1 dark:bg-zinc-950/70 sm:w-auto" role="group" aria-label="Board views">
-              <Link
+              <IntentLink
                 href="/board"
                 className={`${boardViewLinkClass(active === "kanban")} flex-1 sm:flex-none`}
                 aria-current={active === "kanban" ? "page" : undefined}
               >
                 Kanban View
-              </Link>
-              <Link
+              </IntentLink>
+              <IntentLink
                 href="/tree"
                 className={`${boardViewLinkClass(active === "tree")} flex-1 sm:flex-none`}
                 aria-current={active === "tree" ? "page" : undefined}
               >
                 Tree View
-              </Link>
+              </IntentLink>
             </div>
           </nav>
         </section>

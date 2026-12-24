@@ -13,7 +13,12 @@ function CardSkeleton({ rows }: { rows: number }) {
   );
 }
 
-export default function Loading() {
+/**
+ * What a page shows while the server is still drawing it, on a full load only. The root layout wraps every page in one
+ * `<Suspense>` with this, which stays up as people move around, so opening another page keeps the one on screen until
+ * the next is ready (#777). A `loading.tsx` would bring a boundary of its own for each page, and this on every switch.
+ */
+export function PageSkeleton() {
   return (
     <div className="mx-auto grid w-full grid-cols-1 max-w-6xl gap-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-6" aria-busy="true" aria-label="Loading">
       <div className="grid gap-2">

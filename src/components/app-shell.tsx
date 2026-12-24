@@ -93,6 +93,7 @@ import {
 } from "@/lib/sidebar-state";
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { useCalendarView } from "@/lib/use-calendar-view";
+import { refreshIfFromMemory, tabsChanged, useKeptPages } from "@/lib/kept-pages";
 import { gateReturnRefreshes, runPageRefreshes } from "@/lib/use-page-activity";
 import { refreshesOnEveryReturn, WORKSPACE_RETURN_HEADER, WORKSPACE_STAMP_HEADER } from "@/lib/workspace-stamp-core";
 import { guestHasRoom, type GuestLimitKind, type GuestSignupReason } from "@/lib/guest-limits-core";
@@ -1155,6 +1156,8 @@ export function AppShell({
   liveUpdates: boolean;
 }) {
   const pathname = usePathname();
+  // The tabs opened before open again at once, and a clicked one shows as selected before its page is there (#777).
+  const selectedPath = useKeptPages(initialNav);
   const router = useRouter();
   const isLoggedOutLanding = !currentUser && pathname === "/";
   const isPublicPage = publicPaths.has(pathname) || isLoggedOutLanding;
@@ -1285,12 +1288,16 @@ export function AppShell({
       },
     });
     // Logged out meanwhile, say on another device: refreshing the page sends them to log in.
-    if (response.status === 401) return true;
+    if (response.status === 401) {
+      tabsChanged();
+      return true;
+    }
     if (!response.ok) return false;
     const answer = (await response.json()) as WorkspaceNavAnswer;
     if ("unchanged" in answer) return false;
     navStamp.current = answer.stamp;
     setNav(answer);
+    tabsChanged();
     return true;
   }, []);
 
@@ -1302,12 +1309,14 @@ export function AppShell({
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        await loadNav({ signal: controller.signal });
+        return await loadNav({ signal: controller.signal });
       } catch {
         // Aborted or offline: keep the last counts.
+        return false;
       }
     };
-    if (moved) void refresh();
+    // For a tab that opened from memory (#777), the same answer tells whether it's still right.
+    if (moved) void refresh().then((changed) => changed && refreshIfFromMemory());
     window.addEventListener(WORKSPACE_CHANGED_EVENT, refresh);
     return () => {
       controller.abort();
@@ -1365,7 +1374,11 @@ export function AppShell({
   const liveOn = Boolean(liveUpdates && userId && showWorkspaceShell && nav?.hearsLive);
   useEffect(() => {
     if (!liveOn || !userId) return;
-    return startLiveUpdates(userId);
+    // The stamp can't tell on a page of chats: opening one marks it read, which moves the stamp, and once connected the
+    // chat asks for what's new itself. Nor is it needed while the question above is on its way, as on coming back.
+    return startLiveUpdates(userId, () =>
+      pageShowsChats(window.location.pathname) || Date.now() - askedAt.current < 1_000 ? null : navStamp.current,
+    );
   }, [liveOn, userId]);
   useEffect(() => {
     if (!liveOn) return;
@@ -1522,7 +1535,7 @@ export function AppShell({
         <Sidebar
           user={currentUser}
           nav={nav}
-          pathname={pathname}
+          pathname={selectedPath}
           collapsed={sidebar.collapsed}
           projectsOpen={projectsOpen}
           onToggleCollapsed={toggleCollapsed}
@@ -1550,7 +1563,7 @@ export function AppShell({
           <Sidebar
             user={currentUser}
             nav={nav}
-            pathname={pathname}
+            pathname={selectedPath}
             collapsed={false}
             projectsOpen={projectsOpen}
             onToggleProject={toggleProject}
@@ -1613,7 +1626,7 @@ export function AppShell({
           {aiDock ? <AiDock ownComposer={fullHeight} /> : null}
           {/* The AI's message box keeps the keyboard on a computer, here and on the AI page (#609). */}
           {currentUser.isGuest ? null : <AiFocus />}
-          <MobileTabs pathname={pathname} onNewTask={openNewTask} inFlow={fullHeight} />
+          <MobileTabs pathname={selectedPath} onNewTask={openNewTask} inFlow={fullHeight} />
         </div>
       </MobileMenuContext.Provider>
 

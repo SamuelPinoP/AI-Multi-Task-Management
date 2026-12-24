@@ -32,7 +32,8 @@ import { dropDraft, keepDraft, readDraft } from "@/lib/local-drafts";
 import { keptNote, noteBox } from "@/lib/local-drafts-core";
 import { taskFromSelection } from "@/lib/note-links";
 import { projectColor } from "@/lib/project-color";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged, openGuestSignupFor, openGuestSignupForResponse } from "@/lib/workspace-events";
 
 type Project = { id: string; name: string; color: string | null };
@@ -85,19 +86,29 @@ function unsavedCopy(note: Note): Draft | null {
 const controlClass =
   "min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
 
-export default function NotesPage() {
+export function NotesPage(brought: { notes: Note[]; projects: Project[]; loadedAt: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [fetching, setFetching] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [projects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const fetching = !useHydrated();
   const [searchQuery, setSearchQuery] = useState("");
   // `?project=<id>` (or `none`) opens filtered, from the Tasks page's project cards (#348).
   const [projectFilter, setProjectFilter] = useState(() => searchParams.get("project") ?? "");
 
   // The note open in the editor sheet, and its fields.
   const [editingNoteId, setEditingNoteId] = useState<string | null>(() => getInitialOpenNoteId());
+  // The page comes again with notes changed on another device. The note open in the editor keeps the copy here, so a
+  // refresh never undoes what was just typed, and takes only the files attached to it since.
+  const [notes, setNotes] = usePageData(brought.notes, {
+    address: "/api/notes",
+    loadedAt: brought.loadedAt,
+    before: NO_ITEMS,
+    merge: (fresh, shown) =>
+      fresh.map((note) => {
+        const open = note.id === editingNoteId && shown.find((item) => item.id === note.id);
+        return open ? { ...open, attachments: note.attachments } : note;
+      }),
+  });
   const [editTitle, setEditTitle] = useState("");
   const [editContent, setEditContent] = useState("");
   const [editProjectId, setEditProjectId] = useState("");
@@ -146,57 +157,6 @@ export default function NotesPage() {
     );
   }, [notes, projectFilter, searchQuery]);
 
-  async function fetchNotes() {
-    try {
-      const response = await fetch("/api/notes");
-      if (!response.ok) throw new Error();
-      setNotes((await response.json()) as Note[]);
-      setLoadError("");
-    } catch {
-      setLoadError("Could not load notes.");
-    } finally {
-      setFetching(false);
-    }
-  }
-
-  async function fetchProjects() {
-    try {
-      const response = await fetch("/api/projects");
-      if (response.ok) setProjects((await response.json()) as Project[]);
-    } catch {
-      // The project selects stay empty; notes still load.
-    }
-  }
-
-  useEffect(() => {
-    async function loadInitialData() {
-      await Promise.all([fetchNotes(), fetchProjects()]);
-    }
-    void loadInitialData();
-  }, []);
-
-  // Notes changed on another device show up on coming back. The note open in the
-  // editor keeps the copy here, so a refresh never undoes what was just typed, and
-  // takes only the files attached to it since.
-  useRefreshOnReturn(() => {
-    void fetchProjects();
-    void (async () => {
-      try {
-        const response = await fetch("/api/notes");
-        if (!response.ok) return;
-        const fresh = (await response.json()) as Note[];
-        setNotes((current) =>
-          fresh.map((note) => {
-            const open = note.id === editingNoteId && current.find((item) => item.id === note.id);
-            return open ? { ...open, attachments: note.attachments } : note;
-          }),
-        );
-      } catch {
-        // Offline or a hiccup: keep the list; the next return tries again.
-      }
-    })();
-  });
-
   // A linked note (?openNote=) fills the editor once the notes have loaded.
   const fillLinkedNote = useEffectEvent((note: Note) => loadIntoEditor(note));
   useEffect(() => {
@@ -218,6 +178,7 @@ export default function NotesPage() {
   }, [editingNoteId, focusRequest, focusTarget]);
 
   // Debounced autosave while typing. Until the server has the text, the browser keeps it (#619).
+  const autosave = useEffectEvent((noteId: string) => void saveDraft(noteId));
   useEffect(() => {
     if (!editingNoteId || latestDraftRef.current.noteId !== editingNoteId) return;
     latestDraftRef.current = { noteId: editingNoteId, title: editTitle, content: editContent, projectId: editProjectId };
@@ -225,7 +186,7 @@ export default function NotesPage() {
     if (draftsMatch(latestDraftRef.current, lastSavedDraftRef.current) || (!editTitle.trim() && !editContent.trim())) dropDraft(noteBox(editingNoteId));
     else keepDraft(noteBox(editingNoteId), { title: editTitle, content: editContent, projectId: editProjectId });
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = window.setTimeout(() => void saveDraft(editingNoteId), 250);
+    autosaveTimerRef.current = window.setTimeout(() => autosave(editingNoteId), 250);
     return () => {
       if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
     };
@@ -244,7 +205,7 @@ export default function NotesPage() {
     };
   });
 
-  /** Marks a note as recently opened so Home's "Jump back in" can continue from it. */
+  /** Marks a note as recently opened. */
   async function markNoteOpened(noteId: string) {
     try {
       await fetch("/api/recent-shortcuts", {
@@ -486,12 +447,11 @@ export default function NotesPage() {
         field="title"
         quiet
         onAdded={(id, title) => {
-          // Open the new note for writing right away; the refetch brings the server's copy.
+          // Open the new note for writing right away; quick add then refreshes the page.
           const now = new Date().toISOString();
           const note: Note = { id, title, content: "", createdAt: now, updatedAt: now, projectId: null, project: null };
           setNotes((current) => [note, ...current]);
           openNote(note, "content");
-          void fetchNotes();
         }}
       />
 
@@ -515,13 +475,6 @@ export default function NotesPage() {
           ))}
         </select>
       </div>
-
-      {loadError ? (
-        <p role="alert" className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger">
-          {loadError}{" "}
-          <button type="button" onClick={() => void fetchNotes()} className="font-semibold underline">Try again</button>
-        </p>
-      ) : null}
 
       {fetching ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading notes">

@@ -23,10 +23,16 @@ function set(next: Label[]) {
   emit();
 }
 
-/** Every label the user can see; loads them on first use, and again when `force`d. */
-export function loadLabels(force = false): Promise<Label[]> {
-  if (all && !force) return Promise.resolve(all);
-  if (request && !force) return request;
+/** Takes in the labels a page brought along (#777), so nothing has to load them. */
+export function bringLabels(labels: Label[]) {
+  request = null;
+  set(labels);
+}
+
+/** Every label the user can see; loads them on first use. */
+export function loadLabels(): Promise<Label[]> {
+  if (all) return Promise.resolve(all);
+  if (request) return request;
   const current: Promise<Label[]> = fetch("/api/labels", { cache: "no-store" })
     .then(async (response) => (response.ok ? ((await response.json()) as Label[]) : null))
     .catch(() => null)

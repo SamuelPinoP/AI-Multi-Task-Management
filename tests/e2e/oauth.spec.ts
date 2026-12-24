@@ -343,7 +343,7 @@ test("a link that names an address the app didn't register stops on the page; ot
   await expect(page.getByText("This app isn't registered with AI Multi. Start connecting it again from the app.")).toBeVisible();
   expect(reachedElsewhere).toBe(false);
 
-  // The page sends the error on in the browser, since it has started streaming (src/app/loading.tsx).
+  // The page sends the error on in the browser, since it has started streaming (the `Suspense` in src/app/layout.tsx).
   const callback = nextCallback(page);
   await page.goto(consentLink(clientId, { scope: "read admin" }).path, { waitUntil: "commit" });
   expect(Object.fromEntries((await callback).searchParams)).toMatchObject({ error: "invalid_scope", state: "e2e-state" });

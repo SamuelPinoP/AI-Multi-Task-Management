@@ -1,10 +1,10 @@
 "use client";
 
 import { Plus } from "lucide-react";
-import Link from "next/link";
 import { useEffect } from "react";
 import { CalendarSubscribe } from "@/components/calendar-subscribe";
 import { uiPrimaryButtonClass } from "@/components/ui";
+import { IntentLink } from "@/components/ui/intent-link";
 import { calendarViews, type CalendarView } from "@/lib/calendar-view";
 import { cn } from "@/lib/cn";
 import { rememberCalendarView } from "@/lib/use-calendar-view";
@@ -39,7 +39,7 @@ export function CalendarHeader({ active, summary, onNewEvent }: { active: Calend
 
       <nav aria-label="Calendar views" className="flex gap-1 border-b border-line">
         {(Object.keys(calendarViews) as CalendarView[]).map((view) => (
-          <Link
+          <IntentLink
             key={view}
             href={calendarViews[view].href}
             onClick={() => rememberCalendarView(view)}
@@ -50,7 +50,7 @@ export function CalendarHeader({ active, summary, onNewEvent }: { active: Calend
             )}
           >
             {calendarViews[view].label}
-          </Link>
+          </IntentLink>
         ))}
       </nav>
     </>

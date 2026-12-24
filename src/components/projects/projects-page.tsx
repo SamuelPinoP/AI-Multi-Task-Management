@@ -12,7 +12,7 @@
 import { Archive, ArchiveRestore, Check, MoreHorizontal, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { QuickAdd } from "@/components/home/quick-add";
 import {
@@ -24,7 +24,6 @@ import {
 } from "@/components/projects/project-sheet";
 import { PriorityBadge } from "@/components/tasks/priority-badge";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,6 +37,8 @@ import { describeGithubArrival, readGithubArrival } from "@/lib/github-connect-c
 import { projectColor } from "@/lib/project-color";
 import { applyProjectPhotoChange } from "@/lib/project-photo-client";
 import { memberRole, PROJECT_ROLE_LABELS, type ProjectRole } from "@/lib/project-roles";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged } from "@/lib/workspace-events";
 
 type StatusFilter = "ALL" | ProjectStatus;
@@ -63,10 +64,10 @@ async function errorMessage(response: Response, fallback: string) {
   return body?.error ?? fallback;
 }
 
-export default function ProjectsPage() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [fetching, setFetching] = useState(true);
+export function ProjectsPage(brought: { projects: Project[]; invitations: Invitation[]; loadedAt: string }) {
+  const [projects, setProjects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const [invitations, setInvitations] = usePageData(brought.invitations, { address: "/api/project-invitations", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const fetching = !useHydrated();
   const [loadError, setLoadError] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ACTIVE");
   const [sheet, setSheet] = useState<{ open: boolean; project: Project | null }>({ open: false, project: null });
@@ -84,31 +85,8 @@ export default function ProjectsPage() {
       setLoadError("");
     } catch {
       setLoadError("Could not load projects.");
-    } finally {
-      setFetching(false);
     }
   }
-
-  async function fetchInvitations() {
-    try {
-      const response = await fetch("/api/project-invitations");
-      if (response.ok) setInvitations((await response.json()) as Invitation[]);
-    } catch {
-      // Invitations stay hidden; projects still load.
-    }
-  }
-
-  useEffect(() => {
-    async function loadInitialData() {
-      await Promise.all([fetchProjects(), fetchInvitations()]);
-    }
-    void loadInitialData();
-  }, []);
-
-  // An invitation answered or a project shared on another device shows up on coming back.
-  useRefreshOnReturn(() => {
-    void Promise.all([fetchProjects(), fetchInvitations()]);
-  });
 
   const counts = {
     ACTIVE: projects.filter((project) => project.status === "ACTIVE").length,
@@ -220,10 +198,8 @@ export default function ProjectsPage() {
         field="name"
         successMessage="Project created"
         editHref={(id) => `/projects/${id}`}
-        onAdded={() => {
-          setStatusFilter((current) => (current === "ALL" ? current : "ACTIVE"));
-          void fetchProjects();
-        }}
+        // Quick add refreshes the page, which brings the new project.
+        onAdded={() => setStatusFilter((current) => (current === "ALL" ? current : "ACTIVE"))}
       />
 
       {invitations.length ? (

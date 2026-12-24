@@ -12,12 +12,12 @@
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Target, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { uiButtonClass, uiCardClass, uiPrimaryButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import type { GoalsWeek } from "@/lib/goals";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { usePageData } from "@/lib/use-page-data";
 import { notifyWorkspaceChanged, openGuestSignupFor } from "@/lib/workspace-events";
 
 type Goal = GoalsWeek["goals"][number];
@@ -235,19 +235,22 @@ function GoalLine({ goal }: { goal: Goal }) {
   );
 }
 
-export default function GoalsPage() {
+export function GoalsPage({ week, loadedAt }: { week: GoalsWeek; loadedAt: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const requestedWeek = searchParams.get("week") ?? "";
-  const [data, setData] = useState<GoalsWeek | null>(null);
+  const requestedWeek = useSearchParams().get("week");
+  const [data, setData] = usePageData<GoalsWeek | null>(week, {
+    address: `/api/goals${requestedWeek ? `?week=${encodeURIComponent(requestedWeek)}` : ""}`,
+    loadedAt,
+    before: null,
+  });
   const [loadError, setLoadError] = useState("");
   const [newGoal, setNewGoal] = useState("");
   const [saving, setSaving] = useState(false);
 
-  async function load(week = data?.week.key ?? requestedWeek) {
+  async function load() {
     try {
-      const response = await fetch(`/api/goals${week ? `?week=${encodeURIComponent(week)}` : ""}`);
+      const response = await fetch(`/api/goals?week=${encodeURIComponent(data?.week.key ?? week.week.key)}`);
       if (!response.ok) throw new Error();
       setData((await response.json()) as GoalsWeek);
       setLoadError("");
@@ -255,23 +258,6 @@ export default function GoalsPage() {
       setLoadError("Could not load your goals.");
     }
   }
-
-  useEffect(() => {
-    async function loadWeek() {
-      try {
-        const response = await fetch(`/api/goals${requestedWeek ? `?week=${encodeURIComponent(requestedWeek)}` : ""}`);
-        if (!response.ok) throw new Error();
-        setData((await response.json()) as GoalsWeek);
-        setLoadError("");
-      } catch {
-        setLoadError("Could not load your goals.");
-      }
-    }
-    void loadWeek();
-  }, [requestedWeek]);
-
-  // Goals and their tasks changed on another device show up on coming back.
-  useRefreshOnReturn(() => void load());
 
   function goToWeek(key: string) {
     router.replace(`${pathname}?week=${key}`, { scroll: false });

@@ -27,7 +27,7 @@ test("coming back with nothing changed costs one small request, and a change sti
 
   await page.clock.install();
   const seen = recordRequests(page);
-  // Home and a project are drawn by the server; Tasks fetches its own list.
+  // Home, a project and a list.
   for (const path of ["/", `/projects/${id}`, "/tasks"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");

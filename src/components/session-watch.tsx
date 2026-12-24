@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 import { uiButtonClass } from "@/components/ui";
 import { PAGE_USER_HEADER } from "@/lib/auth-constants";
 import { cn } from "@/lib/cn";
+import { noticeRequest } from "@/lib/kept-pages";
 import { LIVE_TAB_HEADER } from "@/lib/live-updates-core";
 import { liveTabId } from "@/lib/live-updates";
 import { pageAfterGuestLogin } from "@/lib/login-core";
@@ -46,15 +47,21 @@ export function pageUserHeadersFor(url: string): Record<string, string> {
   return pageUserId && isOwnApiRequest(url, window.location.href) ? { [PAGE_USER_HEADER]: pageUserId, [LIVE_TAB_HEADER]: liveTabId() } : {};
 }
 
-/** Adds the page's user and tab to every fetch of this site's API. Returns the undo. */
+/** Adds the page's user and tab to every fetch of this site's API, and says which ones ask for a page or change something (#777). Returns the undo. */
 function sendPageUserWithFetch() {
   const original = window.fetch;
-  const withPageUser: typeof window.fetch = (input, init) => {
+  const send: typeof window.fetch = (input, init) => {
     const extra = pageUserHeadersFor(input instanceof Request ? input.url : String(input));
     if (!extra[PAGE_USER_HEADER]) return original.call(window, input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const [name, value] of Object.entries(extra)) headers.set(name, value);
     return original.call(window, input, { ...init, headers });
+  };
+  const withPageUser: typeof window.fetch = (input, init) => {
+    const answered = noticeRequest(input, init);
+    const answer = send(input, init);
+    if (answered) void answer.then(answered, answered);
+    return answer;
   };
   window.fetch = withPageUser;
   return () => {

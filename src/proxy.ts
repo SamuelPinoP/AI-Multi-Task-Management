@@ -20,6 +20,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(loginReasonHref("login-required", `${pathname}${search}`), request.url));
   }
 
+  // Links to a task, from search, Home, the Planner and emails, are `/tasks?task=<id>`, and open its own page (#352). They
+  // go straight there, so the list doesn't show for a moment on the way (#777).
+  const task = pathname === "/tasks" ? request.nextUrl.searchParams.get("task") : null;
+  if (task) return NextResponse.redirect(new URL(`/tasks/${encodeURIComponent(task)}`, request.url));
+
   // A cookie whose session has ended still gets this far. Pages then send the
   // visitor to log in and back here (requirePageUser in src/lib/auth.ts), so
   // they need the address; it replaces anything the browser sent under that name.

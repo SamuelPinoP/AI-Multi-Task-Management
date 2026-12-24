@@ -17,7 +17,6 @@
  *   in no section first, then each section as a colored tag over its tasks, then Done; on a
  *   computer, tasks drag from one section to another.
  * - Each task is one line (`TaskRow`); Mark done completes it in place, with Undo in its message.
- * - `?task=<id>` opens that task's page (links from search, Home and the Planner).
  * - Subtasks live inside their parent; the row shows a progress ring, and "Blocked" while the task
  *   waits on open tasks (SMART-02).
  *
@@ -42,12 +41,12 @@ import {
 } from "@dnd-kit/core";
 import { CalendarDays, ChevronDown, FolderOpen, FolderPlus, ListFilter, MoreHorizontal, NotebookText, Plus, Search } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { BulkBar, type BulkNames } from "@/components/tasks/bulk-bar";
 import { sendToIssue } from "@/components/tasks/follows-issue";
-import { loadLabels, useLabels } from "@/components/tasks/label-store";
+import { bringLabels, useLabels } from "@/components/tasks/label-store";
 import { PriorityBadge } from "@/components/tasks/priority-badge";
 import {
   chipAtPointer,
@@ -79,7 +78,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { daysFrom } from "@/lib/home-summary";
-import { labelsOfTask, matchesLabelFilter } from "@/lib/labels";
+import { labelsOfTask, matchesLabelFilter, type Label } from "@/lib/labels";
+import { withLaterChanges } from "@/lib/page-tasks";
 import { comparePriority, priorityLabels } from "@/lib/priority";
 import { projectColor } from "@/lib/project-color";
 import { groupTasksBySection, sortSections, type Section } from "@/lib/sections";
@@ -90,7 +90,8 @@ import { TASK_ORDER_KEY } from "@/lib/task-order";
 import { asListTask } from "@/lib/task-preview";
 import { topLevelTasks } from "@/lib/task-relations";
 import { useDescriptionSearch } from "@/lib/use-description-search";
-import { useRefreshOnReturn } from "@/lib/use-page-activity";
+import { useHydrated } from "@/lib/use-hydrated";
+import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { usePhoneLayout } from "@/lib/use-phone-layout";
 import { notifyWorkspaceChanged, openNewProject, openNewTask, TASK_CREATED_EVENT } from "@/lib/workspace-events";
 
@@ -180,14 +181,18 @@ function toggled(set: ReadonlySet<string>, key: string) {
   return next;
 }
 
-export default function TasksPage() {
+/** `loadedAt` is when the server read the tasks: a refresh keeps what was changed here after that. */
+export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[]; labels: Label[]; loadedAt: string }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const linkedTaskId = searchParams.get("task");
 
-  const [tasks, setTasks] = useState<ListTask[]>([]);
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [fetching, setFetching] = useState(true);
+  const [tasks, setTasks] = usePageData(brought.tasks, {
+    address: "/api/tasks?description=preview",
+    loadedAt: brought.loadedAt,
+    before: NO_ITEMS,
+    merge: (fresh, shown) => withLaterChanges(fresh, shown, brought.loadedAt),
+  });
+  const [projects, setProjects] = usePageData(brought.projects, { address: "/api/projects", loadedAt: brought.loadedAt, before: NO_ITEMS });
+  const fetching = !useHydrated();
   const [loadError, setLoadError] = useState("");
   const [busyIds, setBusyIds] = useState<string[]>([]);
 
@@ -213,7 +218,6 @@ export default function TasksPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const linkedRowRef = useRef<HTMLLIElement | null>(null);
 
   // Phones (#521): the search field opens from its button, and Filter is a sheet.
   const phone = usePhoneLayout();
@@ -230,7 +234,7 @@ export default function TasksPage() {
   const pendingAdd = useRef<string | null>(null);
 
   // Sections (#650): their changes, and dragging tasks into them on a computer.
-  const sectionActions = useSectionActions(projects, setProjects, () => void fetchTasks(false));
+  const sectionActions = useSectionActions(projects, setProjects, () => void fetchTasks());
   const [taskDrag, setTaskDrag] = useState<TaskDrag | null>(null);
   // A short travel before a drag starts, so a click on the row stays a click.
   const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -244,52 +248,26 @@ export default function TasksPage() {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
 
-  async function fetchTasks(showLoading = true) {
+  async function fetchTasks() {
     try {
-      if (showLoading) setFetching(true);
       const response = await fetch("/api/tasks?description=preview");
       if (!response.ok) throw new Error();
       setTasks((await response.json()) as ListTask[]);
       setLoadError("");
     } catch {
       setLoadError("Could not load tasks.");
-    } finally {
-      setFetching(false);
     }
   }
 
-  async function fetchProjects() {
-    try {
-      const response = await fetch("/api/projects");
-      if (response.ok) setProjects((await response.json()) as ProjectItem[]);
-    } catch {
-      // The project filters stay empty; tasks still load.
-    }
-  }
-
-  useEffect(() => {
-    async function loadInitialData() {
-      await Promise.all([fetchTasks(), fetchProjects(), loadLabels(true)]);
-    }
-    void loadInitialData();
-  }, []);
+  useEffect(() => bringLabels(brought.labels), [brought.labels]);
 
   /** Refetch when the app shell's New task dialog adds a task. */
+  const onTaskCreated = useEffectEvent(() => void fetchTasks());
   useEffect(() => {
-    const refresh = () => void fetchTasks(false);
+    const refresh = () => onTaskCreated();
     window.addEventListener(TASK_CREATED_EVENT, refresh);
     return () => window.removeEventListener(TASK_CREATED_EVENT, refresh);
   }, []);
-
-  // Tasks assigned or changed on another device show up on coming back.
-  useRefreshOnReturn(() => {
-    void Promise.all([fetchTasks(false), fetchProjects(), loadLabels(true)]);
-  });
-
-  // Old links (`?task=<id>` from search, Home, emails and notifications) open the task's page (#352).
-  useEffect(() => {
-    if (linkedTaskId) router.replace(`/tasks/${encodeURIComponent(linkedTaskId)}`);
-  }, [linkedTaskId, router]);
 
   // The page has only the start of each description, so the server looks through the rest (#768).
   const query = searchQuery.trim().toLowerCase();
@@ -460,7 +438,7 @@ export default function TasksPage() {
     try {
       await sendBulk({ restore: previous });
       notifyWorkspaceChanged();
-      await fetchTasks(false);
+      await fetchTasks();
       toast.success("Change undone");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not undo the change.");
@@ -474,7 +452,7 @@ export default function TasksPage() {
     try {
       const result = (await sendBulk({ ids, change })) as { previous: TaskSnapshot[] };
       notifyWorkspaceChanged();
-      await fetchTasks(false);
+      await fetchTasks();
       toast.success(describeBulkChange(change, ids.length, names), {
         action: { label: "Undo", onClick: () => void undoBulk(result.previous) },
       });
@@ -497,7 +475,7 @@ export default function TasksPage() {
     // Sub-tasks go with their parent.
     setTasks((current) => current.map((task) => (moving.has(task.id) || (task.parentId && moving.has(task.parentId)) ? { ...task, sectionId } : task)));
     void applyBulk({ sectionId }, name ? { section: name } : {}, ids).then((saved) => {
-      if (!saved) void fetchTasks(false);
+      if (!saved) void fetchTasks();
     });
   }
 
@@ -557,7 +535,7 @@ export default function TasksPage() {
                 return;
               }
               notifyWorkspaceChanged();
-              await fetchTasks(false);
+              await fetchTasks();
               toast.success("Tasks restored");
             })(),
         },
@@ -592,7 +570,7 @@ export default function TasksPage() {
       if (!response.ok) throw new Error(await errorMessage(response, "Could not update the task."));
       await response.json();
       // Refetch: the parent's progress ring and other tasks' "Blocked" badges may change too.
-      await fetchTasks(false);
+      await fetchTasks();
       notifyWorkspaceChanged();
       return true;
     } catch (error) {
@@ -735,7 +713,7 @@ export default function TasksPage() {
       ) : inDescriptions.failed ? (
         <p role="status" className="border-b border-line px-4 py-3 text-sm text-muted sm:px-6">
           Could not search inside the descriptions, so some tasks may be missing.{" "}
-          <button type="button" onClick={() => void fetchTasks(false)} className="font-semibold underline">Try again</button>
+          <button type="button" onClick={() => void fetchTasks()} className="font-semibold underline">Try again</button>
         </p>
       ) : null}
 
@@ -796,10 +774,8 @@ export default function TasksPage() {
                   return (
                     <TaskRowPhone
                       key={task.id}
-                      ref={task.id === linkedTaskId ? linkedRowRef : undefined}
                       task={task}
                       now={now}
-                      highlighted={task.id === linkedTaskId}
                       busy={busyIds.includes(task.id)}
                       showDescription={showDescriptions}
                       showNumber={showTaskIds}
@@ -817,10 +793,8 @@ export default function TasksPage() {
                 return (
                   <Row
                     key={task.id}
-                    ref={task.id === linkedTaskId ? linkedRowRef : undefined}
                     task={task}
                     now={now}
-                    highlighted={task.id === linkedTaskId}
                     busy={busyIds.includes(task.id)}
                     showProject={false}
                     showDescription={showDescriptions}

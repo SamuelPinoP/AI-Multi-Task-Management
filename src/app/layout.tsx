@@ -1,9 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { cookies } from "next/headers";
+import { Suspense } from "react";
 import "./globals.css";
 import { AiChatProvider } from "@/components/ai/ai-chat-provider";
 import { AppShell } from "@/components/app-shell";
+import { PageSkeleton } from "@/components/page-skeleton";
 import { ServiceWorkerRegistration } from "@/components/pwa";
 import { SessionWatch } from "@/components/session-watch";
 import { ThemeInitScript, ThemeProvider } from "@/components/theme-provider";
@@ -93,7 +95,7 @@ export default async function RootLayout({
                 integrations={isMcpEnabled(process.env) || isMobileAppEnabled(process.env)}
                 liveUpdates={realtimeSettings(process.env) !== null}
               >
-                {children}
+                <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
               </AppShell>
             </AiChatProvider>
           </UserTimeZoneProvider>

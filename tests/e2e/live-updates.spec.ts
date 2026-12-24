@@ -116,6 +116,34 @@ test("a teammate's tasks and messages show in open pages within 3 seconds, witho
   await expect(teammate.getByText(message)).toBeVisible({ timeout: 3_000 });
 });
 
+test("a tab that was still loading when a teammate changed something shows it too (#777)", async ({ page, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const { project, teammate, ownerId } = await team(browser, baseURL, page);
+  const context = page.context();
+  await page.close();
+
+  // Alone in its browser, and then beside the tab that holds the browser's socket.
+  for (const place of ["first", "second"]) {
+    await expect.poll(() => openSockets(ownerId)).toBe(place === "first" ? 0 : 1);
+    const tab = await context.newPage();
+    // It has its page from the server, but none of its scripts yet, so it can't hear of a change.
+    let letScriptsIn = () => {};
+    const scriptsIn = new Promise<void>((resolve) => (letScriptsIn = resolve));
+    await tab.route("**/_next/static/**/*.js", async (route) => {
+      await scriptsIn;
+      await route.continue();
+    });
+    await tab.goto("/tasks", { waitUntil: "domcontentloaded" });
+
+    const title = uniqueName(`Meanwhile, ${place}`);
+    const hints = await hintsSentTo(ownerId);
+    expect((await fromTab(teammate, "/api/tasks", "POST", { title, projectId: project.id })).status).toBe(201);
+    await expect.poll(() => hintsSentTo(ownerId)).toBe(hints + 1);
+    letScriptsIn();
+    await expect(tab.getByRole("button", { name: `Mark done: ${title}` }), `the ${place} tab`).toBeVisible();
+  }
+});
+
 test("while nothing changes, an open chat asks the app nothing, and a hint brings the next message", async ({ page, browser, baseURL }) => {
   test.setTimeout(120_000);
   const { project, teammate, teammateId } = await team(browser, baseURL, page);
