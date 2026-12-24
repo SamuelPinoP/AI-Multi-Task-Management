@@ -101,7 +101,8 @@ test("your picture opens the account sheet, and so does Settings and theme in th
       - link "Account settings"
       - button "Send feedback"
       - radiogroup "Theme":
-        - radio "Light" [checked]
+        - radio "System" [checked]
+        - radio "Light"
         - radio "Dark"
       - radiogroup "Accent":
         - radio "Teal" [checked]
@@ -208,6 +209,37 @@ for (const who of ["someone signed in", "a guest"]) {
     }
   });
 }
+
+test("on a 320 px screen the account sheet has room for its settings at every text size", async ({ page, isMobile }) => {
+  test.skip(!isMobile, PHONES_ONLY);
+  await signUpAndLogIn(page, "Narrow sheet");
+  await page.setViewportSize({ width: 320, height: 640 });
+
+  for (const { id, name: size } of TEXT_SIZES) {
+    await page.evaluate((value) => localStorage.setItem("ai-multi-text-size", value), id);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-text-size", id);
+    await openAccountMenu(page);
+    for (const setting of ["Theme", "Accent", "Text size"]) {
+      // Its name, then its choices.
+      const parts = await accountMenu(page)
+        .getByRole("radiogroup", { name: setting, exact: true })
+        .evaluate((row) =>
+          [row.firstElementChild!, ...row.querySelectorAll("label")].map((part) => {
+            const { left, right, top, bottom } = part.getBoundingClientRect();
+            return { left, right, top, bottom };
+          }),
+        );
+      let before = { right: 0, bottom: 0 };
+      for (const [index, part] of parts.entries()) {
+        const what = `${size}: ${setting}, part ${index + 1}`;
+        expect(part.left >= before.right || part.top >= before.bottom, `${what} starts after what's before it, or below`).toBe(true);
+        expect(part.right, `${what} ends on the screen`).toBeLessThanOrEqual(320);
+        before = part;
+      }
+    }
+  }
+});
 
 test("an open chat has its own bar with the way back, and the list of chats has the app's", async ({ page, isMobile }) => {
   await continueAsGuest(page);

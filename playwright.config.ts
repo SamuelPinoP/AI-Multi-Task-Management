@@ -129,7 +129,7 @@ export default defineConfig({
       // The browser flows again on a phone-sized screen.
       name: "mobile",
       use: { ...devices["Pixel 7"] },
-      testMatch: /(workspace|app-shell|tab-switch|accent-color|home|tasks|quick-add|projects|notes|events|calendar|accessibility|project-insights|subtasks|goals|linked-notes|project-templates|project-github|project-github-app|project-github-checks|project-github-import|project-github-issues|project-github-sync|tree|chat-composer|message-boxes|chat-messages|chat-search|phone-fields|text-size|labels|bulk-edit|tasks-by-project|tasks-phone|project-sections|send-to-github|task-comments|direct-messages|project-members|add-people|top-bar|usage|users|feedback|ai-page|ai-proposal-card|ai-tickets|ai-bar|ai-dock|ai-focus|guest-mode|guest-login|guest-start|other-tabs|integrations|oauth|task-numbers|task-estimates|login-reasons|local-drafts|link-prefetch|attachments).spec.ts/,
+      testMatch: /(workspace|app-shell|tab-switch|accent-color|theme|home|tasks|quick-add|projects|notes|events|calendar|accessibility|project-insights|subtasks|goals|linked-notes|project-templates|project-github|project-github-app|project-github-checks|project-github-import|project-github-issues|project-github-sync|tree|chat-composer|message-boxes|chat-messages|chat-search|phone-fields|text-size|labels|bulk-edit|tasks-by-project|tasks-phone|project-sections|send-to-github|task-comments|direct-messages|project-members|add-people|top-bar|usage|users|feedback|ai-page|ai-proposal-card|ai-tickets|ai-bar|ai-dock|ai-focus|guest-mode|guest-login|guest-start|other-tabs|integrations|oauth|task-numbers|task-estimates|login-reasons|local-drafts|link-prefetch|attachments).spec.ts/,
     },
   ],
 });

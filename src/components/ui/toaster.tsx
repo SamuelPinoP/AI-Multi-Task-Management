@@ -63,7 +63,7 @@ export function keepToastsAbove(element: HTMLElement | null) {
 }
 
 export function Toaster() {
-  const { theme } = useTheme();
+  const { resolvedTheme } = useTheme();
   // The server can't know the saved theme, so mount after hydration.
   const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
 
@@ -71,7 +71,7 @@ export function Toaster() {
 
   return (
     <SonnerToaster
-      theme={theme}
+      theme={resolvedTheme}
       position="bottom-right"
       closeButton
       toastOptions={{

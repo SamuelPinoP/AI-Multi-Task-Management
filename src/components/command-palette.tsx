@@ -109,7 +109,7 @@ export function CommandPalette({
   integrations: boolean;
 }) {
   const router = useRouter();
-  const { theme, setTheme, accent, setAccent } = useTheme();
+  const { resolvedTheme, toggleTheme, accent, setAccent } = useTheme();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchData>(emptyResults);
 
@@ -174,9 +174,9 @@ export function CommandPalette({
                   </CommandItem>
                 ) : null}
                 {showTheme ? (
-                  <CommandItem value="action-theme" onSelect={() => { setTheme(theme === "dark" ? "light" : "dark"); close(); }}>
-                    {theme === "dark" ? <Sun /> : <Moon />}
-                    Switch to {theme === "dark" ? "light" : "dark"} theme
+                  <CommandItem value="action-theme" onSelect={() => { toggleTheme(); close(); }}>
+                    {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+                    Switch to {resolvedTheme === "dark" ? "light" : "dark"} theme
                   </CommandItem>
                 ) : null}
                 {accentOptions.map((option) => (

@@ -1,19 +1,25 @@
 "use client";
 
 import { Moon, Sun } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ACCENTS, DEFAULT_ACCENT, isAccent, type Accent } from "@/lib/accent";
 import { DEFAULT_TEXT_SIZE, isTextSize, TEXT_SIZES, type TextSize } from "@/lib/text-size";
 
 const STORAGE_KEY = "ai-multi-theme";
 const ACCENT_STORAGE_KEY = "ai-multi-accent";
 const TEXT_SIZE_STORAGE_KEY = "ai-multi-text-size";
+const DARK_DEVICE_QUERY = "(prefers-color-scheme: dark)";
 
-type Theme = "light" | "dark";
+type ResolvedTheme = "light" | "dark";
+type Theme = "system" | ResolvedTheme;
 
 type ThemeContextValue = {
+  /** What someone picked. System, which everyone starts with, goes by the device (#807). */
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  /** What shows: light or dark, also with System. */
+  resolvedTheme: ResolvedTheme;
+  /** Picks light or dark, the one that doesn't show. */
   toggleTheme: () => void;
   accent: Accent;
   setAccent: (accent: Accent) => void;
@@ -24,17 +30,25 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function getPreferredTheme(): Theme {
-  if (typeof window === "undefined") return "light";
+  if (typeof window === "undefined") return "system";
 
   const savedTheme = localStorage.getItem(STORAGE_KEY);
-  if (savedTheme === "light" || savedTheme === "dark") return savedTheme;
-
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
+  return savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system";
 }
 
-function applyTheme(theme: Theme) {
+function getDeviceTheme(): ResolvedTheme {
+  if (typeof window === "undefined") return "light";
+
+  return window.matchMedia(DARK_DEVICE_QUERY).matches ? "dark" : "light";
+}
+
+function subscribeToDevice(onChange: () => void) {
+  const query = window.matchMedia(DARK_DEVICE_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function applyTheme(theme: ResolvedTheme) {
   document.documentElement.classList.toggle("dark", theme === "dark");
 }
 
@@ -66,10 +80,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => getPreferredTheme());
   const [accent, setAccentState] = useState<Accent>(() => getPreferredAccent());
   const [textSize, setTextSizeState] = useState<TextSize>(() => getPreferredTextSize());
+  // The device's theme can change while the app is open, as at sunset. The first render reads it
+  // too (the last argument): with the server's guess, light, a dark page would lose its dark
+  // class and get it back.
+  const deviceTheme = useSyncExternalStore(subscribeToDevice, getDeviceTheme, getDeviceTheme);
+  const resolvedTheme = theme === "system" ? deviceTheme : theme;
 
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
+    applyTheme(resolvedTheme);
+  }, [resolvedTheme]);
 
   useEffect(() => {
     applyAccent(accent);
@@ -81,11 +100,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // A choice is saved when someone makes it, never when the app starts (#526). A save on start
   // wrote back the value the first render read, over anything stored in between, such as a
-  // test's setItem right after a page shows. Until someone picks a theme, each load follows
-  // the device's light or dark setting.
+  // test's setItem right after a page shows. No saved theme means System, so picking it forgets
+  // the one picked before.
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);
-    localStorage.setItem(STORAGE_KEY, next);
+    if (next === "system") localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, next);
   }, []);
 
   const setAccent = useCallback((next: Accent) => {
@@ -102,15 +122,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     () => ({
       theme,
       setTheme,
+      resolvedTheme,
       toggleTheme: () => {
-        setTheme(theme === "dark" ? "light" : "dark");
+        setTheme(resolvedTheme === "dark" ? "light" : "dark");
       },
       accent,
       setAccent,
       textSize,
       setTextSize,
     }),
-    [theme, accent, textSize, setTheme, setAccent, setTextSize],
+    [theme, resolvedTheme, accent, textSize, setTheme, setAccent, setTextSize],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
@@ -146,7 +167,7 @@ export function ThemeInitScript() {
   const script = `(() => {
     const STORAGE_KEY = '${STORAGE_KEY}';
     const savedTheme = localStorage.getItem(STORAGE_KEY);
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const prefersDark = window.matchMedia('${DARK_DEVICE_QUERY}').matches;
     const theme = savedTheme === 'light' || savedTheme === 'dark'
       ? savedTheme
       : (prefersDark ? 'dark' : 'light');
