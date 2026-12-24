@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { accountMenuButton, continueAsGuest, expectHome, pressToOpen, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
+import { continueAsGuest, expectHome, expectSignedInAs, pressToOpen, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
 
 /*
  * The guest's log-in pop-up (#543): in a guest workspace, Log in opens over the page, like Sign up,
@@ -66,7 +66,7 @@ test("Log in opens over the page, and logging in lands on the same page of the a
   await logIn(page, account.email, account.password);
   await expect(page.getByRole("heading", { level: 1, name: "Notes" })).toBeVisible();
   await expect(page).toHaveURL(/\/notes$/);
-  await expect(accountMenuButton(page)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectSignedInAs(page, account.name);
   await expect(page.getByRole("region", { name: "Guest workspace" })).toHaveCount(0);
 });
 
@@ -172,7 +172,7 @@ test("Log in works from the keyboard alone, and Esc goes back to where it opened
   await page.keyboard.type(account.password);
   await page.keyboard.press("Enter");
   await expectHome(page);
-  await expect(accountMenuButton(page)).toHaveAccessibleName(`${account.name} Settings and theme`);
+  await expectSignedInAs(page, account.name);
 });
 
 test("logging in from a guest's own project lands on Projects, and from the AI's pop-up on the AI", async ({ page, browser, baseURL }) => {

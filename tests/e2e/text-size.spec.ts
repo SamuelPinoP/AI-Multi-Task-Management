@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, openAccountMenu } from "./helpers";
+import { accountMenuChoice, continueAsGuest, openAccountMenu } from "./helpers";
 
 /*
  * Text size (DES-19, #338): the account menu's four sizes set the root font
@@ -36,15 +36,15 @@ test("the account menu changes the text size of the whole app, and a reload keep
   expect(await buttonHeight()).toBe(34);
 
   await openAccountMenu(page);
-  const defaultSize = page.getByRole("menuitemradio", { name: "Default", exact: true });
-  const large = page.getByRole("menuitemradio", { name: "Large", exact: true });
-  await expect(defaultSize).toHaveAttribute("aria-checked", "true");
+  const defaultSize = accountMenuChoice(page, /\bDefault$/);
+  const large = accountMenuChoice(page, /\bLarge$/);
+  await expect(defaultSize).toBeChecked();
   await large.click();
 
   await expect(html).toHaveAttribute("data-text-size", "large");
   // The menu stays open for trying more sizes, and shows which one is picked.
-  await expect(large).toHaveAttribute("aria-checked", "true");
-  await expect(defaultSize).toHaveAttribute("aria-checked", "false");
+  await expect(large).toBeChecked();
+  await expect(defaultSize).not.toBeChecked();
   // Text and spacing both grow: 14px body text becomes 15.75px, and the 34px search button 38.25px.
   expect(await rootFontSize(page)).toBe(18);
   expect(await classFontSize(page, "text-sm")).toBe(15.75);
@@ -92,8 +92,8 @@ test("starting the app saves no theme, accent or text size, and picking one save
   await continueAsGuest(page);
   // The menu opens once the app has started, and React runs the start's effects before that.
   await openAccountMenu(page);
-  const large = page.getByRole("menuitemradio", { name: "Large", exact: true });
-  await expect(large).toHaveAttribute("aria-checked", "false");
+  const large = accountMenuChoice(page, /\bLarge$/);
+  await expect(large).not.toBeChecked();
   expect(await saves()).toEqual([]);
 
   await large.click();
@@ -104,7 +104,7 @@ test("starting the app saves no theme, accent or text size, and picking one save
 test("Small shrinks the text but keeps the smallest text at 11px, and phone fields at 16px", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   await openAccountMenu(page);
-  await page.getByRole("menuitemradio", { name: "Small", exact: true }).click();
+  await accountMenuChoice(page, /\bSmall$/).click();
   await expect(page.locator("html")).toHaveAttribute("data-text-size", "small");
 
   expect(await rootFontSize(page)).toBe(15);

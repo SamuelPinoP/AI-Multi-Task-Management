@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { continueAsGuest, openAccountMenu, signUpAndLogIn } from "./helpers";
+import { accountMenu, accountMenuItem, continueAsGuest, openAccountMenu, signUpAndLogIn } from "./helpers";
 
 // Send feedback (#430), design A: in the profile menu, right under Account settings. The e2e server lists
 // an admin in ADMIN_EMAILS and sends no email, so a sent message ends at the toast.
@@ -8,9 +8,10 @@ test("someone sends feedback from the profile menu", async ({ page }) => {
   await signUpAndLogIn(page, "Feedback sender");
 
   await openAccountMenu(page);
-  const names = (await page.getByRole("menuitem").allInnerTexts()).map((name) => name.trim());
+  await expect(accountMenuItem(page, "Send feedback")).toBeVisible();
+  const names = (await accountMenu(page).locator("a, button, [role=menuitem]").allInnerTexts()).map((name) => name.trim());
   expect(names.indexOf("Send feedback")).toBe(names.indexOf("Account settings") + 1);
-  await page.getByRole("menuitem", { name: "Send feedback" }).click();
+  await accountMenuItem(page, "Send feedback").click();
 
   const dialog = page.getByRole("dialog", { name: "Send feedback" });
   await expect(dialog).toBeVisible();
@@ -29,7 +30,7 @@ test("someone sends feedback from the profile menu", async ({ page }) => {
 
   // Opened again, it starts empty.
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Send feedback" }).click();
+  await accountMenuItem(page, "Send feedback").click();
   await expect(page.getByRole("dialog", { name: "Send feedback" }).getByLabel("Your feedback")).toHaveValue("");
   await expect(page.getByRole("dialog", { name: "Send feedback" }).getByLabel("Samuel can email me about this")).not.toBeChecked();
   await page.getByRole("dialog", { name: "Send feedback" }).getByRole("button", { name: "Cancel" }).click();
@@ -39,8 +40,8 @@ test("someone sends feedback from the profile menu", async ({ page }) => {
 test("a guest has no Send feedback, and the address refuses them", async ({ page }) => {
   await continueAsGuest(page);
   await openAccountMenu(page);
-  await expect(page.getByRole("menuitem", { name: "Leave guest workspace" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Send feedback" })).toHaveCount(0);
+  await expect(accountMenuItem(page, "Leave guest workspace")).toBeVisible();
+  await expect(accountMenuItem(page, "Send feedback")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const response = await page.request.post("/api/feedback", { data: { message: "Hello" } });

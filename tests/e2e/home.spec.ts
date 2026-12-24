@@ -44,11 +44,9 @@ test("search is a button on Home, left of Plan my day, now that no page has a se
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
   await expect(page.getByText("Search or run a command")).toHaveCount(0);
   if (isMobile) {
-    // Phones keep a slim bar for the menu button and the page's name, without search.
-    const bar = page.getByRole("banner");
-    await expect(bar.getByRole("button", { name: /^Open navigation/ })).toBeVisible();
-    await expect(bar).toContainText("Tasks");
-    await expect(bar.getByRole("button", { name: "Search" })).toHaveCount(0);
+    // A phone's top bar has search on every page (#779).
+    await page.getByRole("banner").getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByPlaceholder("Search or run a command...")).toBeFocused();
   } else {
     // Desktop has no bar above the page; Ctrl+K still opens search from anywhere.
     await expect(page.getByRole("banner")).toHaveCount(0);

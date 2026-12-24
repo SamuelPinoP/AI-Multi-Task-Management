@@ -163,10 +163,9 @@ test("search finds a task by AM-142 or 142, on the Tasks page and in Ctrl K", as
     await expect(otherRow, query).toHaveCount(0);
   }
 
-  // Ctrl K lists it with its number after the title, and opens it. A guest's phone has Sign up free where its
-  // Search button goes, and the palette is the same component there.
-  if (isMobile) return;
-  await page.keyboard.press("Control+K");
+  // The app's search lists it with its number after the title, and opens it.
+  if (isMobile) await page.getByRole("banner").getByRole("button", { name: "Search", exact: true }).click();
+  else await page.keyboard.press("Control+K");
   await page.getByPlaceholder("Search or run a command...").fill(`AM-${found.number}`);
   const option = page.getByRole("option", { name: new RegExp(found.title) });
   await expect(option).toContainText(`AM-${found.number}`);

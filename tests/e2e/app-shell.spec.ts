@@ -1,5 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
-import { accountMenuButton, continueAsGuest, expectHome, openAccountMenu, openSection, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import {
+  accountMenu,
+  accountMenuButton,
+  accountMenuChoice,
+  accountMenuItem,
+  continueAsGuest,
+  expectHome,
+  openAccountMenu,
+  openSection,
+  queryDatabase,
+  signUpAndLogIn,
+  uniqueName,
+} from "./helpers";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -24,7 +36,7 @@ test("New task adds a task, updates the sidebar and is found by search", async (
     await expect(page.getByRole("link", { name: "Tasks, 1 open" })).toBeVisible();
     await page.keyboard.press("Control+K");
   } else {
-    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Search" }).click();
   }
 
   await page.getByPlaceholder("Search or run a command...").fill(title);
@@ -58,7 +70,7 @@ test("Account menu switches the theme, a reload keeps it, and logs out", async (
   await continueAsGuest(page);
 
   await openAccountMenu(page);
-  await page.getByRole("menuitemradio", { name: /Dark/ }).click();
+  await accountMenuChoice(page, /^Dark/).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   // Picking a theme saves it (#526), so the next load starts dark.
   await page.keyboard.press("Escape");
@@ -68,7 +80,7 @@ test("Account menu switches the theme, a reload keeps it, and logs out", async (
   // A guest workspace has no password, so leaving it asks first (#458). Then, like any signed-out
   // visitor (#544), a new guest workspace opens, with the sample content this one didn't have.
   await openAccountMenu(page);
-  await page.getByRole("menuitem", { name: "Leave guest workspace" }).click();
+  await accountMenuItem(page, "Leave guest workspace").click();
   await page.getByRole("dialog", { name: "Leave the guest workspace?" }).getByRole("button", { name: "Leave" }).click();
   await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
   await expectHome(page);
@@ -79,14 +91,14 @@ test("Account menu switches the theme, a reload keeps it, and logs out", async (
 test("the settings menu opens the Privacy Policy and the Terms of Service", async ({ page }) => {
   await continueAsGuest(page);
   await openAccountMenu(page);
-  await page.getByRole("group", { name: "Legal" }).getByRole("menuitem", { name: "Privacy Policy" }).click();
+  await accountMenuItem(page, "Privacy Policy").click();
   await expect(page).toHaveURL(/\/privacy$/);
   await expect(page.getByRole("heading", { level: 1, name: "Privacy Policy" })).toBeVisible();
 
   await page.goBack();
   await expectHome(page);
   await openAccountMenu(page);
-  await page.getByRole("group", { name: "Legal" }).getByRole("menuitem", { name: "Terms of Service" }).click();
+  await accountMenuItem(page, "Terms of Service").click();
   await expect(page).toHaveURL(/\/terms$/);
   await expect(page.getByRole("heading", { level: 1, name: "Terms of Service" })).toBeVisible();
 });
@@ -94,9 +106,9 @@ test("the settings menu opens the Privacy Policy and the Terms of Service", asyn
 test("an account's settings menu has both documents too", async ({ page }) => {
   await signUpAndLogIn(page, "Legal menu");
   await openAccountMenu(page);
-  const legal = page.getByRole("group", { name: "Legal" });
-  await expect(legal.getByRole("menuitem", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
-  await expect(legal.getByRole("menuitem", { name: "Terms of Service" })).toHaveAttribute("href", "/terms");
+  await expect(accountMenu(page).getByRole("group", { name: "Legal" })).toBeVisible();
+  await expect(accountMenuItem(page, "Privacy Policy")).toHaveAttribute("href", "/privacy");
+  await expect(accountMenuItem(page, "Terms of Service")).toHaveAttribute("href", "/terms");
 });
 
 test("Sidebar collapses and stays collapsed after a reload", async ({ page, isMobile }) => {

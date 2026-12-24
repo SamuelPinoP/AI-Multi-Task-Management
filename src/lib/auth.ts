@@ -214,10 +214,11 @@ export function mustConfirmEmail(user: Pick<AuthUser, "isGuest" | "emailVerified
  * Whoever the session cookie belongs to, whether or not their email is
  * confirmed. Only the "Check your email" page and its routes need the
  * unconfirmed ones; everything else calls getCurrentUser(). It also brings
- * where the AI bar shows (#308), which the root layout needs on every page,
- * so that costs no second query.
+ * what the root layout needs on every page, so that costs no second query:
+ * where the AI bar shows (#308), and the username, which names an account that
+ * has no name (#779).
  */
-export async function getSessionUser(): Promise<(AuthUser & { aiDock: AiDockState | null }) | null> {
+export async function getSessionUser(): Promise<(AuthUser & { username: string | null; aiDock: AiDockState | null }) | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
@@ -229,7 +230,7 @@ export async function getSessionUser(): Promise<(AuthUser & { aiDock: AiDockStat
       createdAt: true,
       expiresAt: true,
       user: {
-        select: { id: true, name: true, email: true, isGuest: true, emailVerifiedAt: true, lastActiveAt: true, aiDock: true, timeZone: true },
+        select: { id: true, name: true, username: true, email: true, isGuest: true, emailVerifiedAt: true, lastActiveAt: true, aiDock: true, timeZone: true },
       },
     },
   });

@@ -134,21 +134,46 @@ export async function openSection(page: Page, name: string) {
 }
 
 /**
- * The profile menu's button: in the sidebar's bottom bar (#404), or in a phone's top bar (#461).
- * Its name is the person's name followed by "Settings and theme", the words it shows.
+ * The account menu's button in the sidebar's bottom bar (#404). Its name is the person's name followed by "Settings
+ * and theme", the words it shows. A phone's menu has it too, and there it opens the account sheet (#779).
  */
-export function accountMenuButton(page: Page, options: { includeHidden?: boolean } = {}) {
-  return page.getByRole("button", { name: /Settings and theme$/, ...options });
+export function accountMenuButton(page: Page) {
+  return page.getByRole("button", { name: /Settings and theme$/ });
+}
+
+/** Who the page shows as signed in: in the sidebar's bottom bar, or by the picture in a phone's top bar (#779). */
+export async function expectSignedInAs(page: Page, name: string) {
+  const sidebar = page.getByRole("button", { name: `${name} Settings and theme`, exact: true });
+  await expect(sidebar.or(page.getByRole("button", { name: `Account: ${name}`, exact: true }))).toBeVisible();
 }
 
 /**
- * Opens the profile menu: from the sidebar on wide screens, from the top bar on a phone (#461), or from
- * inside the menu sheet on the pages that have no top bar, such as the AI page and chats.
+ * Opens the account's settings: the menu in the sidebar's bottom bar on wide screens, or the account sheet on a phone
+ * (#779). The picture in the top bar opens that one, and a guest, who has Sign up there, opens it from the menu.
  */
 export async function openAccountMenu(page: Page) {
-  const button = accountMenuButton(page);
+  const button = page.getByRole("button", { name: /^Account: |Settings and theme$/ });
   if (!(await button.isVisible())) await page.getByRole("button", { name: /^Open navigation/ }).click();
   await button.click();
+}
+
+/** What openAccountMenu opens. */
+export function accountMenu(page: Page) {
+  return page.getByRole("menu").or(page.getByRole("dialog", { name: /^(Account: .+|Guest workspace)$/ }));
+}
+
+/** One of its lines, by its exact name or a pattern: an item of the menu, or a link or a button in the sheet. */
+export function accountMenuItem(page: Page, name: string | RegExp) {
+  const menu = accountMenu(page);
+  const named = { name, exact: true };
+  return menu.getByRole("menuitem", named).or(menu.getByRole("link", named)).or(menu.getByRole("button", named));
+}
+
+/** One of its choices, such as the Dark theme or the Blue accent color. The sheet's text sizes are "L, Large". */
+export function accountMenuChoice(page: Page, name: string | RegExp) {
+  const menu = accountMenu(page);
+  const named = { name, exact: true };
+  return menu.getByRole("menuitemradio", named).or(menu.getByRole("radio", named));
 }
 
 /** The + in a phone's bottom tabs. It opens the New task pop-up, on the Tasks page too (#667). */

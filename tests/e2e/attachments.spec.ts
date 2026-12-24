@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { addTask, attachments, file, inCloud, kept, letAWeekPass, listen, openTask, pick } from "./attached-files";
-import { continueAsGuest, logIn, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, continueAsGuest, logIn, openAccountMenu, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Files attached to notes and tasks (#743). Each device is a browser of its own, with its own storage, so what one has
 // another gets only through the cloud. Here that's a folder the app serves in place of the R2 bucket
@@ -293,7 +293,7 @@ test("a file removed from one device stays on the others, and one anyone deletes
   await expect(attachments(page).getByText("sample-tasks.csv")).toHaveCount(0);
 });
 
-test("logging out takes the files out of the browser, and asks first when they're nowhere else", async ({ page, browser }) => {
+test("logging out takes the files out of the browser, and asks first when they're nowhere else", async ({ page, browser, isMobile }) => {
   test.setTimeout(120_000);
   const person = await signUpAndLogIn(page, "E2E files");
   const address = await addTask(page);
@@ -304,13 +304,15 @@ test("logging out takes the files out of the browser, and asks first when they'r
 
   const logOut = async () => {
     await openAccountMenu(page);
-    await page.getByRole("menuitem", { name: "Log out" }).click();
+    await accountMenuItem(page, "Log out").click();
   };
   await logOut();
   const ask = page.getByRole("dialog", { name: "Log out and delete files?" });
   await expect(ask).toContainText("“sample-photo.png”");
   await ask.getByRole("button", { name: "Cancel" }).click();
   await expect(ask).toBeHidden();
+  // A phone is back in the account sheet, which asked (#779).
+  if (isMobile) await page.keyboard.press("Escape");
   await expect(file(page, "Open", "sample-photo.png")).toBeEnabled();
 
   // A new sign-in asks for it by opening the task, and this device sends it as soon as someone is back at it.
