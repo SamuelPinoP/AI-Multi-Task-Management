@@ -353,6 +353,14 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
   `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
   at `/api/mobile`.
+- **Who is signed in** (#760): the three token answers to the app (the token
+  endpoint's, for a code and for a refresh token, and Google sign-in's below)
+  also have `email` and `name`, so it can show whose account it is. They are
+  the account's address, and the name the website shows for the person: theirs,
+  or the username without one, or the address without either
+  (`src/lib/account-name.ts`). Each answer has them as they are then, so a
+  change reaches the phone with its next refresh. AI apps' answers have
+  neither, and no log does.
 - **Continue with Google** (#725): the app can also sign in in one tap with
   Android's own account sheet (Credential Manager), with no browser and no
   Allow step. The contract is SamuelPinoP/Multi#850's; the code is in

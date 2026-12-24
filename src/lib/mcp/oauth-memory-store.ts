@@ -1,16 +1,16 @@
 // Sign-in's tables kept in memory (#477), doing what prismaOAuthStore's queries do, for the unit tests of
 // sign-in's endpoints (oauth-server.test.ts) and the Android app's Google sign-in (#725).
-import { mayConnectApps, type AccountCheck, type NewAuthorizationCode, type NewRefreshToken, type OAuthStore, type RegisteredClient } from "./oauth-store";
+import type { NewAuthorizationCode, NewRefreshToken, OAuthStore, RegisteredClient, StoredAccount } from "./oauth-store";
 
 export type Grant = { id: string; userId: string; clientId: string; clientName: string; clientAddress: string; scopes: string[]; revokedAt: Date | null };
 
 /** The tables, kept in memory, doing what prismaOAuthStore's queries do. */
-export function memoryStore(accounts: Map<string, AccountCheck>) {
+export function memoryStore(accounts: Map<string, StoredAccount>) {
   const clients = new Map<string, RegisteredClient>();
   const codes = new Map<string, NewAuthorizationCode & { usedAt: Date | null; grantId: string | null }>();
   const grants = new Map<string, Grant>();
   const refreshTokens = new Map<string, NewRefreshToken & { grantId: string; createdAt: Date }>();
-  const allowed = (userId: string) => mayConnectApps(accounts.get(userId)!);
+  const accountOf = (userId: string) => ({ ...accounts.get(userId)! });
   const revoke = (grantId: string, now: Date) => {
     const grant = grants.get(grantId);
     if (grant && !grant.revokedAt) grant.revokedAt = now;
@@ -22,7 +22,7 @@ export function memoryStore(accounts: Map<string, AccountCheck>) {
     createCode: async (code) => void codes.set(code.codeHash, { ...code, usedAt: null, grantId: null }),
     async findCode(codeHash) {
       const code = codes.get(codeHash);
-      return code ? { ...code, accountAllowed: allowed(code.userId) } : null;
+      return code ? { ...code, account: accountOf(code.userId) } : null;
     },
     async claimCode(codeHash, now) {
       const code = codes.get(codeHash);
@@ -45,7 +45,7 @@ export function memoryStore(accounts: Map<string, AccountCheck>) {
       const token = refreshTokens.get(id);
       if (!token) return null;
       const grant = grants.get(token.grantId)!;
-      return { ...token, grant: { userId: grant.userId, clientId: grant.clientId, revoked: Boolean(grant.revokedAt), accountAllowed: allowed(grant.userId) } };
+      return { ...token, grant: { userId: grant.userId, clientId: grant.clientId, revoked: Boolean(grant.revokedAt), account: accountOf(grant.userId) } };
     },
     async rotateRefreshToken({ id, oldHash, newHash, expiresAt }) {
       const token = refreshTokens.get(id);

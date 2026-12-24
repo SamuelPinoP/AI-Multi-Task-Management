@@ -9,13 +9,15 @@
 //
 // The Android app (#687) signs in here too. Sign-in tells it from AI apps by the addresses it
 // returns to (its own scheme, appAudience), binds its tokens to /api/mobile instead of /api/mcp, and
-// names it MOBILE_APP_NAME, whatever name it registered with.
+// names it MOBILE_APP_NAME, whatever name it registered with. Its token answers also say who is signed
+// in (#760), which an AI app never hears.
 //
 // Everything answers 404 while both MCP_ENABLED and MOBILE_APP_ENABLED are off, and each kind of app
 // gets 404 while its own switch is off: AI apps can't sign in while only the Android app may, and
 // the other way round. Every request an app makes is rate-limited per network. A code or refresh
 // token that proves who's asking also counts against its device (for a refresh), its account and its
 // app, in that order.
+import { accountName, type AccountIdentity } from "@/lib/account-name";
 import { ACCESS_TOKEN_PREFIX, ACCESS_TOKEN_SECONDS, mcpTokenSecret, mintAccessToken } from "@/lib/mcp/access-token";
 import { clientMetadataUrl, cleanAppName, type ClientMetadataResolver } from "@/lib/mcp/client-metadata";
 import { isMcpEnabled } from "@/lib/mcp/connect";
@@ -194,7 +196,10 @@ function tokenResponse(
   claims: { userId: string; grantId: string; clientId: string; scopes: string[]; resource: string },
   refreshToken: string,
   at: Date,
+  account: AccountIdentity,
 ) {
+  // The Android app shows who is signed in (#760). An AI app gets no address and no name.
+  const signedInAs = resourceAudience(claims.resource) === "mobile" ? { email: account.email, name: accountName(account) } : {};
   return Response.json(
     {
       access_token: mintAccessToken(claims, { secret, now: at }),
@@ -202,6 +207,7 @@ function tokenResponse(
       expires_in: ACCESS_TOKEN_SECONDS,
       refresh_token: refreshToken,
       scope: grantedScope(claims.scopes),
+      ...signedInAs,
     },
     { headers: { ...CORS_HEADERS, ...NO_STORE } },
   );
@@ -219,12 +225,24 @@ export async function connectDevice(
     at,
     codeHash,
     userId,
+    account,
     clientId,
     clientName,
     clientAddress,
     scopes,
     resource,
-  }: { secret: string; at: Date; codeHash: string | null; userId: string; clientId: string; clientName: string; clientAddress: string; scopes: string[]; resource: string },
+  }: {
+    secret: string;
+    at: Date;
+    codeHash: string | null;
+    userId: string;
+    account: AccountIdentity;
+    clientId: string;
+    clientName: string;
+    clientAddress: string;
+    scopes: string[];
+    resource: string;
+  },
 ) {
   const refresh = newRefreshToken();
   const { grantId } = await store.connect({
@@ -237,7 +255,7 @@ export async function connectDevice(
     refreshToken: { id: refresh.id, tokenHash: hashSecret(refresh.secret), scopes, resource, expiresAt: sessionEndsAt(at, at) },
     now: at,
   });
-  return tokenResponse(secret, { userId, grantId, clientId, scopes, resource }, refresh.token, at);
+  return tokenResponse(secret, { userId, grantId, clientId, scopes, resource }, refresh.token, at, account);
 }
 
 export function createOAuthServer(deps: OAuthServerDeps) {
@@ -282,7 +300,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     if (resource === undefined || (resource !== null && !isThisResource(resource, stored.resource))) {
       return oauthError("invalid_target", `The resource must be ${stored.resource}.`);
     }
-    if (!stored.accountAllowed) return oauthError("invalid_grant", "This account can't connect apps.");
+    if (!mayConnectApps(stored.account)) return oauthError("invalid_grant", "This account can't connect apps.");
     // The code and its PKCE secret prove this comes from the sign-in that made the code, so it counts
     // against that account, then the app. Over either, the code stays unused for a retry.
     const limited = await overLimit([
@@ -297,6 +315,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
       at,
       codeHash,
       userId: stored.userId,
+      account: stored.account,
       clientId,
       clientName: stored.clientName,
       clientAddress: stored.clientAddress,
@@ -324,7 +343,7 @@ export function createOAuthServer(deps: OAuthServerDeps) {
       return oauthError("invalid_grant", "The refresh token was already used. Connect the app again.");
     };
     if (!sameText(presentedHash, stored.tokenHash)) return reused();
-    if (stored.grant.revoked || !stored.grant.accountAllowed) return oauthError("invalid_grant", "The app was disconnected. Connect it again.");
+    if (stored.grant.revoked || !mayConnectApps(stored.grant.account)) return oauthError("invalid_grant", "The app was disconnected. Connect it again.");
     if (stored.expiresAt <= at) return oauthError("invalid_grant", "The refresh token expired. Connect the app again.");
 
     // A refresh may ask for less than the device was allowed, never more (RFC 6749, section 6).
@@ -357,7 +376,8 @@ export function createOAuthServer(deps: OAuthServerDeps) {
     });
     // Another request used this secret a moment ago: the same as an old secret coming back.
     if (!rotated) return reused();
-    return tokenResponse(secret, { userId: stored.grant.userId, grantId: stored.grantId, clientId, scopes: asked, resource: stored.resource }, next.token, at);
+    const claims = { userId: stored.grant.userId, grantId: stored.grantId, clientId, scopes: asked, resource: stored.resource };
+    return tokenResponse(secret, claims, next.token, at, stored.grant.account);
   }
 
   /** The app a consent link names: its metadata document, or its registration. */

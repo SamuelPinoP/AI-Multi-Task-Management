@@ -8,7 +8,7 @@ import type { ClientMetadataResolver, ClientMetadataResult } from "./client-meta
 import { FATAL_PROBLEMS, hashSecret, type OAuthApp } from "./oauth";
 import { createOAuthServer } from "./oauth-server";
 import { memoryStore } from "./oauth-memory-store";
-import type { AccountCheck } from "./oauth-store";
+import type { StoredAccount } from "./oauth-store";
 import { RATE_LIMITS } from "../rate-limit-core";
 
 const ORIGIN = "https://ai-multi.example";
@@ -41,10 +41,10 @@ const PHONE = "203.0.113.77";
  */
 function setup({ env = ENV as Record<string, string | undefined>, countLimits = false } = {}) {
   let clock = START;
-  const accounts = new Map<string, AccountCheck>([
-    ["person", { isGuest: false, emailVerifiedAt: new Date(START - DAY) }],
-    ["guest", { isGuest: true, emailVerifiedAt: null }],
-    ["unconfirmed", { isGuest: false, emailVerifiedAt: null }],
+  const accounts = new Map<string, StoredAccount>([
+    ["person", { isGuest: false, emailVerifiedAt: new Date(START - DAY), email: "ana@example.com", name: "Ana Ruiz", username: "ana_r" }],
+    ["guest", { isGuest: true, emailVerifiedAt: null, email: "guest@example.com", name: "Guest", username: null }],
+    ["unconfirmed", { isGuest: false, emailVerifiedAt: null, email: "new@example.com", name: "New", username: "new" }],
   ]);
   const memory = memoryStore(accounts);
   const documents = new Map<string, ClientMetadataResult>([[APP.id, { ok: true, app: APP }]]);
@@ -153,7 +153,8 @@ const exchange = (site: Site, code: string, fields: Record<string, string | null
 const refresh = (site: Site, refreshToken: string, fields: Record<string, string | null> = {}, headers?: Record<string, string>) =>
   site.server.token(post("/api/oauth/token", { grant_type: "refresh_token", client_id: APP.id, refresh_token: refreshToken, ...fields }, headers));
 
-type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string };
+/** What a token answer has; `email` and `name` are only in the Android app's (#760). */
+type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string; email?: string; name?: string };
 
 /** Connects the app for the person: Allow, then the code for tokens. */
 async function connect(site: Site, options: Parameters<typeof allow>[1] = {}) {
@@ -179,7 +180,7 @@ const onlyGrant = (site: Site) => {
 };
 /** Adds an account with a confirmed email, and gives back its ID. */
 function confirmedAccount(site: Site, id: string) {
-  site.accounts.set(id, { isGuest: false, emailVerifiedAt: new Date(START - DAY) });
+  site.accounts.set(id, { isGuest: false, emailVerifiedAt: new Date(START - DAY), email: `${id}@example.com`, name: id, username: null });
   return id;
 }
 
@@ -451,7 +452,7 @@ test("a desktop app's loopback address may change its port between registering a
 test("an account that can no longer connect apps can't trade its code", async () => {
   const site = setup();
   const { code } = await allow(site);
-  site.accounts.set("person", { isGuest: false, emailVerifiedAt: null });
+  site.accounts.get("person")!.emailVerifiedAt = null;
   assert.equal(await errorOf(await exchange(site, code)), "invalid_grant");
   assert.equal(site.grants.size, 0);
 });
@@ -535,7 +536,7 @@ test("a refresh token works only for its app and its endpoint, while the account
   const next = await tokensOf(await refresh(site, refresh_token, { resource: RESOURCE }));
   assert.equal(onlyGrant(site).revokedAt, null);
 
-  site.accounts.set("person", { isGuest: false, emailVerifiedAt: null });
+  site.accounts.get("person")!.emailVerifiedAt = null;
   assert.equal(await errorOf(await refresh(site, next.refresh_token)), "invalid_grant");
 });
 
@@ -885,6 +886,51 @@ test("the Android app signs in while MCP stays off, named as itself, with tokens
   const asksForMcp = await site.server.prepareConsent(phoneLink(clientId, { resource: RESOURCE }), { origin: ORIGIN, ip: IP });
   assert.ok(asksForMcp.kind === "redirect");
   assert.equal(new URL(asksForMcp.location).searchParams.get("error"), "invalid_target");
+});
+
+test("the Android app's answers say who is signed in, as the account is now, and an AI app's never do (#760)", async () => {
+  const site = setup({ env: BOTH });
+  const signedInAs = ({ email, name }: Tokens) => ({ email, name });
+  const account = site.accounts.get("person")!;
+
+  const { clientId, tokens } = await connectPhone(site);
+  assert.deepEqual(signedInAs(tokens), { email: "ana@example.com", name: "Ana Ruiz" });
+
+  // A changed address and name reach the phone with its next refresh.
+  Object.assign(account, { email: "ana.ruiz@example.com", name: "Ana R. Soto" });
+  const changed = await tokensOf(await refresh(site, tokens.refresh_token, { client_id: clientId }));
+  assert.deepEqual(signedInAs(changed), { email: "ana.ruiz@example.com", name: "Ana R. Soto" });
+  // Someone without a name is their username.
+  account.name = null;
+  const unnamed = await tokensOf(await refresh(site, changed.refresh_token, { client_id: clientId }));
+  assert.deepEqual(signedInAs(unnamed), { email: "ana.ruiz@example.com", name: "ana_r" });
+
+  // An AI app hears what it did before, for its code and for each refresh, even when the same person has the app too.
+  const fields = ["access_token", "expires_in", "refresh_token", "scope", "token_type"];
+  const ai = await connect(site);
+  assert.deepEqual(Object.keys(ai).sort(), fields);
+  assert.deepEqual(Object.keys(await tokensOf(await refresh(site, ai.refresh_token))).sort(), fields);
+});
+
+test("nothing sign-in logs has the person's address or name (#760)", async (t) => {
+  const logged: unknown[][] = [];
+  for (const level of ["debug", "error", "info", "log", "warn"] as const) t.mock.method(console, level, (...line: unknown[]) => void logged.push(line));
+  const site = setup({ env: BOTH });
+
+  // What sign-in logs about an account: a refresh token and a code that came back, each after it was answered with both.
+  const { clientId, tokens } = await connectPhone(site);
+  const next = await tokensOf(await refresh(site, tokens.refresh_token, { client_id: clientId }));
+  assert.equal(next.email, "ana@example.com");
+  assert.equal(await errorOf(await refresh(site, tokens.refresh_token, { client_id: clientId })), "invalid_grant");
+  const { code } = await allow(site, { link: phoneLink(clientId) });
+  assert.equal((await tokensOf(await exchangeOnPhone(site, clientId, code))).name, "Ana Ruiz");
+  assert.equal(await errorOf(await exchangeOnPhone(site, clientId, code)), "invalid_grant");
+
+  assert.deepEqual(
+    logged.map(([event]) => event),
+    ["mcp_refresh_token_reused", "mcp_code_reused"],
+  );
+  assert.doesNotMatch(JSON.stringify(logged), /ana|example\.com/i);
 });
 
 test("each kind of app gets 404 while its own switch is off", async () => {

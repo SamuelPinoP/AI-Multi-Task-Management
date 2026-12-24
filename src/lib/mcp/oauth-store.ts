@@ -3,6 +3,7 @@
 // one kept in memory; prismaOAuthStore is the real one. Connected apps on the Integrations page
 // lists and revokes grants with the functions at the end.
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { ACCOUNT_IDENTITY, type AccountIdentity } from "@/lib/account-name";
 
 export type RegisteredClient = { id: string; name: string; redirectUris: string[]; secretHash: string | null };
 
@@ -24,7 +25,11 @@ export type NewAuthorizationCode = {
 export type AccountCheck = { isGuest: boolean; emailVerifiedAt: Date | null };
 export const mayConnectApps = (user: AccountCheck) => !user.isGuest && Boolean(user.emailVerifiedAt);
 
-export type StoredAuthorizationCode = NewAuthorizationCode & { usedAt: Date | null; grantId: string | null; accountAllowed: boolean };
+/** The account a code or a refresh token is for: whether it may connect apps, and who it is, which the Android app hears (#760). */
+export type StoredAccount = AccountCheck & AccountIdentity;
+const STORED_ACCOUNT = { isGuest: true, emailVerifiedAt: true, ...ACCOUNT_IDENTITY } satisfies Prisma.UserSelect;
+
+export type StoredAuthorizationCode = NewAuthorizationCode & { usedAt: Date | null; grantId: string | null; account: StoredAccount };
 
 export type StoredRefreshToken = {
   id: string;
@@ -34,7 +39,7 @@ export type StoredRefreshToken = {
   resource: string;
   expiresAt: Date;
   createdAt: Date;
-  grant: { userId: string; clientId: string; revoked: boolean; accountAllowed: boolean };
+  grant: { userId: string; clientId: string; revoked: boolean; account: StoredAccount };
 };
 
 export type NewRefreshToken = { id: string; tokenHash: string; scopes: string[]; resource: string; expiresAt: Date };
@@ -125,12 +130,12 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
           expiresAt: true,
           usedAt: true,
           grantId: true,
-          user: { select: { isGuest: true, emailVerifiedAt: true } },
+          user: { select: STORED_ACCOUNT },
         },
       });
       if (!row) return null;
       const { user, ...code } = row;
-      return { ...code, accountAllowed: mayConnectApps(user) };
+      return { ...code, account: user };
     },
 
     async claimCode(codeHash, now) {
@@ -159,14 +164,14 @@ export function prismaOAuthStore(db: PrismaClient): OAuthStore {
           resource: true,
           expiresAt: true,
           createdAt: true,
-          grant: { select: { userId: true, clientId: true, revokedAt: true, user: { select: { isGuest: true, emailVerifiedAt: true } } } },
+          grant: { select: { userId: true, clientId: true, revokedAt: true, user: { select: STORED_ACCOUNT } } },
         },
       });
       if (!row) return null;
       const { grant, ...token } = row;
       return {
         ...token,
-        grant: { userId: grant.userId, clientId: grant.clientId, revoked: Boolean(grant.revokedAt), accountAllowed: mayConnectApps(grant.user) },
+        grant: { userId: grant.userId, clientId: grant.clientId, revoked: Boolean(grant.revokedAt), account: grant.user },
       };
     },
 

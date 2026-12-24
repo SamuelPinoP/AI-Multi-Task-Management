@@ -39,7 +39,8 @@ test.afterAll(async () => {
 /** What apps without a metadata document register: a loopback address may come back on any port. */
 const APP_REDIRECT = "http://127.0.0.1/callback";
 
-type Tokens = { access_token: string; refresh_token: string; scope: string; token_type: string; expires_in: number };
+/** What a token answer has; `email` and `name` are only in the Android app's (#760). */
+type Tokens = { access_token: string; refresh_token: string; scope: string; token_type: string; expires_in: number; email?: string; name?: string };
 
 /** An AI app on the person's computer, as the MCP SDK runs one: what it registers and receives, kept in memory. */
 class DesktopApp implements OAuthClientProvider {
@@ -138,7 +139,9 @@ async function tradeCode(request: APIRequestContext, clientId: string, code: str
     form: { grant_type: "authorization_code", client_id: clientId, code, code_verifier: verifier, redirect_uri: CALLBACK },
   });
   expect(response.status(), await response.text()).toBe(200);
-  return (await response.json()) as Tokens;
+  const tokens = (await response.json()) as Tokens;
+  expect([tokens.email, tokens.name], "an AI app isn't told who signed in (#760)").toEqual([undefined, undefined]);
+  return tokens;
 }
 
 const refreshWith = (request: APIRequestContext, clientId: string, refreshToken: string) =>
@@ -453,7 +456,7 @@ test("a guest with an account logs in from the pop-up and comes back to the cons
 const PHONE_REDIRECT = "io.github.samuelpinop.aimulti:/oauth2redirect";
 
 test("the Android app connects on a consent page that names it, its token works only for its own API, Connected apps knows it by its old name too, and Disconnect ends it", async ({ page, request, isMobile }) => {
-  await signUpAndLogIn(page, "Android app");
+  const person = await signUpAndLogIn(page, "Android app");
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   // As the app registers on every sign-in: public, under its own scheme, asking to read, write and stay connected.
   const registered = await request.post("/api/oauth/register", {
@@ -502,6 +505,8 @@ test("the Android app connects on a consent page that names it, its token works 
   expect(traded.status(), await traded.text()).toBe(200);
   const tokens = (await traded.json()) as Tokens;
   expect(tokens.scope).toBe("read write offline_access");
+  // It shows who is signed in (#760).
+  expect([tokens.email, tokens.name]).toEqual([person.email, person.name]);
 
   // Its token is for the app's API (#688), not for AI apps' MCP endpoint.
   const mcp = await request.post("/api/mcp", {

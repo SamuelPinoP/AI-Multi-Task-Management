@@ -10,7 +10,7 @@ import { verifyAccessToken } from "../mcp/access-token";
 import { hashSecret } from "../mcp/oauth";
 import { memoryStore } from "../mcp/oauth-memory-store";
 import { createOAuthServer } from "../mcp/oauth-server";
-import type { AccountCheck } from "../mcp/oauth-store";
+import type { StoredAccount } from "../mcp/oauth-store";
 import { RATE_LIMITS } from "../rate-limit-core";
 import { MOBILE_APP_IDS, MOBILE_APP_NAME } from "./app";
 import { createMobileGoogleSignIn, type GoogleAccountFinder, type NonceStore } from "./google-sign-in";
@@ -53,9 +53,12 @@ const googleClaims = (nonce: string, overrides: Record<string, unknown> = {}) =>
 type FakeToken = { claims: Record<string, unknown> } | { refused: Exclude<IdTokenSignature, { ok: true }>["reason"] };
 const tokenFor = (fake: FakeToken) => JSON.stringify(fake);
 
+/** The person's AI Multi account. Its address and name are its own, not the Google account's. */
+const PERSON: StoredAccount = { isGuest: false, emailVerifiedAt: new Date(START), email: "ana@example.com", name: "Ana Ruiz", username: "ana_r" };
+
 function setup({ env = ENV as Record<string, string | undefined> } = {}) {
   let clock = START;
-  const accounts = new Map<string, AccountCheck>([["person", { isGuest: false, emailVerifiedAt: new Date(START) }]]);
+  const accounts = new Map([["person", PERSON]]);
   const memory = memoryStore(accounts);
   const nonceRows = new Map<string, Date>();
   const nonces: NonceStore = {
@@ -68,7 +71,7 @@ function setup({ env = ENV as Record<string, string | undefined> } = {}) {
   };
   // What web sign-in's account lookup answers; tests change it.
   const lookups: Array<{ identity: GoogleIdentity; ip: string | null }> = [];
-  let answer: Awaited<ReturnType<GoogleAccountFinder>> = { userId: "person", created: false };
+  let answer: Awaited<ReturnType<GoogleAccountFinder>> = { userId: "person", created: false, account: PERSON };
   const limited = new Set<string>();
   const counted: Array<[string, string | null]> = [];
   const rateLimit = async (rule: { name: string }, identifier: string | null) => {
@@ -141,7 +144,7 @@ const signInWith = (site: Site, clientId: string, token: FakeToken | string, fie
     post("/api/mobile/google", { client_id: clientId, id_token: typeof token === "string" ? token : tokenFor(token), scope: "read write offline_access", ...fields }),
   );
 
-type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string };
+type Tokens = { access_token: string; token_type: string; expires_in: number; refresh_token: string; scope: string; email: string; name: string };
 const errorOf = async (response: Response) => {
   assert.equal(response.status, 400);
   const body = (await response.json()) as { error: keyof typeof MOBILE_GOOGLE_ERRORS; error_description: string };
@@ -231,6 +234,8 @@ test("Google's ID token signs the app in with no consent page: the consent page'
   assert.equal(tokens.expires_in, 3600);
   assert.equal(tokens.scope, "read write offline_access");
   assert.match(tokens.refresh_token, /^aim_rt_/);
+  // Who is signed in (#760) is the AI Multi account, not the Google one, and the refresh says the same.
+  assert.deepEqual([tokens.email, tokens.name], ["ana@example.com", "Ana Ruiz"]);
 
   // Bound to the app's API, for the account web sign-in found, in a grant named as the consent page names it.
   const check = verifyAccessToken(tokens.access_token, { secret: SECRET, resource: RESOURCE, now: new Date(START) });
@@ -262,6 +267,7 @@ test("Google's ID token signs the app in with no consent page: the consent page'
   assert.equal(refreshed.status, 200);
   const next = (await refreshed.json()) as Tokens;
   assert.equal(next.scope, "read write offline_access");
+  assert.deepEqual([next.email, next.name], ["ana@example.com", "Ana Ruiz"]);
   const nextCheck = verifyAccessToken(next.access_token, { secret: SECRET, resource: RESOURCE, now: new Date(START) });
   assert.ok(nextCheck.ok);
   assert.equal(nextCheck.claims.grantId, grant.id);
@@ -278,9 +284,14 @@ test("Google's ID token signs the app in with no consent page: the consent page'
 test("a new account is made by web sign-in's rules, and its refusals are the app's to explain", async () => {
   const site = setup();
   const { client_id: clientId } = await registerApp(site);
-  site.accounts.set("new-person", { isGuest: false, emailVerifiedAt: new Date(START) });
-  site.answer({ userId: "new-person", created: true });
-  assert.equal((await signInWith(site, clientId, { claims: googleClaims(await newNonce(site)) })).status, 200);
+  // Google gave no name, and nobody has a username before they pick one, so the address stands in for the name.
+  const account = { email: "someone@gmail.com", name: null, username: null };
+  site.accounts.set("new-person", { ...PERSON, ...account });
+  site.answer({ userId: "new-person", created: true, account });
+  const made = await signInWith(site, clientId, { claims: googleClaims(await newNonce(site)) });
+  assert.equal(made.status, 200);
+  const { email, name } = (await made.json()) as Tokens;
+  assert.deepEqual([email, name], ["someone@gmail.com", "someone@gmail.com"]);
   assert.equal([...site.grants.values()][0].userId, "new-person");
 
   const refusals: Array<[GoogleSignInError, string]> = [
