@@ -2,6 +2,8 @@
 
 <!-- What changed and why, in plain words. "Fixes #N" only when this finishes the whole issue, otherwise "Part of #N". Add screenshots or a short video for visible changes, desktop and phone. -->
 
+Twin issue, or why it needs none: <!-- The same change for the Android app: AGENTS.md, "Rules". -->
+
 **Deploy notes**
 
 - Migration: None
