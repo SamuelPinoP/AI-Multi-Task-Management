@@ -23,8 +23,8 @@ let fromMemory = false;
 /** The path of the page on screen, and how far down each page was when it was left. */
 let onScreen = "";
 const leftAt = new Map<string, number>();
-/** Whether the page that's opening is come back to, with Back or Forward. */
-let comingBack = false;
+/** The path that Back or Forward is opening, if one of them is. */
+let backTo: string | null = null;
 
 const mainColumn = () => document.getElementById("main-content");
 
@@ -55,7 +55,7 @@ export function goingTo(url: string, how: "push" | "replace" | "traverse") {
   const opens = pages.opens(address, how);
   fromMemory = opens === "from memory";
   leftAt.set(onScreen, mainColumn()?.scrollTop ?? 0);
-  comingBack = how === "traverse";
+  backTo = how === "traverse" ? address.split("?")[0] : null;
   // Queued, so the refresh is one of the page that's opening, not of the one before it.
   if (opens === "out of date") queueMicrotask(() => router?.refresh());
   if (!address.includes("?")) showSelected?.(address);
@@ -126,7 +126,7 @@ export function useKeptPages(drawn: unknown) {
   // The browser scrolls back to where a page was left only when the page scrolls as a whole, and here its main column does.
   useLayoutEffect(() => {
     onScreen = pathname;
-    if (comingBack) mainColumn()?.scrollTo({ top: leftAt.get(pathname) ?? 0, behavior: "instant" });
+    if (pathname === backTo) mainColumn()?.scrollTo({ top: leftAt.get(pathname) ?? 0, behavior: "instant" });
   }, [pathname]);
 
   return selected ?? pathname;
