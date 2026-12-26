@@ -41,6 +41,10 @@ export default function PrivacyPage() {
             subtasks get one automatically. AI Multi keeps your last 20 chats with it until you delete them.
           </li>
           <li>
+            If you speak to the assistant instead of typing, your browser turns what you say into text. AI Multi never gets
+            the sound.
+          </li>
+          <li>
             If you connect an AI app such as Claude or ChatGPT, it can read your work when you ask it to, and change it if
             you allow that, and the company that runs it processes what it reads. You can disconnect it at any time.
           </li>
@@ -366,6 +370,14 @@ export default function PrivacyPage() {
             belong to and how far along each project is; note titles with a short excerpt; and your weekly goals. It sends
             only what the question needs, never your whole workspace, and never your email address or password. For an
             estimate, it sends only the task&apos;s title and description and the titles of its subtasks.
+          </li>
+          <li>
+            <strong>Speaking instead of typing:</strong> the microphone in the assistant&apos;s message box works only
+            after you allow it in your browser, and listens only from when you tap it until you stop or pause. Your
+            browser, not AI Multi, turns what you say into text. To do that, most browsers send the sound to the company
+            that makes them, under its own privacy terms: Chrome to Google, Edge to Microsoft and Safari to Apple. Some
+            browsers and devices do it themselves, as Firefox does. The sound never reaches AI Multi&apos;s servers, and
+            neither does the text until you send it.
           </li>
           <li>
             <strong>Estimates:</strong> on a task without an estimate, Estimate asks how long it will take and adds the

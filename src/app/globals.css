@@ -2,6 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 /* A text size other than Default (src/lib/text-size.ts), for what can't simply scale with it: LogoMark (#732). */
 @custom-variant text-scaled (&:where(html[data-text-size]:not([data-text-size="default"]) *));
+/* The browser turns speech into text (SpeechInitScript in src/components/ai/ai-microphone.tsx), so the AI's empty message boxes show a microphone (#781). */
+@custom-variant speech (&:where(html[data-speech] *));
 
 /*
  * Design tokens (DES-04). One teal accent, a green-tinted neutral scale and
@@ -44,6 +46,8 @@
   /* Priority high, overdue, at risk, destructive actions. */
   --danger: #b3361f;
   --danger-soft: #f7e0d9;
+  /* An icon on solid danger, such as the listening panel's Stop (#781). */
+  --danger-ink: #ffffff;
   /* Priority medium, due soon. Darker than before DES-09 so it passes 4.5:1 on
      sunken and hover surfaces and on warning-soft too. */
   --warning: #9c5300;
@@ -134,6 +138,7 @@
 
   --danger: #f08b75;
   --danger-soft: #3b1f19;
+  --danger-ink: #2b0f09;
   --warning: #f0ab5b;
   --warning-soft: #3a2a15;
   --caution: #e2c65f;
@@ -183,6 +188,7 @@
   --color-ai-spark: var(--ai-spark);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-caution: var(--caution);

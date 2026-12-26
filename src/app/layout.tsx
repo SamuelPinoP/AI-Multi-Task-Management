@@ -5,6 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
 import "./globals.css";
 import { AiChatProvider } from "@/components/ai/ai-chat-provider";
+import { SpeechInitScript } from "@/components/ai/ai-microphone";
 import { AppShell } from "@/components/app-shell";
 import { LastShell } from "@/components/last-shell";
 import { PageSkeleton } from "@/components/page-skeleton";
@@ -123,6 +124,7 @@ export default async function RootLayout({
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="h-full flex flex-col bg-canvas text-ink">
         <ThemeInitScript />
+        <SpeechInitScript />
         <LastShell>{app}</LastShell>
       </body>
     </html>

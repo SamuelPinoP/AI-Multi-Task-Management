@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { DeleteChatsDialog, RenameChatDialog } from "@/components/ai/ai-chat-dialogs";
+import { AiMicrophoneProvider } from "@/components/ai/ai-microphone";
 import type { AgentStatus, ChatEvent } from "@/lib/ai/chat";
 import {
   allowanceIn,
@@ -196,6 +197,9 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
   // the AI page's) when the tab opens again; sending it clears it (#619).
   useRestoreDraft(enabled ? AI_MESSAGE_BOX : null, keptText, (kept) => setDraft((current) => current || kept));
   useKeepDraft(enabled ? AI_MESSAGE_BOX : null, draft.trim() ? draft : null);
+
+  // What the microphone heard goes into the message box, which was empty (#781).
+  const takeWords = useCallback((words: string) => setDraft(words.slice(0, MAX_MESSAGE_CHARS)), []);
 
   // Leaving the app (a full navigation, logging out) stops any answer still arriving.
   useEffect(() => {
@@ -695,7 +699,7 @@ export function AiChatProvider({ enabled, initialDock, children }: { enabled: bo
     <AiDockContext.Provider value={dockValue}>
       <AiDockSlotContext.Provider value={slotValue}>
       <AiChatContext.Provider value={value}>
-        {children}
+        <AiMicrophoneProvider onWords={takeWords}>{children}</AiMicrophoneProvider>
         {dialog?.kind === "rename" && dialogChat ? (
           <RenameChatDialog
             title={dialogChat.title}

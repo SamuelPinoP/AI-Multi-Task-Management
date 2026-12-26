@@ -4,6 +4,7 @@ import { ArrowUp } from "lucide-react";
 import { useSyncExternalStore, type Ref } from "react";
 import { useAiChat } from "@/components/ai/ai-chat-provider";
 import { useAiFocusBox } from "@/components/ai/ai-focus";
+import { AiSpeakButton } from "@/components/ai/ai-microphone";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import { cn } from "@/lib/cn";
@@ -41,10 +42,12 @@ export const AI_TEXT_CLASS =
 const TEXT_CLASS = cn(AI_TEXT_CLASS, "px-0.5");
 
 /**
- * The AI chat's message box (#308) with its send button, which is gray until something is typed
- * and then takes the accent's gradient (the round-3 "Gradient" look, `.ai-send` in globals.css).
- * Enter sends and Shift+Enter starts a new line, as in the project chat (#303). The draft is the
- * chat's, so it follows the conversation wherever it shows.
+ * The AI chat's message box (#308) with its round button: a microphone while it's empty (#781), and
+ * once something is typed the send button in the accent's gradient (the round-3 "Gradient" look,
+ * `.ai-send` in globals.css). A browser that can't turn speech into text gets a gray send button
+ * instead of the microphone, and so does everyone while an answer arrives. Enter sends and
+ * Shift+Enter starts a new line, as in the project chat (#303). The draft is the chat's, so it
+ * follows the conversation wherever it shows.
  */
 export function AiComposer({ className, ref }: { className?: string; ref?: Ref<HTMLTextAreaElement> }) {
   const { draft, setDraft, ask, busy } = useAiChat();
@@ -52,9 +55,11 @@ export function AiComposer({ className, ref }: { className?: string; ref?: Ref<H
   const box = useAiFocusBox(ref);
   const placeholder = useNarrowScreen() ? AI_PLACEHOLDER_SHORT : AI_PLACEHOLDER;
   const ready = draft.trim().length > 0;
+  const speaks = !ready && !busy;
 
   return (
     <form
+      data-ai-box=""
       onSubmit={(event) => {
         event.preventDefault();
         ask(draft);
@@ -80,6 +85,7 @@ export function AiComposer({ className, ref }: { className?: string; ref?: Ref<H
         textClassName={TEXT_CLASS}
         className="min-h-[calc(1lh+0.5rem)] border-0 bg-transparent text-ink outline-none placeholder:text-muted"
       />
+      {speaks ? <AiSpeakButton className="h-9 w-9 max-sm:h-11 max-sm:w-11" iconClassName="h-4.5 w-4.5 max-sm:h-5.25 max-sm:w-5.25" /> : null}
       <button
         type="submit"
         aria-label="Send"
@@ -88,6 +94,7 @@ export function AiComposer({ className, ref }: { className?: string; ref?: Ref<H
         className={cn(
           "grid h-9 w-9 shrink-0 place-items-center rounded-full transition-[background-color,color,box-shadow] duration-150 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none max-sm:h-11 max-sm:w-11",
           ready ? "ai-send" : "cursor-default bg-sunken text-muted",
+          speaks && "speech:hidden",
         )}
       >
         <ArrowUp aria-hidden="true" className="h-4.5 w-4.5" strokeWidth={2.25} />
