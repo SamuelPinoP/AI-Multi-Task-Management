@@ -82,7 +82,9 @@ test("nothing is sent before the notice; agreeing sends the question, and the an
   // Only there: the header no longer repeats it.
   await expect(allowance).toHaveCount(1);
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await expect(send).not.toHaveClass(/\bai-send\b/);
+  // Empty: a microphone instead of the send button (#781, ai-microphone.spec.ts).
+  await expect(page.getByRole("button", { name: "Speak", exact: true })).toBeVisible();
+  await expect(send).toBeHidden();
 
   await messageBox(page).fill("What's on my plate? list_open_tasks");
   // Typed: the send button takes the accent's gradient.

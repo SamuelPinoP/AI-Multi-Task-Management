@@ -24,7 +24,7 @@ More in [Screenshots](#screenshots).
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
 - Project templates (Capstone, Sprint, Job search)
 - A GitHub repository per project, private ones too, showing its open pull requests and issues. A pull request that names a task (AM-142) shows on it, and marks it done when it merges. New issues can become tasks that follow them, the issues it already has can be imported, and a task can be sent there as a new issue. A check that fails on the default branch comes with a task to fix it
-- An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, scored by evaluation cases before any model or prompt change ships
+- An AI assistant that answers questions about your own tasks, calendar, projects, notes and goals, typed or spoken, scored by evaluation cases before any model or prompt change ships
 
 ## AI agent
 
@@ -32,6 +32,11 @@ The AI assistant answers questions about the signed-in person's own work, such
 as "What's overdue?", "What's on my calendar tomorrow?" or "Which projects are
 at risk?". It lives in the AI bar at the bottom of every page and on the AI page
 (`/ai`), streams its answers, and keeps each person's latest 20 chats.
+
+While its message box is empty, the round button is a microphone (#781). What
+the person says shows as they speak and then waits in the box, so they read it
+before they send it. The browser turns the speech into text, and the sound never
+reaches AI Multi. A browser that can't do that shows the arrow instead.
 
 Six tools look things up for it, each limited to what the person can see:
 `list_open_tasks`, `list_events`, `list_projects`, `search_notes`, `list_goals`

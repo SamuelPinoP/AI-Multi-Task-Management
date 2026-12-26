@@ -358,6 +358,11 @@ export async function addEditor(browser: Browser, owner: Page, projectId: string
   return page;
 }
 
+/** Waits until what slides or fades in is in its place, such as a sheet, a dialog or a color. */
+export async function animationsDone(page: Page) {
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
+}
+
 /**
  * The page has nothing WCAG A or AA forbids, as far as axe can tell, and fits the screen's width. `state` names it in a failure.
  * An open menu hides the page behind it from assistive tech, so then only `[role="menu"]` is looked at (`within`).
@@ -366,7 +371,7 @@ export async function expectAccessible(page: Page, state: string, within?: strin
   // A refresh puts in the page's title anew, and when that comes after the rest, the page has none for a third of a second.
   await expect(page, `${state} has a title`).toHaveTitle(/\S/);
   // Animations change colors, so let the dialogs' finish first.
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => undefined))));
+  await animationsDone(page);
   const axe = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]);
   const { violations } = await (within ? axe.include(within) : axe).analyze();
   expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.target.join(" ")}`), state).toEqual([]);

@@ -9,6 +9,7 @@ import { AiChatPanel } from "@/components/ai/ai-chat-panel";
 import { useAiChat, useAiDock, useAiDockSlot } from "@/components/ai/ai-chat-provider";
 import { useAiFocusBox } from "@/components/ai/ai-focus";
 import { AI_PLACEHOLDER, AI_PLACEHOLDER_SHORT, AI_TEXT_CLASS } from "@/components/ai/ai-composer";
+import { AiSpeakButton } from "@/components/ai/ai-microphone";
 import { AiSpark } from "@/components/ai/ai-spark";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
@@ -36,7 +37,7 @@ function saveSize(size: ChatSize) {
   }
 }
 
-/** The send button's two looks: gray until something is typed, then the accent's gradient (globals.css). */
+/** The send button's two looks: the accent's gradient (globals.css) once something is typed, and gray where there's no microphone before that. */
 function sendButtonClass(ready: boolean) {
   return cn(
     "grid h-9 w-9 shrink-0 place-items-center rounded-full transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none",
@@ -100,7 +101,8 @@ export function AiDockSlot({ className, inert }: { className?: string; inert?: b
  * growing upward with a longer message as the chat's box does (#569).
  * Sending a question, the ✦ or Ctrl J (Cmd J on a Mac) opens the chat above it, 760 × 560 px to
  * start, resized from its top edge and top corners and remembered on this device. On phones the
- * bar sits above the tabs and the chat opens full screen.
+ * bar sits above the tabs and the chat opens full screen. Its round button is a microphone while
+ * it's empty, and the send button once there's something to send (#781).
  *
  * `ownComposer` is for pages with their own message box at the bottom, the chats. There the AI
  * floats over their messages, above that box (AiDockSlot), and starts as the ✦ button so the
@@ -137,6 +139,7 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
   const drag = useRef<{ edge: ChatEdge; x: number; y: number; start: ChatSize; rootPx: number; last: ChatSize } | null>(null);
   const frame = useRef(0);
   const ready = draft.trim().length > 0;
+  const speaks = !ready && !busy;
 
   useEffect(() => {
     expandedRef.current = expanded;
@@ -463,6 +466,7 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
         <>
           <form
             ref={measureBar}
+            data-ai-box=""
             aria-label="Ask AI Multi"
             onSubmit={(event) => {
               event.preventDefault();
@@ -508,7 +512,8 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
                 Ctrl J
               </kbd>
             )}
-            <button type="submit" aria-label="Send" title="Send" disabled={busy} className={cn(sendButtonClass(ready), "disabled:opacity-60")}>
+            {speaks ? <AiSpeakButton className="h-9 w-9" iconClassName="h-4.5 w-4.5" /> : null}
+            <button type="submit" aria-label="Send" title="Send" disabled={busy} className={cn(sendButtonClass(ready), "disabled:opacity-60", speaks && "speech:hidden")}>
               <ArrowUp aria-hidden="true" className="h-4.5 w-4.5" strokeWidth={2.25} />
             </button>
             <button
@@ -525,21 +530,22 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
           {/* Phones: the same line above the tabs. Tapping it opens the chat full screen, where the typing happens.
               The chats keep the ✦ button above their own box instead. */}
           {ownComposer ? null : (
-            <button
-              type="button"
-              onClick={open}
-              aria-label={`Ask AI Multi: ${ready ? draft.trim() : AI_PLACEHOLDER_SHORT}`}
-              className={cn(
-                BAR_SHADOW,
-                "fixed inset-x-3 bottom-[calc(3.9375rem+max(0.5rem,env(safe-area-inset-bottom)))] z-30 flex h-14 items-center gap-2 rounded-full border border-line bg-raised pl-4 pr-1.5 text-left lg:hidden",
-              )}
-            >
-              <AiSpark />
-              <span className={cn("min-w-0 flex-1 truncate text-sm", ready ? "text-ink" : "text-muted")}>{ready ? draft.trim() : AI_PLACEHOLDER_SHORT}</span>
-              <span aria-hidden="true" className={cn(sendButtonClass(ready), "h-11 w-11")}>
-                <ArrowUp className="h-5 w-5" strokeWidth={2.25} />
-              </span>
-            </button>
+            <div data-ai-box="" className="fixed inset-x-3 bottom-[calc(3.9375rem+max(0.5rem,env(safe-area-inset-bottom)))] z-30 lg:hidden">
+              <button
+                type="button"
+                onClick={open}
+                aria-label={`Ask AI Multi: ${ready ? draft.trim() : AI_PLACEHOLDER_SHORT}`}
+                className={cn(BAR_SHADOW, "flex h-14 w-full items-center gap-2.5 rounded-full border border-line bg-raised pl-4.25 pr-1.5 text-left")}
+              >
+                <AiSpark className="h-5.5 w-5.5" />
+                <span className={cn("min-w-0 flex-1 truncate text-[0.9375rem]", ready ? "text-ink" : "text-muted")}>{ready ? draft.trim() : AI_PLACEHOLDER_SHORT}</span>
+                <span aria-hidden="true" className={cn(sendButtonClass(ready), "h-11 w-11", !ready && "speech:invisible")}>
+                  <ArrowUp className="h-5 w-5" strokeWidth={2.25} />
+                </span>
+              </button>
+              {/* Over the bar rather than in it: a button of its own, where the arrow comes. */}
+              {ready ? null : <AiSpeakButton className="absolute right-[calc(0.375rem+1px)] top-1.5 h-11 w-11" iconClassName="h-5.25 w-5.25" />}
+            </div>
           )}
         </>
       ) : null}

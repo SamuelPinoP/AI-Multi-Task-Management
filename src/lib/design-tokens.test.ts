@@ -60,6 +60,8 @@ const PILLS = [
   ["accent-ink", "accent"],
   // A task row's Done button (#281).
   ["success-ink", "success"],
+  // The listening panel's Stop (#781).
+  ["danger-ink", "danger"],
   // Words a chat search found (#409), and the selected message's.
   ["ink", "search-hit"],
   ["search-hit-ink", "search-hit-strong"],

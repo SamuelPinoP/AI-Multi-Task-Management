@@ -13,6 +13,11 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // The microphone, for speaking to the AI (#781), is for AI Multi's own pages, never another site's inside them.
+        source: "/:path*",
+        headers: [{ key: "Permissions-Policy", value: "microphone=(self)" }],
+      },
+      {
         // Browsers check for a new service worker on every visit; never serve a stale one.
         source: "/sw.js",
         headers: [
