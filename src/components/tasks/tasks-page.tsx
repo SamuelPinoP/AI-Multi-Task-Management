@@ -417,14 +417,30 @@ export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[];
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && shownIds.length) {
       event.preventDefault();
       setSelected(new Set(shownIds));
-    } else if (event.key === "Escape" && selected.size) {
+    } else if (event.key === "Escape" && selected.size && !target?.closest("[data-ai-chat]")) {
+      // Not the Escape pressed in the AI's chat: that one closed the chat (#819).
       clearSelection();
     }
   });
+  const isDragging = useEffectEvent(() => taskDrag !== null);
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => onSelectionKey(event);
+    // The Escape that cancels a drag does only that (#819). dnd-kit hears it on the document, and the page is drawn without
+    // the drag before the key is back up at the window, so a drag is looked for on the key's way down. Marking the key as
+    // used keeps the AI's chat open when the keyboard is there.
+    let cancelsDrag = false;
+    const onWayDown = (event: KeyboardEvent) => {
+      cancelsDrag = event.key === "Escape" && isDragging();
+      if (cancelsDrag) event.preventDefault();
+    };
+    const listener = (event: KeyboardEvent) => {
+      if (!cancelsDrag) onSelectionKey(event);
+    };
+    window.addEventListener("keydown", onWayDown, true);
     window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    return () => {
+      window.removeEventListener("keydown", onWayDown, true);
+      window.removeEventListener("keydown", listener);
+    };
   }, []);
 
   async function sendBulk(body: unknown, method = "PATCH") {

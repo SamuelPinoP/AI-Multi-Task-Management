@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest, longPress, uniqueName } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { continueAsGuest, dragOver, longPress, uniqueName } from "./helpers";
 
 // Sections inside a project on the Tasks page (#650, design B): a band's New section sets them up in a pop-up (a sheet
 // on phones), each section shows under the project's tasks in no section, and tasks go in from their ⋯, by dragging,
@@ -17,17 +17,6 @@ async function violations(page: Page, include: string) {
   await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).include(include).analyze();
   return results.violations.map((violation) => `${violation.id}: ${violation.nodes[0]?.target.join(" ")}`);
-}
-
-/** Drags with the mouse the way dnd-kit sees a person do it: press, a few small moves to start, then on to the target. */
-async function drag(page: Page, from: Locator, to: Locator) {
-  const start = (await from.boundingBox())!;
-  const end = (await to.boundingBox())!;
-  await page.mouse.move(start.x + 12, start.y + start.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(start.x + 24, start.y + start.height / 2 + 8, { steps: 4 });
-  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 });
-  await page.mouse.up();
 }
 
 test("New section sets up a project's sections, and tasks go in from ⋯ with Undo, by dragging and from a section's +", async ({ page, isMobile }) => {
@@ -89,7 +78,8 @@ test("New section sets up a project's sections, and tasks go in from ⋯ with Un
   await expect(band.getByRole("button", { name: first, exact: true })).toBeVisible();
 
   // Dragging a task onto a section puts it there.
-  await drag(page, band.getByRole("button", { name: second, exact: true }), design);
+  await dragOver(page, band.getByRole("button", { name: second, exact: true }), design);
+  await page.mouse.up();
   await expect(page.getByText("1 task moved to Design")).toBeVisible();
   await expect(design.getByRole("button", { name: second, exact: true })).toBeVisible();
 

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { animationsDone, continueAsGuest, gapBelow, longPress, signUpAndLogIn, uniqueName } from "./helpers";
+import { animationsDone, continueAsGuest, dragOver, gapBelow, longPress, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Changing several tasks at once (#281): select with the row checkboxes, then use the bar. Phones select by holding a
 // task, then tapping more (#521); tasks-phone.spec.ts covers that flow.
@@ -281,4 +281,115 @@ test("a message stays above the bulk bar as the AI bar below grows, goes and com
   const low = await setPriority(page, bar, "Low");
   expect(await covered(bar)).toEqual([]);
   expect(await gapBelow(low, bar)).toBe(24);
+});
+
+/** Opens Tasks with three tasks of a project that has a section, all outside it, and selects the first two. */
+async function selectTwoOfThree(page: Page, isMobile: boolean) {
+  const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("Kept project") } })).json()) as { id: string };
+  const section = uniqueName("Kept section");
+  expect((await page.request.post(`/api/projects/${project.id}/sections`, { data: { name: section } })).ok()).toBe(true);
+  const [first, second, third] = ["one", "two", "three"].map((name) => uniqueName(`Kept ${name}`));
+  for (const title of [first, second, third]) expect((await page.request.post("/api/tasks", { data: { title, projectId: project.id } })).ok()).toBe(true);
+  await page.goto("/tasks");
+  const bar = await select(page, [first, second], isMobile);
+  return {
+    bar,
+    task: page.getByRole("button", { name: first, exact: true }),
+    section: page.getByRole("region", { name: section }),
+    /** The same two are still selected. */
+    async expectKept() {
+      await expect(bar).toContainText("2 selected");
+      for (const title of [first, second]) await expect(page.getByRole("checkbox", { name: `Select ${title}` })).toBeChecked();
+      await expect(page.getByRole("checkbox", { name: `Select ${third}` })).not.toBeChecked();
+    },
+  };
+}
+
+for (const who of ["a guest", "an account with the AI's box", "an account with the AI as a button"]) {
+  test(`Escape while dragging selected tasks only cancels the drag: ${who} (#819)`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
+    if (who === "a guest") await continueAsGuest(page);
+    else await signUpAndLogIn(page, "Bulk drag");
+    const { bar, task, section, expectKept } = await selectTwoOfThree(page, isMobile);
+    if (who === "an account with the AI as a button") {
+      await page.getByRole("button", { name: "Minimize to a button" }).click();
+      await expect(page.getByRole("button", { name: "Ask AI Multi", exact: true })).toBeVisible();
+    }
+
+    // The other selected task comes along, as the chip at the pointer says.
+    await dragOver(page, task, section);
+    const chip = page.getByText("+1", { exact: true });
+    await expect(chip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(chip).toHaveCount(0);
+    await expectKept();
+
+    // Letting go of the mouse moves nothing now, and with nothing dragged the next Escape clears the selection.
+    await page.mouse.up();
+    await expect(section).toContainText("No tasks yet.");
+    await expectKept();
+    await page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+  });
+}
+
+/** Opens the AI's chat from its bar, with the keyboard in the chat's message box. */
+async function openAiChat(page: Page) {
+  await page.getByRole("button", { name: "Open the AI chat" }).click();
+  const chat = page.getByRole("region", { name: "AI chat" });
+  await expect(chat.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
+  return chat;
+}
+
+test("Escape while dragging selected tasks leaves the AI's chat open too (#819)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
+  // Room for the list beside the chat.
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await signUpAndLogIn(page, "Bulk drag chat");
+  const { task, section, expectKept } = await selectTwoOfThree(page, isMobile);
+  const chat = await openAiChat(page);
+
+  // The chat's box keeps the keyboard while the mouse drags (#609), so the chat hears this Escape too.
+  await dragOver(page, task, section);
+  const chip = page.getByText("+1", { exact: true });
+  await expect(chip).toBeVisible();
+  await expect(chat.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(chip).toHaveCount(0);
+  await expect(chat).toBeVisible();
+  await expectKept();
+
+  // With nothing dragged, the next one closes the chat, and only that.
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  await expect(chat).toHaveCount(0);
+  await expectKept();
+  await expect(section).toContainText("No tasks yet.");
+});
+
+test("Escape that closes the AI's chat keeps the selection, from its buttons and its history too (#819)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "On phones the chat is a sheet over the whole screen.");
+  await signUpAndLogIn(page, "Bulk chat");
+  const { bar, expectKept } = await selectTwoOfThree(page, isMobile);
+
+  const chat = await openAiChat(page);
+  await page.keyboard.press("Shift+Tab");
+  await expect(chat.locator("button:focus")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(chat).toHaveCount(0);
+  await expectKept();
+
+  // While it lists the past chats, in place of its box, the chat itself has the keyboard (#609).
+  await openAiChat(page);
+  await chat.getByRole("button", { name: "Chat history" }).click();
+  await expect(chat).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(chat).toHaveCount(0);
+  await expectKept();
+
+  // The AI's box has the keyboard again, and Tab leaves it. With nothing open, one Escape clears the selection.
+  await expect(page.getByRole("textbox", { name: "Ask AI Multi" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCount(0);
 });

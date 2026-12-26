@@ -204,6 +204,19 @@ export async function longPress(target: Locator) {
   await target.click({ delay: 700 });
 }
 
+/**
+ * Drags with the mouse the way dnd-kit sees a person do it: press, a few small moves to start, then on to the target.
+ * The button stays down, so `page.mouse.up()` drops it there.
+ */
+export async function dragOver(page: Page, from: Locator, to: Locator) {
+  const start = (await from.boundingBox())!;
+  const end = (await to.boundingBox())!;
+  await page.mouse.move(start.x + 12, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 24, start.y + start.height / 2 + 8, { steps: 4 });
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 });
+}
+
 /** Half a minute away (say, on the phone), then the window gets focus again. The page's clock is Playwright's (`page.clock.install()`). */
 export async function comeBack(page: Page) {
   await page.clock.fastForward(31_000);
