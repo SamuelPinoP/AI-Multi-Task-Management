@@ -851,20 +851,21 @@ html[data-chat-resizing="top-right"] * {
 }
 
 /* Toasts appear 1.5rem above what sits at the bottom of the screen rather than over it (#597): the
-   AI page's and the chats' message boxes, and the phone tabs. Its top is --toasts-above from the
-   bottom of the window (keepToastsAbove, toaster.tsx). Sonner sets these offsets inline, hence
-   !important. The AI bar's rules below come later, so they win while it's there: it sits above all
-   of these. */
+   AI page's and the chats' message boxes, the phone tabs, and the Tasks page's bulk bar (#814). Its
+   top is --toasts-above from the bottom of the window (keepToastsAbove, toaster.tsx). Sonner sets
+   these offsets inline, hence !important. The AI bar's rules below come later, so they win while it's
+   there: it sits above all of these but the bulk bar, which sits above it. */
 html[data-toasts-above] [data-sonner-toaster] {
   --offset-bottom: calc(var(--toasts-above) + 1.5rem) !important;
   --mobile-offset-bottom: calc(var(--toasts-above) + 1.5rem) !important;
 }
 
 /* While the AI bar is at the bottom of the page (#308), toasts appear above it rather than over it,
-   and it grows upward with a long message (--ai-bar-grow, #569). */
+   and it grows upward with a long message (--ai-bar-grow, #569). With tasks selected, they appear
+   above the bulk bar. */
 html[data-ai-bar] [data-sonner-toaster] {
-  --offset-bottom: calc(6.5rem + var(--ai-bar-grow, 0px)) !important;
-  --mobile-offset-bottom: 9.25rem !important;
+  --offset-bottom: max(6.5rem + var(--ai-bar-grow, 0px), var(--toasts-above, 0px) + 1.5rem) !important;
+  --mobile-offset-bottom: max(9.25rem, var(--toasts-above, 0px) + 1.5rem) !important;
 }
 
 /* On the chats it floats above their own message box, whose top is --ai-end from the bottom of the
@@ -872,6 +873,31 @@ html[data-ai-bar] [data-sonner-toaster] {
 html[data-ai-bar="box"] [data-sonner-toaster] {
   --offset-bottom: calc(var(--ai-end, 0px) + 6.5rem + var(--ai-bar-grow, 0px)) !important;
   --mobile-offset-bottom: calc(var(--ai-end, 0px) + 6rem) !important;
+}
+
+/* They slide in and out within that 1.5rem (#814): Sonner slides them by their own height, over the
+   buttons they stay above. With the pointer on them they're a column (data-expanded), and each leaves
+   from its place in it (--offset). */
+[data-sonner-toast][data-mounted="false"],
+[data-sonner-toast][data-removed="true"][data-swipe-out="false"] {
+  --y: translateY(1.5rem) !important;
+}
+
+[data-sonner-toast][data-removed="true"][data-swipe-out="false"][data-expanded="true"] {
+  --y: translateY(calc(var(--lift) * var(--offset) + 1.5rem)) !important;
+}
+
+/* Sonner's ::before keeps the pointer on a toast that's leaving, so the column stays open. It reached
+   down over those buttons too: here it only reaches up. */
+[data-sonner-toast][data-removed="true"]::before {
+  inset: -2rem 0 0 !important;
+  height: auto !important;
+  transform: none !important;
+}
+
+/* The bulk bar's menus and pop-overs (z-50) open where its toasts are, so they go over them (#814). */
+html:has([data-bulk-bar] [aria-expanded="true"]) [data-sonner-toaster] {
+  z-index: 40;
 }
 
 @media (prefers-reduced-motion: reduce) {

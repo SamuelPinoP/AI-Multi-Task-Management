@@ -75,7 +75,7 @@ import type { ListTask, Project, TaskInput, TaskStatus } from "@/components/task
 import { uiButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { toast } from "@/components/ui/toaster";
+import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
 import { daysFrom } from "@/lib/home-summary";
 import { labelsOfTask, matchesLabelFilter, type Label } from "@/lib/labels";
@@ -1047,7 +1047,11 @@ export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[];
           main's bottom padding, the space for the AI bar and the phone's tabs (--page-end); with none, 1.5rem. */}
       {selectedTasks.length ? (
         <div className="pointer-events-none sticky bottom-[max(0rem,calc(1.5rem-var(--page-end,0rem)))] z-20 mt-auto h-0">
-          <div className="pointer-events-auto absolute bottom-0 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 animate-[ui-pop-in_120ms_ease-out]">
+          <div
+            ref={keepToastsAbove}
+            data-bulk-bar=""
+            className="pointer-events-auto absolute bottom-0 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 animate-[ui-pop-in_120ms_ease-out]"
+          >
             <BulkBar
               tasks={selectedTasks}
               projects={bulkProjects}
