@@ -88,10 +88,10 @@ test("the bar's microphone turns speech into the bar's text, and nothing is sent
   await expect(send(page)).toHaveClass(/\bai-send\b/);
   expect(asked).toEqual([]);
 
-  // Sent, the box is empty, and it's a microphone again once the answer, or here the data notice, is over.
+  // Sent like typed words, and the empty box has its microphone again after the answer.
   await send(page).click();
   await page.getByRole("region", { name: "Before your first question" }).getByRole("button", { name: "Agree and continue" }).click();
-  await expect.poll(() => asked.length).toBe(1);
+  await expect(page.getByLabel("AI chat", { exact: true }).getByText(`You asked: ${heard}${isMobile ? "" : " at noon"}`, { exact: true })).toBeVisible();
   await expect(speak(page)).toBeVisible();
 });
 
