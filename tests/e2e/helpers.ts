@@ -370,10 +370,13 @@ export async function animationsDone(page: Page) {
 export async function expectAccessible(page: Page, state: string, within?: string) {
   // A refresh puts in the page's title anew, and when that comes after the rest, the page has none for a third of a second.
   await expect(page, `${state} has a title`).toHaveTitle(/\S/);
+  // Messages come, pile up and go by themselves, so axe could read the colors of one that's half faded. For now they show or they don't.
+  const noFades = await page.addStyleTag({ content: "[data-sonner-toast], [data-sonner-toast] > * { transition: none !important }" });
   // Animations change colors, so let the dialogs' finish first.
   await animationsDone(page);
   const axe = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]);
   const { violations } = await (within ? axe.include(within) : axe).analyze();
+  await noFades.evaluate((style) => (style as HTMLStyleElement).remove());
   expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.target.join(" ")}`), state).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${state} fits the screen`).toBeLessThanOrEqual(0);
 }
