@@ -30,7 +30,7 @@ npx next build
 
 ## e2e traps
 
-- Every test timing out at the first heading ("Good morning") means the database is down. Check `pg_isready`.
+- Every test timing out at the first heading ("Good morning", or on a phone the date) means the database is down. Check `pg_isready`.
 - "Cannot find module …\.next\server\app\page.js" means a missing or stale build. A local `next start` can die mid-run (`ERR_CONNECTION_REFUSED` on every remaining test; the runner prints the server's exit code), and the first test or two on a cold server can flake: re-run before suspecting the change.
 - A preview's smoke tests load every spec to find the `@smoke` ones, in a checkout without a generated Prisma client. A spec that imports `@prisma/client` at the top stops them all with "Cannot find module '.prisma/client/default'": import it inside the test, as `signup-summary.spec.ts` does (#699).
 - On Windows, one test failing with `worker process exited unexpectedly (code=3221226505, signal=null)`, a different one each run, means Node is older than 24.16.0, which crashes at random in a TCP connect ([Windows](development.md#windows), #712). Upgrade Node; until then, re-run that spec.

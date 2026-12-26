@@ -721,7 +721,7 @@ the server the same way as `npm run test:e2e`, so build first and set
 `E2E_SERVER_MODE=start` and `TZ=UTC` like CI. Each test signs in as a new
 guest and adds fixed data; due dates are only ever yesterday, today or
 tomorrow, the calendar runs on a fixed clock, and what still changes between
-runs (the greeting, times, avatar colors) is masked.
+runs (the greeting, the date, times, avatar colors) is masked.
 
 The committed reference images are made on Linux in CI, because Windows and
 macOS render fonts differently. On those systems the first run writes your

@@ -44,9 +44,9 @@ export function resetsInPattern(from: Date, to: Date) {
   return `It resets in (?:${[...new Set([words(from), words(to)])].join("|")})\\.`;
 }
 
-/** Waits for the signed-in home screen ("Good morning", "Good afternoon", ...). */
+/** Waits for the signed-in home screen: "Good morning", "Good afternoon", ..., or on a phone the day, "Wednesday, Dec 23" (#780). */
 export async function expectHome(page: Page) {
-  await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /^(Good (morning|afternoon|evening)|[A-Z][a-z]+day, [A-Z][a-z]{2} \d{1,2}$)/ })).toBeVisible();
 }
 
 /**

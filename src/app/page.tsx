@@ -1,16 +1,15 @@
-import { Compass, NotebookPen } from "lucide-react";
+import { NotebookPen } from "lucide-react";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AvatarStack } from "@/components/home/avatar-stack";
 import { FocusList } from "@/components/home/focus-list";
-import { HomeSearchButton } from "@/components/home/home-search-button";
+import { HomeHeader } from "@/components/home/home-header";
 import { NowAndNext } from "@/components/home/now-and-next";
 import { QuickAdd, QuickAddFocusButton } from "@/components/home/quick-add";
 import { TeamChatList } from "@/components/home/team-chat";
 import { WeekBars } from "@/components/home/week-bars";
 import { cookies } from "next/headers";
 import { GuestStart } from "@/components/guest/guest-start";
-import { uiButtonClass } from "@/components/ui";
 import { IntentLink } from "@/components/ui/intent-link";
 import { getSessionUser, isGuestLoginEnabled, isPublicSignupEnabled, mustConfirmEmail, SIGNED_IN_BEFORE_COOKIE } from "@/lib/auth";
 import { confirmEmailHref } from "@/lib/auth-links";
@@ -19,7 +18,7 @@ import { cn } from "@/lib/cn";
 import { syncGithubAfter } from "@/lib/github-sync";
 import { eventWallTime, formatEventTime } from "@/lib/event-time";
 import { getHomeData, type HomeEvent, type HomeProjectHealth } from "@/lib/home-data";
-import { activityAction, daysFrom, dueLabel, greetingFor, relativeTime, taskSummary } from "@/lib/home-summary";
+import { activityAction, daysFrom, dueLabel, relativeTime } from "@/lib/home-summary";
 import { paletteColor, projectColor } from "@/lib/project-color";
 import { getUserNow, getUserTimeZone } from "@/lib/user-time-server";
 
@@ -177,8 +176,6 @@ export default async function HomePage() {
   const { stats } = home;
 
   const firstName = user.isGuest ? null : (user.name || user.email).trim().split(/[\s@]/)[0];
-  const greeting = `${greetingFor(now.getHours())}${firstName ? `, ${firstName}` : ""}`;
-  const dateLine = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(now);
   const weekDelta = stats.doneThisWeek - stats.doneLastWeek;
   const focusRows = home.focus.map((task) => ({
     ...task,
@@ -188,22 +185,8 @@ export default async function HomePage() {
   const eventCount = home.todayEvents.length;
 
   return (
-    <div className="mx-auto grid w-full grid-cols-1 max-w-6xl gap-4 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs text-muted">{dateLine}</p>
-          <h1 className="mt-0.5 text-title">{greeting}</h1>
-          <p className="mt-0.5 text-sm text-muted">{taskSummary(stats.dueToday, stats.overdue)}</p>
-        </div>
-        {/* Search sits left of Plan my day (#410): no page has a search bar any more. */}
-        <div className="flex items-center gap-2">
-          <HomeSearchButton />
-          <IntentLink href="/planner" className={cn(uiButtonClass, "px-3 py-1.5")}>
-            <Compass aria-hidden="true" className="h-4 w-4 text-accent" />
-            Plan my day
-          </IntentLink>
-        </div>
-      </header>
+    <div className="mx-auto grid w-full grid-cols-1 max-w-6xl gap-4 px-4 pt-1 pb-5 sm:px-6 lg:px-8 lg:py-6">
+      <HomeHeader now={now} firstName={firstName} dueToday={stats.dueToday} overdue={stats.overdue} />
 
       <NowAndNext band={home.band} now={now} eventCount={eventCount} />
 

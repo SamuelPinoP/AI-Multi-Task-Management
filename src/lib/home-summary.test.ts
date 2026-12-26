@@ -112,11 +112,22 @@ test("greeting by hour", () => {
   assert.equal(greetingFor(21), "Good evening");
 });
 
-test("task summary sentence", () => {
-  assert.equal(taskSummary(4, 2), "4 tasks due today and 2 overdue.");
-  assert.equal(taskSummary(1, 0), "1 task due today.");
-  assert.equal(taskSummary(0, 1), "1 task overdue.");
-  assert.equal(taskSummary(0, 0), "Nothing is due today.");
+test("task summary sentence, with what's overdue apart", () => {
+  const sentence = (dueToday: number, overdue: number) => {
+    const summary = taskSummary(dueToday, overdue);
+    return `${summary.before}${summary.overdue}${summary.after}`;
+  };
+  assert.equal(sentence(4, 2), "4 tasks due today and 2 overdue.");
+  assert.equal(sentence(1, 0), "1 task due today.");
+  assert.equal(sentence(0, 1), "1 task overdue.");
+  assert.equal(sentence(0, 0), "Nothing is due today.");
+
+  // What Home shows in red on a phone (#780): what's overdue, without the rest or the period.
+  assert.equal(taskSummary(4, 2).overdue, "2 overdue");
+  assert.equal(taskSummary(0, 1).overdue, "1 task overdue");
+  assert.equal(taskSummary(0, 12).overdue, "12 tasks overdue");
+  assert.equal(taskSummary(1, 0).overdue, "");
+  assert.equal(taskSummary(0, 0).overdue, "");
 });
 
 test("relative times", () => {

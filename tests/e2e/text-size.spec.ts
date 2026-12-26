@@ -25,15 +25,20 @@ function classFontSize(page: Page, className: string) {
   }, className);
 }
 
-test("the account menu changes the text size of the whole app, and a reload keeps it", async ({ page }) => {
+test("the account menu changes the text size of the whole app, and a reload keeps it", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-text-size", "default");
   expect(await rootFontSize(page)).toBe(16);
-  // Home's search button (#410), a 2.125rem square. includeHidden: the open menu hides the rest of the page from role queries.
-  const searchButton = page.locator("#main-content").getByRole("button", { name: "Search", exact: true, includeHidden: true });
+  // The search button: a 2.125rem square on Home (#410), or 3rem in a phone's top bar (#779). includeHidden: the open
+  // menu hides the rest of the page from role queries.
+  const searchButton = (isMobile ? page.getByRole("banner", { includeHidden: true }) : page.locator("#main-content")).getByRole("button", {
+    name: "Search",
+    exact: true,
+    includeHidden: true,
+  });
   const buttonHeight = () => searchButton.evaluate((button) => button.getBoundingClientRect().height);
-  expect(await buttonHeight()).toBe(34);
+  expect(await buttonHeight()).toBe(isMobile ? 48 : 34);
 
   await openAccountMenu(page);
   const defaultSize = accountMenuChoice(page, /\bDefault$/);
@@ -45,10 +50,10 @@ test("the account menu changes the text size of the whole app, and a reload keep
   // The menu stays open for trying more sizes, and shows which one is picked.
   await expect(large).toBeChecked();
   await expect(defaultSize).not.toBeChecked();
-  // Text and spacing both grow: 14px body text becomes 15.75px, and the 34px search button 38.25px.
+  // Text and spacing both grow: 14px body text becomes 15.75px, and the 34px search button 38.25px (a phone's 48px one, 54px).
   expect(await rootFontSize(page)).toBe(18);
   expect(await classFontSize(page, "text-sm")).toBe(15.75);
-  expect(await buttonHeight()).toBe(38.25);
+  expect(await buttonHeight()).toBe(isMobile ? 54 : 38.25);
 
   await page.keyboard.press("Escape");
   await page.reload();

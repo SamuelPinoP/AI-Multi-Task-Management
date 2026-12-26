@@ -236,8 +236,9 @@
 }
 
 /*
- * Type scale (DES-08): page titles use text-title (28px at weight 600) and
- * Home's card titles text-card (15px at 600). Secondary text, text-xs, is
+ * Type scale (DES-08): page titles use text-title (28px at weight 600),
+ * Home's card titles text-card (15px at 600), and the day at the top of Home
+ * on a phone text-day (20px at 650, #780). Secondary text, text-xs, is
  * 12.5px instead of Tailwind's 12px, and text-2xs (11px) is the smallest size
  * anywhere: badges, counts and keyboard hints. It stays 11px at the Small text
  * size too (DES-19). Weight 800 isn't used. Sizes are in rem, never px, so the
@@ -251,6 +252,10 @@
   --text-card: 0.9375rem;
   --text-card--line-height: 1.375rem;
   --text-card--font-weight: 600;
+  --text-day: 1.25rem;
+  --text-day--line-height: 1.625rem;
+  --text-day--letter-spacing: -0.015em;
+  --text-day--font-weight: 650;
   --text-title: 1.75rem;
   --text-title--line-height: 2.125rem;
   --text-title--letter-spacing: -0.02em;
