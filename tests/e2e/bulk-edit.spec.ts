@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, longPress, signUpAndLogIn, uniqueName } from "./helpers";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { animationsDone, continueAsGuest, gapBelow, longPress, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Changing several tasks at once (#281): select with the row checkboxes, then use the bar. Phones select by holding a
 // task, then tapping more (#521); tasks-phone.spec.ts covers that flow.
@@ -8,6 +8,70 @@ import { continueAsGuest, longPress, signUpAndLogIn, uniqueName } from "./helper
 function row(page: Page, title: string) {
   return page.getByRole("listitem").filter({ has: page.getByRole("button", { name: title, exact: true }) });
 }
+
+const message = (page: Page, text: string) => page.locator("[data-sonner-toast]").filter({ hasText: text });
+
+/** Selects tasks: with their boxes on a computer; on a phone the first is held, then the others are tapped (#521). */
+async function select(page: Page, titles: string[], isMobile: boolean) {
+  for (const [index, title] of titles.entries()) {
+    if (isMobile && index === 0) await longPress(page.getByRole("button", { name: title, exact: true }));
+    else await page.getByRole("checkbox", { name: `Select ${title}` }).click();
+  }
+  const bar = page.getByRole("toolbar", { name: "Selected tasks" });
+  await expect(bar).toContainText(`${titles.length} selected`);
+  return bar;
+}
+
+/** Rests the pointer on a message, `x` px from its left, which keeps it open, and waits until it has slid in. */
+async function keepOpen(page: Page, toast: Locator, x = 24) {
+  await toast.hover({ position: { x, y: 24 } });
+  await expect(toast).toHaveAttribute("data-mounted", "true");
+  await animationsDone(page);
+}
+
+/** Sets the selected tasks' priority from the bar, and keeps its message open. */
+async function setPriority(page: Page, bar: Locator, priority: string, x?: number) {
+  await bar.getByRole("button", { name: "Priority" }).click();
+  await page.getByRole("menuitem", { name: priority, exact: true }).click();
+  const set = message(page, `set to ${priority} priority`);
+  await keepOpen(page, set, x);
+  return set;
+}
+
+/** How far a message ends above the bottom of the window. */
+async function fromBottom(page: Page, toast: Locator) {
+  const box = await toast.boundingBox();
+  return box && Math.round(page.viewportSize()!.height - (box.y + box.height));
+}
+
+/**
+ * Asks on every frame what's on top at the middle of each button and box in `within`, where a click lands, and at its
+ * top edge. What it returns ends that, and names those that had something else over them.
+ */
+async function watchCovered(within: Locator) {
+  const watch = await within.evaluateHandle((element) => {
+    const names = new Set<string>();
+    let frame = 0;
+    const look = () => {
+      for (const control of element.querySelectorAll("button, input")) {
+        const { x, y, width, height } = control.getBoundingClientRect();
+        const free = [height / 2, 1].every((down) => control.contains(document.elementFromPoint(x + width / 2, y + down)));
+        if (!free) names.add(control.getAttribute("aria-label") ?? (control.textContent || control.id));
+      }
+      frame = requestAnimationFrame(look);
+    };
+    look();
+    return {
+      stop: () => {
+        cancelAnimationFrame(frame);
+        return [...names];
+      },
+    };
+  });
+  return () => watch.evaluate(({ stop }) => stop());
+}
+
+const covered = async (within: Locator) => (await watchCovered(within))();
 
 test("bulk: select a range, set the priority, undo, then delete and undo", async ({ page, isMobile }) => {
   test.skip(isMobile, "Shift+click is for computers; phones select by holding a task.");
@@ -146,4 +210,75 @@ test("the bulk bar passes axe in both themes and fits a phone screen", async ({ 
   }
   // The bar scrolls inside itself; the page never scrolls sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+for (const who of ["a guest", "an account"]) {
+  test(`a message never covers the bulk bar's buttons, nor what they open: ${who} (#814)`, async ({ page, isMobile }) => {
+    const [first, second, third] = ["one", "two", "three"].map((name) => uniqueName(`Covered ${name}`));
+    if (who === "a guest") await continueAsGuest(page);
+    else await signUpAndLogIn(page, "Bulk covered");
+    for (const title of [first, second, third]) expect((await page.request.post("/api/tasks", { data: { title } })).ok()).toBe(true);
+    await page.goto("/tasks");
+
+    // Where a message shows while nothing is selected.
+    await page.getByRole("button", { name: `Mark done: ${third}` }).click();
+    const done = message(page, "Task completed");
+    await keepOpen(page, done);
+    const usualPlace = await fromBottom(page, done);
+    await done.getByRole("button", { name: "Close toast" }).click();
+    await expect(done).toHaveCount(0);
+
+    // The bar's buttons stay free while a change's message shows, and while the next one slides in, rests and slides out.
+    const bar = await select(page, [first, second], isMobile);
+    const high = await setPriority(page, bar, "High");
+    const coveredMeanwhile = await watchCovered(bar);
+    await high.getByRole("button", { name: "Undo" }).click();
+    await message(page, "Change undone").getByRole("button", { name: "Close toast" }).click();
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+    expect(await coveredMeanwhile()).toEqual([]);
+
+    // What a button opens goes over the message. The pointer stays on the message, beside the pop-up, so it stays open.
+    const low = await setPriority(page, bar, "Low", isMobile ? 24 : 330);
+    await bar.getByRole("button", { name: "Due date" }).dispatchEvent("click");
+    const dates = page.getByRole("dialog").filter({ hasText: "No due date" });
+    await expect(dates).toBeVisible();
+    await animationsDone(page);
+    expect(await covered(dates)).toEqual([]);
+    expect(await covered(low), "the pop-up opened where the message is").not.toEqual([]);
+
+    // With nothing selected, the message is back in its usual place.
+    await bar.getByRole("button", { name: "Clear the selection" }).dispatchEvent("click");
+    await expect(bar).toHaveCount(0);
+    await expect.poll(() => fromBottom(page, low)).toBe(usualPlace);
+  });
+}
+
+test("a message stays above the bulk bar as the AI bar below grows, goes and comes back (#814)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "On phones the AI bar is a button, which doesn't grow.");
+  await signUpAndLogIn(page, "Bulk above AI");
+  const titles = ["one", "two"].map((name) => uniqueName(`Above ${name}`));
+  for (const title of titles) expect((await page.request.post("/api/tasks", { data: { title } })).ok()).toBe(true);
+  await page.goto("/tasks");
+  const bar = await select(page, titles, isMobile);
+  const ai = page.getByRole("form", { name: "Ask AI Multi" });
+
+  // A longer question lifts the bulk bar.
+  const { y } = (await bar.boundingBox())!;
+  await ai.getByRole("textbox", { name: "Ask AI Multi" }).fill("Plan these two:\nfirst\nsecond\nand then\nthe rest");
+  await expect.poll(async () => y - (await bar.boundingBox())!.y).toBeGreaterThan(50);
+  const high = await setPriority(page, bar, "High");
+  expect(await covered(bar)).toEqual([]);
+  expect(await gapBelow(high, bar)).toBe(24);
+
+  // Hiding the AI lets it down, and Undo lifts it again.
+  await ai.getByRole("button", { name: "Minimize to a button" }).click();
+  await page.getByRole("button", { name: "Ask AI Multi", exact: true }).hover();
+  await page.getByRole("button", { name: "Hide from pages" }).click();
+  const moved = message(page, "Moved to");
+  await expect.poll(() => gapBelow(moved, bar)).toBe(24);
+  await moved.getByRole("button", { name: "Undo" }).click();
+  await expect(moved).toHaveCount(0);
+  const low = await setPriority(page, bar, "Low");
+  expect(await covered(bar)).toEqual([]);
+  expect(await gapBelow(low, bar)).toBe(24);
 });

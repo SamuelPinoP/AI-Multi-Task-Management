@@ -31,23 +31,28 @@ function measure() {
   }
 }
 
-function remeasure() {
+/**
+ * Measures the toasts' place again, on the next frame. For what moves one of those elements without
+ * changing its size, which nothing here sees: the AI bar does it to the Tasks page's bulk bar (#814).
+ */
+export function remeasureToasts() {
   frame ||= window.requestAnimationFrame(measure);
 }
 
 /**
  * A ref for what sits at the bottom of the screen, so toasts appear above it rather than over it
- * (#597): a page's own message box, which a toast covered Send on, and the phone tabs. While one
- * shows, how far its top is from the window's bottom goes in --toasts-above (the highest one's, with
- * several), which globals.css adds to the toasts' offset. It follows the element as it grows with a
- * longer message, and the window as it's resized. The AI bar and its ✦ keep their own rule there.
+ * (#597): a page's own message box, which a toast covered Send on, the phone tabs, and the Tasks
+ * page's bulk bar (#814). While one shows, how far its top is from the window's bottom goes in
+ * --toasts-above (the highest one's, with several), which globals.css adds to the toasts' offset. It
+ * follows the element as it grows with a longer message, and the window as it's resized. The AI bar
+ * and its ✦ keep their own rule there.
  */
 export function keepToastsAbove(element: HTMLElement | null) {
   if (!element) return;
   keptBelow.add(element);
   if (!sizes) {
-    sizes = new ResizeObserver(remeasure);
-    window.addEventListener("resize", remeasure);
+    sizes = new ResizeObserver(remeasureToasts);
+    window.addEventListener("resize", remeasureToasts);
   }
   sizes.observe(element);
   return () => {
@@ -56,9 +61,9 @@ export function keepToastsAbove(element: HTMLElement | null) {
     if (!keptBelow.size) {
       sizes?.disconnect();
       sizes = null;
-      window.removeEventListener("resize", remeasure);
+      window.removeEventListener("resize", remeasureToasts);
     }
-    remeasure();
+    remeasureToasts();
   };
 }
 

@@ -14,7 +14,7 @@ import { AiSpark } from "@/components/ai/ai-spark";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { toast } from "@/components/ui/toaster";
+import { remeasureToasts, toast } from "@/components/ui/toaster";
 import { MAX_MESSAGE_CHARS } from "@/lib/ai/chat-limits";
 import { CHAT_SIZE, CHAT_SIZE_KEY, dragChatSize, keyChatSize, parseChatSize, type ChatEdge, type ChatSize } from "@/lib/ai/chat-size";
 import { cn } from "@/lib/cn";
@@ -166,13 +166,14 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
   // The bar grows upward with a long message (#569). How much taller than one line it is goes in
   // --ai-bar-grow, so the space pages end with grows too (app-shell.tsx), and so does the toasts'
   // (globals.css): a draft left in the bar covers nothing the page can't scroll clear of, and the
-  // Tasks page's bulk bar stays above it (#520). Hidden on phones, it's 0.
+  // Tasks page's bulk bar stays above it (#520), with its toasts (#814). Hidden on phones, it's 0.
   const measureBar = useCallback((form: HTMLFormElement | null) => {
     if (!form) return;
     const root = document.documentElement;
     const sizes = new ResizeObserver(() => {
       const grow = form.offsetHeight - parseFloat(getComputedStyle(form).minHeight);
       root.style.setProperty("--ai-bar-grow", `${Math.max(0, Math.round(grow))}px`);
+      remeasureToasts();
     });
     sizes.observe(form);
     return () => {
@@ -209,6 +210,9 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
       root.style.removeProperty("--ai-end");
     };
   }, [shown, floatIn]);
+
+  // The Tasks page's bulk bar moves as the bar or the ✦ comes and goes, and its toasts with it (#814).
+  useEffect(remeasureToasts, [resting]);
 
   // Ctrl J or Cmd J, from anywhere but a dialog: opens the chat, or brings the cursor back to it,
   // or, from inside it, closes it again. While the AI is hidden from pages, it goes to the AI page.
