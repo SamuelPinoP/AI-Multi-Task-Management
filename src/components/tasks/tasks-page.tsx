@@ -410,10 +410,11 @@ export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[];
     setFilters(noTaskFilters);
   }
 
-  // Ctrl+A (Cmd+A on a Mac) selects every task shown; Escape clears the selection.
+  // Ctrl+A (Cmd+A on a Mac) selects every task shown; Escape clears the selection. A field, a menu, a picker or a dialog
+  // keeps these keys. One that this Escape closed is gone from the page by now, so the key's target tells (#817).
   const onSelectionKey = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select, [contenteditable=true]") || document.querySelector('[role="dialog"], [role="menu"]')) return;
+    if (target?.closest('input, textarea, select, [contenteditable=true], [role="dialog"], [role="menu"]') || document.querySelector('[role="dialog"], [role="menu"]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && shownIds.length) {
       event.preventDefault();
       setSelected(new Set(shownIds));
