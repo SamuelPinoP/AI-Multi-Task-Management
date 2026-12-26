@@ -103,12 +103,15 @@ export function greetingFor(hour: number) {
   return "Good evening";
 }
 
-/** "4 tasks due today and 2 overdue." with the plural and empty cases. */
+/**
+ * "4 tasks due today and 2 overdue." with the plural and empty cases, in three parts that read on: what's overdue
+ * is apart, since a phone shows it in red (#780).
+ */
 export function taskSummary(dueToday: number, overdue: number) {
   const tasks = (count: number) => `${count} task${count === 1 ? "" : "s"}`;
-  if (!dueToday && !overdue) return "Nothing is due today.";
-  if (!dueToday) return `${tasks(overdue)} overdue.`;
-  return overdue ? `${tasks(dueToday)} due today and ${overdue} overdue.` : `${tasks(dueToday)} due today.`;
+  if (!overdue) return { before: dueToday ? `${tasks(dueToday)} due today.` : "Nothing is due today.", overdue: "", after: "" };
+  if (!dueToday) return { before: "", overdue: `${tasks(overdue)} overdue`, after: "." };
+  return { before: `${tasks(dueToday)} due today and `, overdue: `${overdue} overdue`, after: "." };
 }
 
 /**

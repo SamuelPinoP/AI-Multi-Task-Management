@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { TEXT_SIZES } from "../../src/lib/text-size";
 import { continueAsGuest, middayTimeZone, openSearchWithShortcut, signUpAndLogIn, uniqueName } from "./helpers";
 
 test("a new workspace shows one next step in every empty card", async ({ page }) => {
@@ -31,14 +32,19 @@ test("search is a button on Home, left of Plan my day, now that no page has a se
   const main = page.locator("#main-content");
   const search = main.getByRole("button", { name: "Search", exact: true });
   const plan = main.getByRole("link", { name: "Plan my day" });
-  await expect(search).toBeVisible();
-  // To the left of Plan my day, and as tall (#410).
-  const [searchBox, planBox] = [(await search.boundingBox())!, (await plan.boundingBox())!];
-  expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(planBox.x);
-  expect(Math.abs(searchBox.height - planBox.height)).toBeLessThan(1);
-  await search.click();
-  await expect(page.getByPlaceholder("Search or run a command...")).toBeFocused();
-  await page.keyboard.press("Escape");
+  await expect(plan).toBeVisible();
+  if (isMobile) {
+    // A phone's top bar has it (#779), so Home has no second one (#780).
+    await expect(search).toHaveCount(0);
+  } else {
+    // To the left of Plan my day, and as tall (#410).
+    const [searchBox, planBox] = [(await search.boundingBox())!, (await plan.boundingBox())!];
+    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(planBox.x);
+    expect(Math.abs(searchBox.height - planBox.height)).toBeLessThan(1);
+    await search.click();
+    await expect(page.getByPlaceholder("Search or run a command...")).toBeFocused();
+    await page.keyboard.press("Escape");
+  }
 
   await page.goto("/tasks");
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
@@ -184,6 +190,156 @@ test("a teammate's message shows in Team chat with an unread mark, and Activity 
   } finally {
     await memberContext.close();
   }
+});
+
+/*
+ * On a phone Home starts with a row for the day, the Android app's own (#780, SamuelPinoP/Multi#898): the date, what's
+ * due, and Plan my day. The browser runs where it's midday, so "today" stays the same while a test runs.
+ */
+test.describe("Home on a phone starts with your day", () => {
+  const timezoneId = middayTimeZone();
+  test.use({ timezoneId });
+  test.skip(({ isMobile }) => !isMobile, "Computers keep the greeting.");
+
+  const row = (page: Page) => page.locator("#main-content header");
+  const today = (page: Page) =>
+    page.evaluate(() => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" }).format(new Date()));
+
+  async function signUp(page: Page) {
+    await signUpAndLogIn(page, "Day row", { name: "Ana Ruiz" });
+    // From here on the server knows which day it is for the browser.
+    await expect
+      .poll(async () => (await page.context().cookies()).find((cookie) => cookie.name === "tz")?.value)
+      .toBe(encodeURIComponent(timezoneId));
+  }
+
+  /** Adds `count` tasks due `days` from today, and shows Home with them. */
+  async function addTasks(page: Page, count: number, days: number) {
+    const dueDate = await page.evaluate((offset) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    }, days);
+    for (let index = 0; index < count; index += 1) {
+      expect((await page.request.post("/api/tasks", { data: { title: uniqueName("Due task"), dueDate } })).ok()).toBe(true);
+    }
+  }
+
+  /** Where the row's parts are on the screen, and whether any word in it is cut. */
+  function measure(page: Page) {
+    return row(page).evaluate((header) => {
+      const box = (element: Element) => {
+        const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+        return { left, right, top, bottom, width, height };
+      };
+      const [day, summary, plan] = ["h1", "h1 + p", "a"].map((part) => header.querySelector<HTMLElement>(part)!);
+      const middle = { x: (box(plan).left + box(plan).right) / 2, y: (box(plan).top + box(plan).bottom) / 2 };
+      const hits = (dx: number, dy: number) => plan.contains(document.elementFromPoint(middle.x + dx, middle.y + dy));
+      return {
+        row: box(header),
+        day: box(day),
+        summary: box(summary),
+        plan: box(plan),
+        firstCard: box(document.querySelector('[aria-label="Now and next"]')!),
+        whole: [day, summary, plan].every((part) => part.scrollWidth <= part.clientWidth),
+        /** A tap up to 22 px from the button's middle opens it, so 44 px each way. */
+        fingerSized: hits(-21.9, 0) && hits(21.9, 0) && hits(0, -21.9) && hits(0, 21.9),
+        /** How far the page can be scrolled sideways. */
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+  }
+
+  test("in one row of 48 px at 360, 384 and 412 px wide, with a long summary too", async ({ page }) => {
+    await signUp(page);
+    const day = await today(page);
+    const plan = row(page).getByRole("link", { name: "Plan my day", exact: true });
+
+    for (const { summary, due = 0, overdue = 0 } of [
+      { summary: "Nothing is due today." },
+      { summary: "1 task due today.", due: 1 },
+      { summary: "3 tasks due today and 12 overdue.", due: 2, overdue: 12 },
+    ]) {
+      await addTasks(page, due, 0);
+      await addTasks(page, overdue, -3);
+      await page.reload();
+      for (const width of [360, 384, 412]) {
+        await test.step(`${width} px: ${summary}`, async () => {
+          await page.setViewportSize({ width, height: 800 });
+          // The date is the page's heading, with what's due under it and nothing above it.
+          await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(day);
+          await expect(row(page).getByText(summary, { exact: true })).toBeVisible();
+          await expect(page.getByText(/^Good (morning|afternoon|evening)/)).toBeHidden();
+          await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(1);
+
+          const at = await measure(page);
+          expect(at.row.height, "the row's height").toBeLessThanOrEqual(48);
+          expect(at.firstCard.top, "where the first card starts").toBeLessThanOrEqual(125);
+          // Each line is one line, and whole: 20 px text on 26, and 14 on 20.
+          expect([at.day.height, at.summary.height]).toEqual([26, 20]);
+          expect(at.whole, "every word is whole").toBe(true);
+          // Plan my day ends where the cards do, and a long summary leaves it room for "Plan".
+          expect(at.plan.right).toBeCloseTo(at.firstCard.right, 1);
+          expect(at.plan.left).toBeGreaterThanOrEqual(at.summary.right);
+          expect(at.fingerSized, "Plan my day is 44 px for a finger").toBe(true);
+          await expect(plan).toBeVisible();
+          const shortened = (await plan.getByText("my day", { exact: true }).boundingBox())!.width <= 1;
+          expect(shortened, "it says only Plan").toBe(overdue > 0 && width < 412);
+        });
+      }
+    }
+
+    // What's overdue is in red, and everything in the row can be read, in light and dark.
+    for (const [theme, red] of [["light", "rgb(179, 54, 31)"], ["dark", "rgb(240, 139, 117)"]]) {
+      await page.evaluate((value) => localStorage.setItem("ai-multi-theme", value), theme);
+      await page.reload();
+      await expect(row(page).getByText("12 overdue", { exact: true })).toHaveCSS("color", red);
+      const results = await new AxeBuilder({ page }).include("#main-content header").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations.map((violation) => `${violation.id}: ${violation.help}`), `the row (${theme})`).toEqual([]);
+    }
+
+    await plan.click();
+    await expect(page).toHaveURL(/\/planner$/);
+  });
+
+  test("on a 320 px screen nothing in the row is cut or covered, at every text size", async ({ page }) => {
+    await signUp(page);
+    await addTasks(page, 3, 0);
+    await addTasks(page, 12, -3);
+    await page.setViewportSize({ width: 320, height: 640 });
+
+    for (const { id, name: size } of TEXT_SIZES) {
+      await page.evaluate((value) => localStorage.setItem("ai-multi-text-size", value), id);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("data-text-size", id);
+      await expect(row(page).getByText("3 tasks due today and 12 overdue.", { exact: true })).toBeVisible();
+
+      const at = await measure(page);
+      expect(at.whole, `${size}: every word is whole`).toBe(true);
+      expect(at.sideways, `${size}: the page fits the screen`).toBe(0);
+      expect(Math.max(at.day.right, at.summary.right), `${size}: the words end before the button`).toBeLessThanOrEqual(at.plan.left);
+      expect(at.plan.right, `${size}: the button ends where the cards do`).toBeCloseTo(at.firstCard.right, 1);
+      expect(at.fingerSized, `${size}: the button is 44 px for a finger`).toBe(true);
+      expect(at.summary.bottom, `${size}: the first card is under the words`).toBeLessThan(at.firstCard.top);
+    }
+  });
+
+  test("as long as the bar with search is at the top; wider, Home keeps its greeting", async ({ page }) => {
+    await signUp(page);
+    await page.reload();
+    const heading = page.getByRole("heading", { level: 1 });
+    const search = page.locator("#main-content").getByRole("button", { name: "Search", exact: true });
+
+    await page.setViewportSize({ width: 1023, height: 800 });
+    await expect(page.getByRole("banner")).toBeVisible();
+    await expect(heading).toHaveAccessibleName(await today(page));
+    await expect(search).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expect(page.getByRole("banner")).toBeHidden();
+    await expect(heading).toHaveAccessibleName("Good afternoon, Ana");
+    await expect(search).toBeVisible();
+  });
 });
 
 // DES-10: the band compares event times with the user's wall clock. The browser

@@ -16,8 +16,8 @@ import { accountMenu, accountMenuChoice, continueAsGuest, openAccountMenu, plusT
  * workspaces hold too little for it since #458; the last tests show the guest profile and the log-in
  * pop-up, #543). Due dates are yesterday, today and tomorrow, which the pages show as words, so the
  * images don't change from day to day. The month calendar runs on a fixed clock
- * instead. What still changes between runs is masked: the greeting, times,
- * avatar colors (they come from random user ids), and the account's email.
+ * instead. What still changes between runs is masked: the greeting and the date,
+ * times, avatar colors (they come from random user ids), and the account's email.
  * Task numbers are set (`pinTaskNumbers`).
  */
 
@@ -104,10 +104,13 @@ async function screenshotHome(page: Page, name: string) {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Write the launch post" }).first()).toBeVisible();
   await page.waitForLoadState("networkidle");
-  // The header says good morning, afternoon or evening, and today's date. The
-  // activities are created within the same moment, so their order varies.
+  // The header says good morning, afternoon or evening, and today's date. A phone's has only the date (#780), over a
+  // summary that is longer, so the date's own box is as wide every day. The activities are created within the same
+  // moment, so their order varies.
+  const header = page.locator("#main-content header").first();
+  const changes = page.viewportSize()!.width < 1024 ? header.getByRole("heading", { level: 1 }) : header;
   const activity = page.locator("section", { has: page.getByRole("heading", { name: "Activity", exact: true }) }).locator("ul");
-  await expect(page).toHaveScreenshot(name, { mask: [...changing(page), page.locator("#main-content header").first(), activity] });
+  await expect(page).toHaveScreenshot(name, { mask: [...changing(page), changes, activity] });
 }
 
 test("Home", async ({ page, browser, baseURL }) => {
