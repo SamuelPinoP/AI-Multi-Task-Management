@@ -31,6 +31,14 @@ async function openChats(page: Page, isMobile: boolean) {
   return page.getByRole("region", { name: "Chats", exact: true });
 }
 
+/**
+ * Waits until the server has stored the answer: its chat, then its run, which counts for the daily limits. The words
+ * show before that. The chat's ⋯ button shows once the chat is stored, and works once the run is too (#830).
+ */
+async function answerStored(page: Page) {
+  await expect(page.getByRole("button", { name: "Chat options" })).toBeEnabled();
+}
+
 async function agentRuns(email: string) {
   const { rows } = await queryDatabase<{ count: string }>(
     `SELECT count(*) FROM "AgentRun" r JOIN "User" u ON u.id = r."userId" WHERE u.email = $1`,
@@ -111,6 +119,7 @@ test("nothing is sent before the notice; agreeing sends the question, and the an
   await expect(page.getByText(/^38 of 40 left today/).filter({ visible: true })).toBeVisible();
   const { rows } = await queryDatabase<{ aiNoticeAcceptedAt: Date | null }>(`SELECT "aiNoticeAcceptedAt" FROM "User" WHERE email = $1`, [email]);
   expect(rows[0].aiNoticeAcceptedAt).not.toBeNull();
+  await answerStored(page);
   expect(await agentRuns(email)).toBe(1);
 
   // The chat is listed under its first question.
@@ -247,6 +256,7 @@ test("chats are kept after a reload: the list groups them by day, and an opened 
   await page.goto("/ai");
   await ask(page, "Remember the launch checklist");
   await expect(conversation(page).getByText("You asked: Remember the launch checklist")).toBeVisible();
+  await answerStored(page);
 
   await page.reload();
   let chats = await openChats(page, isMobile);
