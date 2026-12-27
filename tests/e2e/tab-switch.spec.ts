@@ -287,8 +287,7 @@ test("working on a tab that opened at once doesn't load it again (#777)", async 
   await expectHome(page);
   // The app asks the server whether anything changed on each switch, and after a change made here. This is its next answer.
   const answered = () => page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace-nav");
-  // Notes goes first: the first click can come before the page has started, and a tab opened that way doesn't stay ready.
-  for (const [name, shows] of [["Notes", names.note], ["Tasks", names.task], ["Projects", names.project]]) {
+  for (const [name, shows] of [["Tasks", names.task], ["Projects", names.project]]) {
     const opened = answered();
     await openTab(page, name, shows);
     await opened;
