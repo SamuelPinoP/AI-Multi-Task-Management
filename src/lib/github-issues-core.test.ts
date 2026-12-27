@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { processorTime } from "../../tests/processor-time";
 import { issueAssignee, issueDescription, issueLabelNames, issuesSince, issueTitle, readGithubIssue, wholeSecond } from "./github-issues-core";
 import { LABEL_NAME_MAX, LABELS_PER_TASK_MAX } from "./labels";
 import { TASK_TITLE_MAX } from "./task-history";
@@ -85,10 +86,9 @@ test("a stranger's longest description takes no time", () => {
   const longest = texts.map((text) => text.repeat(Math.ceil(65_536 / text.length)));
   for (const inside of ["<".repeat(65_000), "<x>".repeat(21_000), `${"<".repeat(32_500)}${">".repeat(32_500)}`]) longest.push(`<summary>${inside}</summary>`);
   for (const text of longest) {
-    const started = performance.now();
-    issueDescription(text);
-    const took = performance.now() - started;
-    assert.ok(took < 1_000, `${JSON.stringify(text.slice(0, 20))} took ${Math.round(took)} ms`);
+    const took = processorTime(() => issueDescription(text));
+    // The slowest takes about 20 ms. Looking for a ">" again from every "<img" would take 500.
+    assert.ok(took < 250, `${JSON.stringify(text.slice(0, 20))} took ${Math.round(took)} ms of processor time`);
   }
 });
 

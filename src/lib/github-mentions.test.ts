@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { processorTime } from "../../tests/processor-time";
 import { MAX_MENTIONED_TASKS, tasksNamedBy, visibleText, type TaskMention } from "./github-mentions";
 
 /** What a pull request says about each task, as { 142: "closes" }. */
@@ -113,6 +114,7 @@ test("a hostile description of GitHub's full length is read in no time", () => {
   const texts = [
     "`".repeat(full),
     "` ``".repeat(full / 4),
+    "`\n".repeat(full / 2),
     Array.from({ length: 361 }, (_, index) => "`".repeat(index + 1)).join(" "),
     "<!--".repeat(full / 4),
     `fixes${" ".repeat(full)}`,
@@ -127,10 +129,9 @@ test("a hostile description of GitHub's full length is read in no time", () => {
   ];
   for (const text of texts) {
     // The number makes it worth reading, first and last.
-    const started = performance.now();
-    tasksNamedBy({ branch: "x", title: "AM-7", description: `AM-8 ${text}`.slice(0, full - 6) + " AM-9" });
-    const took = performance.now() - started;
-    assert.ok(took < 1_000, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(took)} ms`);
+    const took = processorTime(() => tasksNamedBy({ branch: "x", title: "AM-7", description: `AM-8 ${text}`.slice(0, full - 6) + " AM-9" }));
+    // The slowest takes about 60 ms. Looking for a comment's end again from every "<!--" would take 1,300.
+    assert.ok(took < 500, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(took)} ms of processor time`);
   }
 });
 
