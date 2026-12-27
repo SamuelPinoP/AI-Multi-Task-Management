@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { accountMenu, accountMenuChoice, continueAsGuest, expectHome, openAccountMenu, openSearchWithShortcut } from "./helpers";
+import { accountMenu, accountMenuChoice, continueAsGuest, expectHome, openAccountMenu, openSearchFromTopBar, openSearchWithShortcut } from "./helpers";
 
 /*
  * The theme (#807): System, Light or Dark in the account menu. System is what everyone starts with. It saves nothing and
@@ -112,7 +112,7 @@ test("search offers the theme that doesn't show, also when that's the device's",
   await page.emulateMedia({ colorScheme: "dark" });
   await continueAsGuest(page);
   if (isMobile) {
-    await page.getByRole("banner").getByRole("button", { name: "Search" }).click();
+    await openSearchFromTopBar(page);
   } else {
     await openSearchWithShortcut(page);
   }

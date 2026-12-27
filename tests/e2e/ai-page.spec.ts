@@ -367,7 +367,11 @@ test("the chats list resizes from 220 to 360 px and folds to a rail, like the si
   await page.goto("/ai");
   const edge = page.getByRole("separator", { name: "Resize your chats" });
   const list = page.locator("#ai-chats");
-  const width = async () => Math.round((await list.boundingBox())!.width);
+  /** Null until the list shows, so a poll tries again: React hides a page for a moment after it loads (#838). */
+  const width = async () => {
+    const box = await list.boundingBox();
+    return box && Math.round(box.width);
+  };
   const rail = page.getByRole("button", { name: "Show your chats" });
   await expect(edge).toHaveAttribute("aria-valuenow", "264");
   await expect.poll(width).toBe(264);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { accountMenuChoice, continueAsGuest, openAccountMenu, openSearchWithShortcut } from "./helpers";
+import { accountMenuChoice, continueAsGuest, openAccountMenu, openSearchFromTopBar, openSearchWithShortcut } from "./helpers";
 
 /*
  * Accent colors (DES-15, #321): the account menu's swatches and the command
@@ -61,7 +61,7 @@ test("a saved accent applies before the app's JavaScript runs, and an unknown on
 test("the command palette switches the accent color", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   if (isMobile) {
-    await page.getByRole("banner").getByRole("button", { name: "Search" }).click();
+    await openSearchFromTopBar(page);
   } else {
     await openSearchWithShortcut(page);
   }
