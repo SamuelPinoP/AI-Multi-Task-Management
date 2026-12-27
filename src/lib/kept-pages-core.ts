@@ -65,12 +65,23 @@ export function trackKeptPages(now: () => number = Date.now) {
   const copies = new Map<string, Copy>();
   let changes = 0;
   let here = "";
+  /** The address someone went to last: the page on screen, or the one that's opening. */
+  let goneTo = "";
 
   const isCurrent = (copy: Copy) => copy.changes === changes && now() - copy.askedAt < KEEP_MS;
   /** What the router has of the page, as far as we can tell. */
   const copyOf = (address: string) => {
     const copy = copies.get(address);
     return copy && now() - copy.usedAt < KEEP_MS + ROUTER_LAGS_MS ? copy : undefined;
+  };
+  /**
+   * Whether the router can have the page at `address` ready before it's opened. Not when it would take up a copy that's out of
+   * date instead. Not while the page is opening either, though a slow device may hear only then that the pointer is on its link
+   * (#833): the router can already count it as the page on screen, and then has nothing ready for the next visit.
+   */
+  const canLoadAhead = (address: string) => {
+    const copy = copyOf(address);
+    return isTab(address) && address !== here && address !== goneTo && (!copy || (isCurrent(copy) && !copy.ready));
   };
   return {
     /** The server is asked for the page at `address`. */
@@ -103,17 +114,10 @@ export function trackKeptPages(now: () => number = Date.now) {
     arrived(address: string) {
       here = pathOf(address);
       if (!copies.has(address)) copies.set(address, { askedAt: now(), changes, ready: false, usedAt: now() });
-      return [...copies.keys()].filter((tab) => {
-        const copy = copyOf(tab);
-        return isTab(tab) && tab !== here && copy && isCurrent(copy) && !copy.ready;
-      });
+      return [...copies.keys()].filter((tab) => copyOf(tab) && canLoadAhead(tab));
     },
 
-    /** Whether the page at `address` can be loaded before it's opened. Not when the router would take up a copy that's out of date instead. */
-    canLoadAhead(address: string) {
-      const copy = copyOf(address);
-      return isTab(address) && address !== here && (!copy || (isCurrent(copy) && !copy.ready));
-    },
+    canLoadAhead,
 
     /** The router was told to have the page at `address` ready, from what it kept or else from the server. */
     madeReady(address: string) {
@@ -123,6 +127,7 @@ export function trackKeptPages(now: () => number = Date.now) {
 
     /** Someone goes to `address`: with a link or `router.push()`, or back or forward to it (`traverse`). */
     opens(address: string, how: "push" | "replace" | "traverse"): Opens {
+      goneTo = address;
       // Back and forward take what the router kept, however old it is.
       const back = how === "traverse";
       const copy = back ? copies.get(address) : copyOf(address);
