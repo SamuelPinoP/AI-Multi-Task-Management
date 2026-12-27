@@ -31,7 +31,6 @@ import {
   DndContext,
   DragOverlay,
   MeasuringStrategy,
-  PointerSensor,
   pointerWithin,
   useSensor,
   useSensors,
@@ -77,6 +76,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { DragSensor } from "@/lib/drag-sensor";
 import { daysFrom } from "@/lib/home-summary";
 import { labelsOfTask, matchesLabelFilter, type Label } from "@/lib/labels";
 import { withLaterChanges } from "@/lib/page-tasks";
@@ -237,7 +237,7 @@ export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[];
   const sectionActions = useSectionActions(projects, setProjects, () => void fetchTasks());
   const [taskDrag, setTaskDrag] = useState<TaskDrag | null>(null);
   // A short travel before a drag starts, so a click on the row stays a click.
-  const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const dragSensors = useSensors(useSensor(DragSensor, { activationConstraint: { distance: 6 } }));
 
   function toggleSearch() {
     // A search that's out of sight would hide tasks for no reason shown, so closing it clears it.
@@ -422,25 +422,10 @@ export function TasksPage(brought: { tasks: ListTask[]; projects: ProjectItem[];
       clearSelection();
     }
   });
-  const isDragging = useEffectEvent(() => taskDrag !== null);
   useEffect(() => {
-    // The Escape that cancels a drag does only that (#819). dnd-kit hears it on the document, and the page is drawn without
-    // the drag before the key is back up at the window, so a drag is looked for on the key's way down. Marking the key as
-    // used keeps the AI's chat open when the keyboard is there.
-    let cancelsDrag = false;
-    const onWayDown = (event: KeyboardEvent) => {
-      cancelsDrag = event.key === "Escape" && isDragging();
-      if (cancelsDrag) event.preventDefault();
-    };
-    const listener = (event: KeyboardEvent) => {
-      if (!cancelsDrag) onSelectionKey(event);
-    };
-    window.addEventListener("keydown", onWayDown, true);
+    const listener = (event: KeyboardEvent) => onSelectionKey(event);
     window.addEventListener("keydown", listener);
-    return () => {
-      window.removeEventListener("keydown", onWayDown, true);
-      window.removeEventListener("keydown", listener);
-    };
+    return () => window.removeEventListener("keydown", listener);
   }, []);
 
   async function sendBulk(body: unknown, method = "PATCH") {

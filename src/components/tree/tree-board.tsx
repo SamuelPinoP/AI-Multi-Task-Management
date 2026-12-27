@@ -8,7 +8,6 @@ import {
   type DragMoveEvent,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
   pointerWithin,
   useSensor,
   useSensors,
@@ -18,6 +17,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { toast } from "@/components/ui/toaster";
+import { DragSensor } from "@/lib/drag-sensor";
 import { DeleteNodeDialog, DeleteTreePageDialog, MoveNodeDialog, NewTreePageDialog } from "./tree-dialogs";
 import {
   buildTree,
@@ -185,7 +185,7 @@ export function TreeBoard({ initialPages }: { initialPages: TreePage[] }) {
   const dropTargetRef = useRef<DropTarget | null>(null);
   const sensors = useSensors(
     // A short travel before a drag starts, so a click on the handle stays a click.
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(DragSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor),
   );
   const titleOf = (id: string | number) => activePage?.nodes.find((node) => node.id === String(id))?.title ?? "node";

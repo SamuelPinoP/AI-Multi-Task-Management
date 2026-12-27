@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, dragOver, longPress, uniqueName } from "./helpers";
+import { animationsDone, continueAsGuest, dragOver, longPress, uniqueName } from "./helpers";
 
 // Sections inside a project on the Tasks page (#650, design B): a band's New section sets them up in a pop-up (a sheet
 // on phones), each section shows under the project's tasks in no section, and tasks go in from their ⋯, by dragging,
@@ -102,6 +102,37 @@ test("New section sets up a project's sections, and tasks go in from ⋯ with Un
   await expect(design.getByRole("button", { name: third, exact: true })).toBeVisible();
   await expect(security).toContainText("No tasks yet.");
 });
+
+for (const [where, width] of [["pop-up", 1280], ["sheet, in a narrow window", 600]] as const) {
+  test(`Escape while dragging a section only cancels the drag: New section's ${where} (#822)`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Escape and the mouse are a computer's.");
+    await page.setViewportSize({ width, height: 720 });
+    await continueAsGuest(page);
+    const project = await post(page, "/api/projects", { name: uniqueName("Dragged sections") });
+    for (const name of ["Security", "Design"]) await post(page, `/api/projects/${project.id}/sections`, { name });
+    await page.goto("/tasks");
+    await page.getByRole("region", { name: project.name }).getByRole("button", { name: "New section", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: `Sections in ${project.name}` });
+    const sections = panel.getByRole("list", { name: "Sections" }).getByRole("listitem");
+    await expect(sections).toHaveText([/^Security/, /^Design/]);
+    await animationsDone(page);
+
+    await dragOver(page, sections.nth(1).getByTitle("Drag to reorder"), sections.first());
+    await expect(panel.getByText("Design is over Security.")).toBeAttached();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveAttribute("data-state", "open");
+    await expect(panel.getByText("Moving Design was cancelled.")).toBeAttached();
+    await page.mouse.up();
+    await expect(sections).toHaveText([/^Security/, /^Design/]);
+
+    // Dragged again and let go, it moves. With nothing dragged, the next Escape closes the list.
+    await dragOver(page, sections.nth(1).getByTitle("Drag to reorder"), sections.first());
+    await page.mouse.up();
+    await expect(sections).toHaveText([/^Design/, /^Security/]);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+  });
+}
 
 test("a section's ⋯ renames, recolors and moves it, Delete keeps its tasks, and a task's page and the selection bar move tasks", async ({ page, isMobile }) => {
   test.skip(isMobile, "A computer's menus; phones are tested below.");
