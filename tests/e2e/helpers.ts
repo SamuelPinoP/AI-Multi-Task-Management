@@ -79,6 +79,24 @@ export async function openSearchWithShortcut(page: Page) {
   await expect(field).toBeFocused();
 }
 
+/**
+ * Clicks what opens something, again until it shows, as pressToOpen does with a key: a click before the page has
+ * hydrated is lost too (#838). A try takes a second at most, as what has opened can cover the control.
+ */
+export async function clickToOpen(control: Locator, opened: Locator) {
+  await expect(async () => {
+    if (!(await opened.isVisible())) await control.click({ timeout: 1_000 });
+    await expect(opened).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
+/** Opens search with the button in a phone's top bar, as soon as the page listens. */
+export async function openSearchFromTopBar(page: Page) {
+  const field = page.getByPlaceholder("Search or run a command...");
+  await clickToOpen(page.getByRole("banner").getByRole("button", { name: "Search", exact: true }), field);
+  await expect(field).toBeFocused();
+}
+
 /** Whether a request calls a server action, such as the start page's guest workspace (#628): Next.js names the action in a header. */
 export function isServerAction(request: Request) {
   return request.method() === "POST" && Boolean(request.headers()["next-action"]);
