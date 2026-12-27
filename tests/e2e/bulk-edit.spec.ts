@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { animationsDone, continueAsGuest, dragOver, gapBelow, longPress, signUpAndLogIn, uniqueName } from "./helpers";
+import { animationsDone, continueAsGuest, dragOver, gapBelow, longPress, openAiChat, signUpAndLogIn, uniqueName } from "./helpers";
 
 // Changing several tasks at once (#281): select with the row checkboxes, then use the bar. Phones select by holding a
 // task, then tapping more (#521); tasks-phone.spec.ts covers that flow.
@@ -372,14 +372,6 @@ for (const who of ["a guest", "an account with the AI's box", "an account with t
   });
 }
 
-/** Opens the AI's chat from its bar, with the keyboard in the chat's message box. */
-async function openAiChat(page: Page) {
-  await page.getByRole("button", { name: "Open the AI chat" }).click();
-  const chat = page.getByRole("region", { name: "AI chat" });
-  await expect(chat.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
-  return chat;
-}
-
 test("Escape while dragging selected tasks leaves the AI's chat open too (#819)", async ({ page, isMobile }) => {
   test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
   // Room for the list beside the chat.
@@ -431,4 +423,78 @@ test("Escape that closes the AI's chat keeps the selection, from its buttons and
   await page.keyboard.press("Tab");
   await page.keyboard.press("Escape");
   await expect(bar).toHaveCount(0);
+});
+
+/**
+ * Drags the two selected tasks from `from` over `to` and ends the drag with `cancel`, the mouse button still down. Then it
+ * waits longer than the 50 ms for which dnd-kit stops clicks itself, by the page's own clock.
+ */
+async function cancelDrag(page: Page, from: Locator, to: Locator, cancel: () => Promise<unknown>) {
+  const chip = page.getByText("+1", { exact: true });
+  await dragOver(page, from, to);
+  await expect(chip).toBeVisible();
+  await cancel();
+  await expect(chip).toHaveCount(0);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+}
+
+test("after Escape cancels a drag, letting go of the mouse isn't a click, however late (#822)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
+  await continueAsGuest(page);
+  const { task, expectKept } = await selectTwoOfThree(page, isMobile);
+  const own = page.getByRole("listitem").filter({ has: task });
+  const markDone = own.getByRole("button", { name: /^Mark done/ });
+
+  // Let go over what was pressed, where a click would open the task, mark it done or deselect it.
+  for (const pressed of [task, markDone, own.getByRole("checkbox")]) {
+    await cancelDrag(page, pressed, pressed, () => page.keyboard.press("Escape"));
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/\/tasks$/);
+    await expectKept();
+    await expect(markDone).toBeVisible();
+  }
+
+  // The next click is a real one.
+  await task.click();
+  await expect(page).toHaveURL(/\/tasks\/[^/]+$/);
+});
+
+for (const [when, cancel] of [
+  ["the window is resized", (page: Page) => page.setViewportSize({ width: page.viewportSize()!.width - 20, height: 720 })],
+  ["the tab is hidden", (page: Page) => page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange", { bubbles: true })))],
+] as const) {
+  test(`a drag cancelled because ${when} does nothing else, and the next click counts (#822)`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
+    await continueAsGuest(page);
+    const { task, section, expectKept } = await selectTwoOfThree(page, isMobile);
+    await cancelDrag(page, task, section, () => cancel(page));
+    await task.hover();
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/\/tasks$/);
+    await expectKept();
+
+    // Outside the window, the page may not hear the mouse let go. The next click still opens the task.
+    await cancelDrag(page, task, section, () => cancel(page));
+    await task.click();
+    await expect(page).toHaveURL(/\/tasks\/[^/]+$/);
+  });
+}
+
+test("a cancelled drag stops no other click: Enter's, or a press that wasn't a drag yet (#822)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Tasks drag on a computer; phones move them from the bar's Project menu.");
+  await continueAsGuest(page);
+  const { task, section } = await selectTwoOfThree(page, isMobile);
+  await cancelDrag(page, task, section, () => page.keyboard.press("Escape"));
+  await task.press("Enter");
+  await expect(page).toHaveURL(/\/tasks\/[^/]+$/);
+  await page.mouse.up();
+
+  await page.goto("/tasks");
+  await task.hover();
+  await page.mouse.down();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page).toHaveURL(/\/tasks\/[^/]+$/);
 });

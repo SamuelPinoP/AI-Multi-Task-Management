@@ -217,6 +217,14 @@ export async function dragOver(page: Page, from: Locator, to: Locator) {
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 });
 }
 
+/** Opens the AI's chat from its bar, with the keyboard in the chat's message box. */
+export async function openAiChat(page: Page) {
+  await page.getByRole("button", { name: "Open the AI chat" }).click();
+  const chat = page.getByRole("region", { name: "AI chat" });
+  await expect(chat.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
+  return chat;
+}
+
 /** Half a minute away (say, on the phone), then the window gets focus again. The page's clock is Playwright's (`page.clock.install()`). */
 export async function comeBack(page: Page) {
   await page.clock.fastForward(31_000);

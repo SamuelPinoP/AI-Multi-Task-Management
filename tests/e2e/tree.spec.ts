@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest } from "./helpers";
+import { animationsDone, continueAsGuest, dragOver, openAiChat, signUpAndLogIn } from "./helpers";
 
 // TREE-01: each tree page has its own link, /tree/<id>.
 
@@ -141,6 +141,34 @@ test("dragging a node moves it with everything under it, and the move is saved",
   const betaBox = (await card("Beta").boundingBox())!;
   const alphaBox = (await card("Alpha").boundingBox())!;
   expect(betaBox.x).toBeLessThan(alphaBox.x);
+});
+
+test("Escape while dragging a node only cancels the drag, and the AI's chat stays open (#822)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Escape and the mouse are a computer's.");
+  // Room for both cards above the chat.
+  await page.setViewportSize({ width: 1600, height: 1600 });
+  await signUpAndLogIn(page, "Tree drag chat");
+  const post = async (url: string, data: Record<string, unknown>) => (await page.request.post(url, { data })).json();
+  const tree = (await post("/api/tree-pages", { title: "Cancelled drag" })) as { id: string; nodes: { id: string }[] };
+  for (const title of ["Alpha", "Beta"]) await post(`/api/tree-pages/${tree.id}/nodes`, { title, parentId: tree.nodes[0].id });
+  await page.goto(`/tree/${tree.id}`);
+  const main = page.locator("#main-content");
+  const chat = await openAiChat(page);
+  await animationsDone(page);
+
+  // The chat's box keeps the keyboard while the mouse drags (#609), so the chat hears this Escape too.
+  await dragOver(page, main.getByRole("button", { name: "Move Alpha", exact: true }), main.locator("article").filter({ hasText: "Beta" }));
+  await expect(main.getByText("Alpha is over Beta.")).toBeAttached();
+  await expect(chat.getByRole("textbox", { name: "Message the AI" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(main.getByText("Moving Alpha was cancelled.")).toBeAttached();
+  await expect(chat).toBeVisible();
+
+  // Letting go moves nothing now, and with nothing dragged the next Escape closes the chat.
+  await page.mouse.up();
+  await expect(main.getByText("Moving Alpha was cancelled.")).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(chat).toHaveCount(0);
 });
 
 // TREE-03: the same moves without dragging (WCAG 2.5.7), so this runs on phones too.

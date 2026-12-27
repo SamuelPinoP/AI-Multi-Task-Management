@@ -9,7 +9,7 @@
  * src/lib/sections.ts.
  */
 
-import { closestCenter, DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type Announcements, type Modifier } from "@dnd-kit/core";
+import { closestCenter, DndContext, useDraggable, useDroppable, useSensor, useSensors, type Announcements, type Modifier } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, ChevronDown, GripVertical, ListPlus, MoreHorizontal, Palette, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ComponentProps, type Dispatch, type FormEvent, type ReactNode, type Ref, type RefObject, type SetStateAction } from "react";
 import { logInAgainAction, SESSION_ENDED_CHANGE } from "@/components/session-ended-text";
@@ -29,6 +29,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { DragSensor } from "@/lib/drag-sensor";
 import {
   isSectionColor,
   moveInOrder,
@@ -474,7 +475,7 @@ function SectionRow({
 }
 
 function SectionRows({ projectId, sections, counts, actions, large, renamingId, onRenamingChange }: Omit<PanelProps, "inputRef">) {
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const sensors = useSensors(useSensor(DragSensor, { activationConstraint: { distance: 4 } }));
   const [drag, setDrag] = useState<{ id: string; overId: string | null } | null>(null);
   const ids = sections.map((section) => section.id);
   const nameOf = (id: string | number) => sections.find((section) => section.id === String(id))?.name ?? "the section";
