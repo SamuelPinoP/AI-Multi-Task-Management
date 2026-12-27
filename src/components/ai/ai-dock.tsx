@@ -347,8 +347,9 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
           // The chat holds the keyboard itself while its history takes the place of its box (#609).
           tabIndex={-1}
           onKeyDown={(event) => {
-            // Escape inside the chat closes it; a menu opened from it (rendered elsewhere) closes on its own.
-            if (event.key !== "Escape" || !card.current?.contains(event.target as Node)) return;
+            // Escape inside the chat closes it, unless the page used it to cancel a drag (#819); a menu opened from it
+            // (rendered elsewhere) closes on its own.
+            if (event.key !== "Escape" || event.defaultPrevented || !card.current?.contains(event.target as Node)) return;
             event.preventDefault();
             collapse(true);
           }}
