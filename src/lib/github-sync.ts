@@ -77,8 +77,10 @@ export type GithubSyncResult = GithubSyncCounts | { problem: GithubProblem };
 /**
  * Takes the runs that are due, so that this request makes them: one statement checks the time and sets it, so of two
  * people opening a project at once only one gets it. The database's clock decides, and `updatedAt` stays as it was.
+ * A project that's being changed right now is left to the next page, unless this `waits`: then it checks the time once
+ * the change is saved.
  */
-function takeRuns({ userId, projectId, taskId }: GithubSyncScope) {
+function takeRuns({ userId, projectId, taskId }: GithubSyncScope, waits: boolean) {
   const only = projectId
     ? Prisma.sql`AND p."id" = ${projectId}`
     : taskId
@@ -92,7 +94,7 @@ function takeRuns({ userId, projectId, taskId }: GithubSyncScope) {
         AND p."githubRepo" IS NOT NULL AND p."githubInstallationId" IS NOT NULL AND p."githubRepositoryId" IS NOT NULL
         AND (p."githubSyncStartedAt" IS NULL OR p."githubSyncStartedAt" <= (now() AT TIME ZONE 'utc') - ${GITHUB_SYNC_SECONDS}::int * interval '1 second')
       ORDER BY p."githubSyncStartedAt" NULLS FIRST LIMIT ${PROJECTS_AT_ONCE}::int
-      FOR NO KEY UPDATE SKIP LOCKED
+      FOR NO KEY UPDATE ${waits ? Prisma.empty : Prisma.sql`SKIP LOCKED`}
     ))
     RETURNING "id" AS "projectId", "githubRepo" AS "repo", "githubInstallationId" AS "installationId", "githubRepositoryId" AS "repositoryId",
       "githubSyncStartedAt" AS "startedAt", "githubSyncedAt" AS "syncedAt", "githubConnectedAt" AS "connectedAt",
@@ -101,10 +103,10 @@ function takeRuns({ userId, projectId, taskId }: GithubSyncScope) {
 }
 
 /** Makes the runs of `scope` that are due, and gives what came of each. It never throws: the next page tries again. */
-async function syncDue(scope: GithubSyncScope, appUrl: string | null): Promise<GithubSyncResult[]> {
+async function syncDue(scope: GithubSyncScope, appUrl: string | null, waits = false): Promise<GithubSyncResult[]> {
   if (!getGithubApp()) return [];
   try {
-    return await Promise.all((await takeRuns(scope)).map((run) => sync(run, appUrl)));
+    return await Promise.all((await takeRuns(scope, waits)).map((run) => sync(run, appUrl)));
   } catch (error) {
     return [failed(error)];
   }
@@ -138,9 +140,12 @@ export async function syncGithubOnReturn(scope: GithubSyncScope) {
   clearTimeout(timer);
 }
 
-/** For Sync now, which waits for it: what came of the project's run, or null when the last one set out too recently. */
+/**
+ * For Sync now, which waits for it: what came of the project's run, or null when the last one set out too recently. It
+ * waits for a change to the project that's being saved too, because null says that GitHub was just asked.
+ */
 export async function syncGithubNow(userId: string, projectId: string): Promise<GithubSyncResult | null> {
-  const [result] = await syncDue({ userId, projectId }, await requestAppUrl());
+  const [result] = await syncDue({ userId, projectId }, await requestAppUrl(), true);
   return result ?? null;
 }
 
