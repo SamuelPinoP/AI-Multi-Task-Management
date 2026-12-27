@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { continueAsGuest, middayTimeZone, uniqueName } from "./helpers";
+import { continueAsGuest, gapBelow, middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -413,6 +413,28 @@ test("calendar: Show in calendar highlights the task and says why, until it's cl
   const after = await openDay(page, isMobile, 2);
   await expect(after.getByRole("link", { name: title })).toBeVisible();
   await expect(after.getByRole("article").filter({ hasText: title })).not.toContainText("Highlighted");
+});
+
+// A month is taller than most screens, so a task due in its last week opened below the screen, out of reach, and
+// task-descriptions.spec.ts, which opens one due today, failed in the last week of a month.
+test("calendar: Show in calendar scrolls to a task due late in the month (#826)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "A phone's month fits the screen, and lists the day under the grid.");
+  const title = uniqueName("Due late");
+  await signUpAndLogIn(page, "Late");
+  // The last day of a month that takes six weeks, so it's in the lowest row there is, whatever today is.
+  const task = (await (await page.request.post("/api/tasks", { data: { title, dueDate: "2027-05-31" } })).json()) as { id: string };
+  await page.goto(`/tasks/${task.id}`);
+  await page.getByRole("link", { name: "Show in calendar" }).click();
+
+  // The whole pop-over shows, and the day beside it, above the AI's message box.
+  const day = page.getByRole("dialog", { name: "Monday, May 31, 2027" });
+  await expect(day).toBeInViewport({ ratio: 1 });
+  const cell = page.getByRole("button", { name: "Monday, May 31, 2027, 1 item" }).locator("..");
+  await expect(cell).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => gapBelow(cell, page.getByRole("form", { name: "Ask AI Multi" }))).toBeGreaterThanOrEqual(0);
+
+  await day.getByRole("button", { name: `Mark done: ${title}` }).click();
+  await expect(page.getByRole("status").filter({ hasText: title })).toContainText("was due Monday, May 31 and is done.");
 });
 
 test("calendar: a highlighted task without a due date gets one by picking a day, with Undo (#363)", async ({ page }) => {
