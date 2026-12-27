@@ -86,9 +86,14 @@ async function tabLink(page: Page, name: string) {
   return link;
 }
 
-/** Opens a tab, and waits for what shows that it's there. */
+/**
+ * Opens a tab, and waits until it's there. The page before stays on screen until then and may show the same task, project
+ * or note, so this waits for the tab's own heading too.
+ */
 async function openTab(page: Page, name: string, shows: string) {
   await (await tabLink(page, name)).click();
+  if (name === "Home") await expectHome(page);
+  else await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
   await expect(shown(page, shows)).toBeVisible();
 }
 
@@ -405,6 +410,8 @@ test("a clicked tab shows as selected at once, while its page is on the way (#77
   // Home stays until Tasks is there.
   await expectHome(page);
   answer();
+  // Home shows the task too, so its name doesn't say that Tasks is there.
+  await expect(page.getByRole("heading", { level: 1, name: "Tasks", exact: true })).toBeVisible();
   await expect(shown(page, names.task)).toBeVisible();
   await expect(tasks).toHaveAttribute("aria-current", "page");
 });

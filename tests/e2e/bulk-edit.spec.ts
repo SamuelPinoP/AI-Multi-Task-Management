@@ -139,6 +139,45 @@ test("bulk: Ctrl+A selects every task shown, Escape clears, and Mark done comple
   }
 });
 
+for (const who of ["a guest", "an account"]) {
+  test(`Escape closes only what the bulk bar opened, and clears the selection once nothing is open: ${who} (#817)`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "Keyboard shortcuts are for computers; phones select by holding a task.");
+    if (who === "a guest") await continueAsGuest(page);
+    else await signUpAndLogIn(page, "Bulk Escape");
+    // Every button in the bar works for tasks of one project with a section.
+    const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("Escape project") } })).json()) as { id: string };
+    expect((await page.request.post(`/api/projects/${project.id}/sections`, { data: { name: "Escape section" } })).ok()).toBe(true);
+    const [first, second, third] = ["one", "two", "three"].map((name) => uniqueName(`Escape ${name}`));
+    for (const title of [first, second, third]) expect((await page.request.post("/api/tasks", { data: { title, projectId: project.id } })).ok()).toBe(true);
+    await page.goto("/tasks");
+    const bar = await select(page, [first, second], isMobile);
+
+    const opened = page.getByRole("menu").or(page.getByRole("dialog"));
+    for (const name of ["Priority", "Labels", "Project", "Section", "Due date", "Assignee", "Delete"]) {
+      await bar.getByRole("button", { name, exact: true }).click();
+      await expect(opened, `${name} opens`).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(opened, `Escape closes ${name}`).toHaveCount(0);
+      await expect(bar, `Escape in ${name} keeps the selection`).toContainText("2 selected");
+    }
+    for (const title of [first, second]) await expect(page.getByRole("checkbox", { name: `Select ${title}` })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: `Select ${third}` })).not.toBeChecked();
+
+    // An account's AI box has the keyboard again (#609), and Tab leaves it. The box marks the next Escape as handled
+    // too, though nothing closes.
+    if (who === "an account") {
+      await expect(page.getByRole("textbox", { name: "Ask AI Multi" })).toBeFocused();
+      await page.keyboard.press("Tab");
+    }
+    await page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(bar).toContainText("3 selected");
+    await page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+  });
+}
+
 test("the row's Mark done button completes one task into Done, and Undo brings it back (#520)", async ({ page }) => {
   const title = uniqueName("Row done");
   await continueAsGuest(page);

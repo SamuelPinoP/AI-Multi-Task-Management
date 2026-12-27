@@ -2,7 +2,7 @@
 
 import { Crosshair, Trash2, X } from "lucide-react";
 import Link from "next/link";
-import { useId, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/cn";
 import { formatEventTime } from "@/lib/event-time";
@@ -273,7 +273,7 @@ export function CalendarDayCell({
   highlightedTaskId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Opened by a link rather than a click: the pop-over shows without taking focus. */
+  /** Opened by a link rather than a click: the page scrolls to the day, and the pop-over shows without taking focus. */
   autoOpened: boolean;
   /** The pop-over's content. */
   children: ReactNode;
@@ -292,21 +292,30 @@ export function CalendarDayCell({
   const shown = items.length > CELL_ITEMS + 1 ? items.slice(0, CELL_ITEMS) : items;
   const more = items.length - shown.length;
   const buttonLabel = `${label}${isToday ? ", today" : ""}, ${count ? `${count} item${count === 1 ? "" : "s"}` : "nothing planned"}`;
+  const cellRef = useRef<HTMLDivElement>(null);
   const numberRef = useRef<HTMLButtonElement>(null);
   const contentId = useId();
   /** The pop-over is closing because of a press or focus elsewhere, so the keyboard stays there. */
   const leftForElsewhere = useRef(false);
 
+  // The month is taller than most screens, so a day a link opens can be below the screen, and its pop-over with it (#826).
+  // Not a layout effect: the router's own, which puts a new page at its top, runs after this cell's.
+  useEffect(() => {
+    if (open && autoOpened) cellRef.current?.scrollIntoView({ block: "nearest" });
+  }, [autoOpened, open]);
+
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverAnchor asChild>
         <div
+          ref={cellRef}
           // A click on the cell's free space opens the day too; the number button is the keyboard's way in.
           onClick={(event) => {
             if (!(event.target as HTMLElement).closest("button, a")) onOpenChange(true);
           }}
           className={cn(
-            "flex h-32 min-w-0 cursor-pointer flex-col gap-0.5 overflow-hidden px-1.5 pb-1 pt-1 transition-colors",
+            // Scrolled to, it stops above the AI bar.
+            "flex h-32 min-w-0 scroll-mb-(--page-end) cursor-pointer flex-col gap-0.5 overflow-hidden px-1.5 pb-1 pt-1 transition-colors",
             inMonth ? "bg-surface hover:bg-surface-hover/60" : "bg-sunken/70 hover:bg-surface-hover/60",
             open && "bg-accent-soft/50 hover:bg-accent-soft/50",
           )}
