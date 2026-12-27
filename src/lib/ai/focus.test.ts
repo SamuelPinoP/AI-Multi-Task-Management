@@ -15,7 +15,7 @@ import {
 
 /** The box holds the keyboard, which has just gone to the page itself after a click. */
 function settle(overrides: Partial<SettleState> = {}): SettleState {
-  return { hold: "held", spot: "nothing", cause: "click", modal: false, pressing: false, selecting: false, tabbedThere: false, ...overrides };
+  return { hold: "held", spot: "nothing", cause: "click", modal: false, popoverOpen: false, pressing: false, selecting: false, tabbedThere: false, ...overrides };
 }
 
 function press(key: string, overrides: Partial<KeyPress> = {}): KeyPress {
@@ -38,6 +38,13 @@ test("it never takes the keyboard from a field, a menu or picker, a dialog, or i
   for (const spot of ["box", "field", "layer"] as const) assert.equal(shouldTakeFocus(settle({ spot })), false, spot);
   assert.equal(shouldTakeFocus(settle({ modal: true })), false);
   assert.equal(shouldTakeFocus(settle({ modal: true, spot: "control" })), false);
+});
+
+test("a pop-over that's still open keeps the keyboard once its button that had it is off or gone", () => {
+  for (const cause of ["click", "blur", "key", "layer"] as const) {
+    assert.equal(shouldTakeFocus(settle({ popoverOpen: true, cause })), false, cause);
+    assert.equal(shouldTakeFocus(settle({ popoverOpen: true, cause, hold: "away" })), false, `${cause}, after Esc`);
+  }
 });
 
 test("it waits while a mouse button is down, for the click to end", () => {

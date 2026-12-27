@@ -152,6 +152,34 @@ test.describe("on a computer", () => {
     await expect(aiBox(page)).toBeFocused();
   });
 
+  test("a pop-up keeps the keyboard while it saves, so sections can be added one after another; the box has it after", async ({ page }) => {
+    await signUpAndLogIn(page, "E2E AI focus sections");
+    const project = uniqueName("Focus project");
+    const { id } = (await (await page.request.post("/api/projects", { data: { name: project } })).json()) as { id: string };
+    expect((await page.request.post("/api/tasks", { data: { title: uniqueName("Focus task"), projectId: id } })).status()).toBe(201);
+    // Add is off until the section is saved, so the keyboard leaves it (#828).
+    await page.route("**/api/projects/*/sections", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await route.continue();
+    });
+    await page.goto("/tasks");
+    await expect(aiBox(page)).toBeFocused();
+
+    await page.getByRole("region", { name: project }).getByRole("button", { name: "New section", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: `Sections in ${project}` });
+    const name = panel.getByRole("textbox", { name: "New section name" });
+    for (const section of ["Design", "Security"]) {
+      await expect(name).toBeFocused();
+      await page.keyboard.type(section);
+      await panel.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(panel.getByRole("listitem").filter({ hasText: section })).toBeVisible();
+    }
+    await expect(name).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(aiBox(page)).toBeFocused();
+  });
+
   test("Esc leaves the box for the shortcuts until the next click; Tab leaves it until Tab again or five seconds", async ({ page }) => {
     await signUpAndLogIn(page, "E2E AI focus keys");
     await page.clock.install();

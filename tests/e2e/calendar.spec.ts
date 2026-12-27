@@ -221,6 +221,71 @@ test.describe("calendar: another day clicked while a day is open", () => {
   });
 });
 
+// #828: Mark done is off while its task is saved, so the keyboard leaves it. For an account the AI's message box, which
+// keeps the keyboard on a computer (#609), took it then, and the day closed on losing it. Guests have no such box.
+test.describe("calendar: tasks marked done in a day's pop-over", () => {
+  const timezoneId = middayTimeZone();
+  test.use({ timezoneId });
+
+  for (const who of ["an account", "a guest"] as const) {
+    test(`the day stays open for ${who}, so the next one can be marked too (#828)`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "Phones list the selected day under the grid, with no pop-over.");
+      const account = who === "an account";
+      const [first, second, third] = [uniqueName("First"), uniqueName("Second"), uniqueName("Third")];
+      if (account) await signUpAndLogIn(page, "Calendar done");
+      else await continueAsGuest(page);
+      // The server draws this month in the browser's zone once the browser has sent it.
+      await expect
+        .poll(async () => (await page.context().cookies()).find((cookie) => cookie.name === "tz")?.value)
+        .toBe(encodeURIComponent(timezoneId));
+      // The 15th of this month: in the middle of the grid, whatever today is.
+      const due = await page.evaluate(() => {
+        const now = new Date();
+        const date = new Date(now.getFullYear(), now.getMonth(), 15);
+        return {
+          input: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-15`,
+          label: new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(date),
+        };
+      });
+      for (const title of [first, second, third]) {
+        expect((await page.request.post("/api/tasks", { data: { title, dueDate: due.input } })).ok()).toBe(true);
+      }
+      // A save takes a while, as it does over the internet, and until it's answered the button is off.
+      await page.route("**/api/tasks/*", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await route.continue();
+      });
+
+      await page.goto("/events/calendar");
+      const aiBox = page.getByRole("form", { name: "Ask AI Multi" }).getByRole("textbox", { name: "Ask AI Multi" });
+      if (account) await expect(aiBox).toBeFocused();
+      const number = page.getByRole("button", { name: new RegExp(`^${due.label}(, today)?, 3 items$`) });
+      const day = page.getByRole("dialog", { name: due.label });
+      const markDone = async (title: string) => {
+        await day.getByRole("button", { name: `Mark done: ${title}` }).click();
+        await expect(day.getByRole("article").filter({ hasText: title }).getByText("Done", { exact: true })).toBeVisible();
+      };
+
+      // One after the other in the same day, then Esc closes it. The keyboard goes back to the day's number (#675), where
+      // for an account the AI's box takes it.
+      await number.click();
+      await markDone(first);
+      await markDone(second);
+      await page.keyboard.press("Escape");
+      await expect(day).toBeHidden();
+      await expect(account ? aiBox : number).toBeFocused();
+
+      // A click elsewhere closes it too.
+      await number.click();
+      await markDone(third);
+      const showTasks = page.getByRole("switch", { name: "Show tasks" });
+      await showTasks.click();
+      await expect(day).toBeHidden();
+      await expect(account ? aiBox : showTasks).toBeFocused();
+    });
+  }
+});
+
 /** How the delete dialog names a day: "Friday, October 23". */
 function longDay(daysFromToday: number) {
   const date = new Date();

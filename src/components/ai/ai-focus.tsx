@@ -22,8 +22,11 @@ import {
  */
 const DESK_QUERY = "(min-width: 1024px) and (pointer: fine)";
 
+/** What Radix puts around a pop-over, a picker or a menu, which it places beside its button. */
+const POPOVER = "[data-radix-popper-content-wrapper]";
+
 /** Menus, pickers, dialogs and the command palette, which handle their own keyboard. */
-const LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [cmdk-root]';
+const LAYERS = `[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ${POPOVER}, [cmdk-root]`;
 
 /**
  * The toasts. A click on one (Undo, Open) keeps the keyboard in the box, like a click on the page,
@@ -124,6 +127,8 @@ function startFocusKeeper() {
   let tabbing = false;
   // Where Tab last moved the keyboard, so the box leaves it there.
   let tabbedTo: Element | null = null;
+  // The pop-over the keyboard was last in, while nothing outside it has had it since.
+  let popover: Element | null = null;
   let lastInput: "mouse" | "key" = "mouse";
   // The box that had the keyboard went off the page (the open chat's, when its history shows).
   let wentWithKeyboard = false;
@@ -140,7 +145,7 @@ function startFocusKeeper() {
     if (box.closest('[aria-hidden="true"], [inert]')) return true;
     for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
       // A picker's panel is a dialog too, but not a modal one.
-      if (dialog.getAttribute("data-state") !== "closed" && !dialog.closest("[data-radix-popper-content-wrapper]")) return true;
+      if (dialog.getAttribute("data-state") !== "closed" && !dialog.closest(POPOVER)) return true;
     }
     return false;
   }
@@ -190,6 +195,7 @@ function startFocusKeeper() {
       spot: spotOf(active, box),
       cause,
       modal: modalOpen(box),
+      popoverOpen: popover?.isConnected ?? false,
       pressing,
       selecting: selecting(),
       tabbedThere: active !== null && active === tabbedTo,
@@ -307,6 +313,7 @@ function startFocusKeeper() {
   function onFocusIn(event: FocusEvent) {
     const target = event.target instanceof Element ? event.target : null;
     tabbedTo = tabbing ? target : null;
+    popover = target?.closest(POPOVER) ?? null;
     const box = currentBox();
     if (!box || !target) return;
     if (target === box) {

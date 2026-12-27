@@ -57,6 +57,8 @@ export type SettleState = {
   cause: SettleCause;
   /** A dialog or sheet is open: it has the keyboard, and the box waits behind it. */
   modal: boolean;
+  /** The keyboard was last in a pop-over that's still open: the button there that had it was switched off, or went away. */
+  popoverOpen: boolean;
   /** A mouse button is down: wait for the click to end. */
   pressing: boolean;
   /** Text outside a field is highlighted (part of an answer, to copy it). */
@@ -67,14 +69,16 @@ export type SettleState = {
 
 /**
  * Whether the box takes the keyboard back now. It never takes it from something to type in, from
- * a dialog, menu or picker, or while Tab has given it up for a moment. From the page itself it
- * takes it back unless text is highlighted to copy, or Esc gave it up (until a dialog that was
- * open over it closes, since the keyboard then has nowhere else to go). From a control it takes it
- * back unless Esc gave it up or Tab moved it there: a button the person clicked, a menu's button
- * after a choice, a pencil after its editor closes.
+ * a dialog, menu or picker, or while Tab has given it up for a moment. Nor does it while a pop-over
+ * the keyboard was in is still open, which would close it: Mark done in a Calendar day is switched
+ * off while its task is saved, and so loses the keyboard (#828). From the page itself it takes it
+ * back unless text is highlighted to copy, or Esc gave it up (until a dialog that was open over it
+ * closes, since the keyboard then has nowhere else to go). From a control it takes it back unless
+ * Esc gave it up or Tab moved it there: a button the person clicked, a menu's button after a
+ * choice, a pencil after its editor closes.
  */
 export function shouldTakeFocus(state: SettleState): boolean {
-  if (state.modal || state.pressing) return false;
+  if (state.modal || state.popoverOpen || state.pressing) return false;
   if (state.spot === "box" || state.spot === "field" || state.spot === "layer") return false;
   if (state.hold === "tab" || state.selecting) return false;
   if (state.spot === "nothing") return state.hold === "held" || state.cause === "layer";
