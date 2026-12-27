@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { processorTime } from "../../tests/processor-time";
 import { describeSendProblem, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, issueText, withoutSentLine, type GithubSendProblem } from "./github-send-core";
 
 const APP = "https://app.example.test";
@@ -43,11 +44,12 @@ test("a task that follows its issue gets its description back without the line t
 });
 
 test("a stranger's text can't make the search for that line slow", () => {
-  const start = performance.now();
-  for (const unit of ["From AI Multi: [AM-1](", "From AI Multi: [AM-142](x\n", "\n", "From AI Multi: "]) {
-    withoutSentLine(unit.repeat(Math.ceil(ISSUE_BODY_MAX / unit.length)), 142);
-  }
-  assert.ok(performance.now() - start < 500);
+  const took = processorTime(() => {
+    for (const unit of ["From AI Multi: [AM-1](", "From AI Multi: [AM-142](x\n", "\n", "From AI Multi: "]) {
+      withoutSentLine(unit.repeat(Math.ceil(ISSUE_BODY_MAX / unit.length)), 142);
+    }
+  });
+  assert.ok(took < 500, `took ${Math.round(took)} ms of processor time`);
 });
 
 test("each reason a task wasn't sent says what to do, and names the repository where that helps", () => {

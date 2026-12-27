@@ -22,6 +22,7 @@ npx next build
 ## Writing tests
 
 - **Logic:** a `node:test` file next to the code, added to the `test:unit` script. Date code also passes `npm run test:unit:zones`.
+- **Limits on work:** a test that a hostile text takes little work to read measures it with `processorTime()` (`tests/processor-time.ts`), never on the clock, which also runs while the test waits for its turn on a busy computer (#840).
 - **Flows:** a Playwright spec in `tests/e2e/`. New pages go in the page list of `tests/e2e/accessibility.spec.ts`; a phone spec goes in the phone project's `testMatch` in `playwright.config.ts`.
 - **Production build:** run e2e against one, because a busy dev server loses clicks before hydration: `npx next build`, then `E2E_SERVER_MODE=start E2E_PORT=31xx node scripts/run-playwright-e2e.mjs <specs>` with `DATABASE_URL` set and `TZ=UTC` like CI. The runner doesn't build. In a cloud sandbox, set `E2E_CHROMIUM_PATH` ([development.md](development.md#cloud-sandboxes)).
 - **Evidence:** on the final commit, alone, run `npm run evidence` and paste its table into the PR. It runs lint, typecheck (`tsc --noEmit`), the unit tests in UTC and four more time zones, the storage tests and the Radix check, and counts files, rules and tests for each. `-- --build` adds the production build; `-- --e2e tests/e2e/<name>.spec.ts ...` builds, then runs those specs against the build with `TZ=UTC`, like CI (every spec without names; set `E2E_PORT` when port 3100 is taken). Say that CI runs every spec on every push.
