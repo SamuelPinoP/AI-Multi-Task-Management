@@ -295,6 +295,38 @@ test("Sync now says what came of it, for everyone in the project, at most every 
   await expect(says(page)).toHaveText(`AI Multi is suspended on GitHub, so it can't read ${github.full("plans")} until the suspension is lifted there.`);
 });
 
+test("Sync now waits while a change to the project is being saved, and two at once make one sync", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const { projectId, github } = await connectedProject(page, context, "GitHub sync queue");
+  const task = await addTask(page, projectId, "Dark mode");
+  await synced(projectId);
+  await github.pull("plans", { title: `AM-${task.number}: dark mode` });
+  const before = await askedForChanges(github);
+  // With no page open, only the two below ask for the sync.
+  await settled(page);
+  await page.goto("about:blank");
+  await dueAgain(projectId);
+
+  // The change's part of it, in SQL: it holds the project while both ask. One waits for the change, and the other for that one.
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const saving = await pool.connect();
+  try {
+    await saving.query("BEGIN");
+    const { rows } = await saving.query(`SELECT pg_backend_pid() AS pid FROM "Project" WHERE id = $1 FOR NO KEY UPDATE`, [projectId]);
+    const syncs = [1, 2].map(() => page.request.post(`/api/projects/${projectId}/github/sync`));
+    const waiting = `WITH RECURSIVE queue AS (SELECT $1::int AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN queue ON queue.pid = ANY(pg_blocking_pids(a.pid)))
+      SELECT 1 FROM queue WHERE pid <> $1`;
+    await expect.poll(async () => (await queryDatabase(waiting, [rows[0].pid])).rowCount, { message: "both wait for the project" }).toBe(2);
+    await saving.query("COMMIT");
+    const said = await Promise.all(syncs.map(async (sync) => ((await (await sync).json()) as { message: string }).message));
+    expect(said.sort()).toEqual(["1 task moved, 1 link updated.", expect.stringMatching(/^GitHub was asked less than 2 minutes ago\. You can sync again in 1\d\d seconds\.$/)]);
+  } finally {
+    saving.release();
+    await pool.end();
+  }
+  expect((await askedForChanges(github)).slice(before.length)).toEqual([200]);
+});
+
 test("a page open since before a pull request merged takes in the merge, and never undoes it", async ({ page, context }) => {
   test.setTimeout(120_000);
   const { projectId, github } = await connectedProject(page, context, "GitHub sync stale");

@@ -73,9 +73,11 @@ export async function synced(projectId: string) {
 /**
  * Waits until the page has all its answers, before `dueAgain` and a sync the test is about. Until then, what someone clicked
  * may not be saved, and a page that's being drawn again, say after a change in the project, asks GitHub too once it's sent: it
- * could take that sync's turn.
+ * could take that sync's turn. A page that just loaded hasn't asked for anything yet, so this waits for its GitHub panel too:
+ * answering that one, the server may write down the repository's new name or default branch (#829).
  */
 export async function settled(page: Page) {
+  await expect(panel(page).getByText("Loading from GitHub...")).toHaveCount(0);
   await expect.poll(() => [...unanswered.get(page)!].map((request) => request.url()), { message: "the page has its answers" }).toEqual([]);
 }
 
