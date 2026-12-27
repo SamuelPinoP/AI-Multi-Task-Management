@@ -35,6 +35,25 @@ async function slowDown(page: Page, ms: number) {
 }
 
 /**
+ * Has the first click come before React has started the page, as on a slow device. React works in turns, and begins each with a
+ * message to itself. Here the messages wait for the click, so React hears only after it that the pointer is on the link, and
+ * then for 300 ms more, so the tab is still opening once the pointer has been there long enough to load it ahead.
+ */
+async function startAfterFirstClick(page: Page) {
+  await page.addInitScript(() => {
+    let free: Promise<unknown> = new Promise((resolve) => window.addEventListener("click", resolve, { capture: true, once: true }));
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...message: unknown[]) {
+      void free.then(() => Reflect.apply(post, this, message));
+    };
+    // React repeats an event that it couldn't handle in time.
+    window.addEventListener("mouseover", (event) => {
+      if (!event.isTrusted) free = new Promise((resolve) => setTimeout(resolve, 300));
+    });
+  });
+}
+
+/**
  * Notes what the main column shows, frame by frame: one entry for each time it changed. `looks()` hands them over once the
  * column has been still for longer than `slowDown()` holds an answer, so whatever the page fetches or draws last counts too.
  */
@@ -209,6 +228,30 @@ test("a tab opened before opens again at once, without waiting for the server (#
     await openTab(page, name, shows);
   }
   expect(asked, "nothing changed, so no page is asked for again").toEqual([]);
+});
+
+test("a tab opened before the page has started opens again without asking the server (#833)", async ({ page }) => {
+  test.skip(process.env.E2E_SERVER_MODE !== "start", productionOnly);
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Tab early bird");
+  const names = await fillWorkspace(page);
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/tasks") asked.push(request.headers()["next-router-prefetch"] ? "outline" : "page");
+  });
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await startAfterFirstClick(page);
+  await page.goto("/");
+  await expectHome(page);
+  for (const [name, shows] of [["Tasks", names.task], ["Projects", names.project]]) {
+    // The app asks whether anything changed on each switch. Once that's answered, it has the page before ready again.
+    const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace-nav");
+    await openTab(page, name, shows);
+    await answered;
+  }
+  await openTab(page, "Tasks", names.task);
+  expect(asked, "only the first click asks for Tasks").toEqual(["page"]);
 });
 
 test("Back and Forward show a page where it was left (#777)", async ({ page }) => {

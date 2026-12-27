@@ -96,6 +96,27 @@ test("only a tab that isn't here yet loads ahead", () => {
   assert.equal(pages.canLoadAhead("/chats?project=p1"), false, "loading a chat would mark it as read");
 });
 
+test("a tab that's opening doesn't load ahead as well, and is kept ready once it's left (#833)", () => {
+  const { pages, visit } = browse();
+  // On a slow device, the app may hear only after the click that the pointer is on the link.
+  assert.equal(pages.opens("/tasks", "push"), "from the server");
+  assert.equal(pages.canLoadAhead("/tasks"), false, "it's about to be asked for");
+  pages.asked("/tasks");
+  assert.equal(pages.canLoadAhead("/tasks"), false, "it's on its way");
+  assert.equal(pages.canLoadAhead("/notes"), true, "another tab isn't");
+  pages.arrived("/tasks");
+  visit("/projects");
+  assert.equal(visit("/tasks"), "from memory");
+
+  // There, the next click can also come before the app knows that the tab is on screen.
+  pages.opens("/goals", "push");
+  pages.asked("/goals");
+  pages.opens("/planner", "push");
+  pages.asked("/planner");
+  assert.deepEqual(pages.arrived("/goals"), [], "the planner is on its way");
+  assert.deepEqual(pages.arrived("/planner"), ["/goals"]);
+});
+
 test("opening the tab that's on screen asks for what's new", () => {
   const { pages, visit } = browse();
   pages.madeReady("/chats");
