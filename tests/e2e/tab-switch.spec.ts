@@ -242,19 +242,24 @@ test("working on a tab that opened at once doesn't load it again (#777)", async 
   const names = await fillWorkspace(page);
   await page.goto("/");
   await expectHome(page);
-  for (const [name, shows] of [["Tasks", names.task], ["Projects", names.project]]) {
+  // The app asks the server whether anything changed on each switch, and after a change made here. This is its next answer.
+  const answered = () => page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace-nav");
+  // Notes goes first: the first click can come before the page has started, and a tab opened that way doesn't stay ready.
+  for (const [name, shows] of [["Notes", names.note], ["Tasks", names.task], ["Projects", names.project]]) {
+    const opened = answered();
     await openTab(page, name, shows);
-    await page.waitForLoadState("networkidle");
+    await opened;
   }
 
   const pages: string[] = [];
   page.on("request", (request) => {
     if (request.headers().rsc && !request.headers()["next-router-prefetch"]) pages.push(new URL(request.url()).pathname);
   });
+  const opened = answered();
   await openTab(page, "Tasks", names.task);
-  // Whatever opening it asked is answered by then.
-  await page.waitForTimeout(1_000);
-  const counted = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/workspace-nav");
+  // The change below waits for this answer, however long it takes. One that includes it has the app load the page again, and rightly so.
+  expect(await (await opened).json(), "the server says that nothing changed").toHaveProperty("unchanged");
+  const counted = answered();
   await page.getByRole("button", { name: `Mark done: ${names.task}` }).filter({ visible: true }).first().click();
   expect(await (await counted).json(), "the server says that something changed").not.toHaveProperty("unchanged");
   // The page has its own change already. Loading it again would have started by now.
