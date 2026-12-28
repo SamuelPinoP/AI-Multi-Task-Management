@@ -187,11 +187,32 @@ test("now and next: the event under way and the next one to start", () => {
 
 test("now and next: between events, after the last one, and an event with no end", () => {
   const reminder = { title: "Call back", start: at(12), end: null, hasStartTime: true };
-  assert.deepEqual(nowAndNext([standup, sync, reminder], at(12, 30)), { current: null, task: null, next: sync, empty: false });
-  assert.deepEqual(nowAndNext([standup, sync], at(18)), { current: null, task: null, next: null, empty: false });
+  assert.deepEqual(nowAndNext([standup, sync, reminder], at(12, 30)), { current: null, task: null, next: sync, later: null, empty: false });
+  assert.deepEqual(nowAndNext([standup, sync], at(18)), { current: null, task: null, next: null, later: null, empty: false });
   // An event ends at its end time: at 9:30 the standup is over.
   assert.equal(nowAndNext([standup], at(9, 30)).current, null);
   assert.equal(nowAndNext([], at(9)).next, null);
+});
+
+test("now and next: the event after the next one, with none, one, two and three left today", () => {
+  const dinner = { title: "Dinner", start: at(19), end: null, hasStartTime: true };
+  const left = (events: Array<typeof standup | typeof dinner>, time: Date) => {
+    const { next, later } = nowAndNext(events, time);
+    return [next?.title ?? null, later?.title ?? null];
+  };
+  const today = [dinner, sync, allDay, standup, review];
+  assert.deepEqual(left(today, at(12)), ["Review", "Sync"]);
+  // The one under way is in Now, so it's neither of them.
+  assert.deepEqual(left(today, at(13, 20)), ["Sync", "Dinner"]);
+  assert.deepEqual(left(today, at(16)), ["Dinner", null]);
+  // An event that starts right now has started, so it isn't next.
+  assert.deepEqual(left(today, at(19)), [null, null]);
+  // One that lasts all day has no time to wait for, however many there are.
+  assert.deepEqual(left([allDay, sync, { ...allDay, title: "Birthday" }], at(9)), ["Sync", null]);
+  assert.deepEqual(left([allDay, { ...allDay, title: "Birthday" }], at(9)), [null, null]);
+  assert.deepEqual(left([], at(9)), [null, null]);
+  // Two that start together: the second is the one after.
+  assert.deepEqual(left([sync, { ...sync, title: "Call" }], at(9)), ["Sync", "Call"]);
 });
 
 test("now and next: with no event under way, Now falls back to the top Focus task", () => {

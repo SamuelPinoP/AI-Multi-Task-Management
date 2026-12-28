@@ -171,9 +171,10 @@ export function describeWeek(values: number[], now: Date) {
 
 /**
  * Home's "Now and next" band (DES-10). Now is the timed event under way at `now`,
- * or else the top Focus task; Next is the next timed event to start. Times are
- * wall-clock Dates (`eventWallTime`), and an event without an end time is never
- * under way. With no events and no tasks, the band is `empty`.
+ * or else the top Focus task; Next is the next timed event to start, and `later`
+ * the one after it (#801). Times are wall-clock Dates (`eventWallTime`), and an
+ * event without an end time is never under way. With no events and no tasks, the
+ * band is `empty`.
  */
 export function nowAndNext<E extends { start: Date; end: Date | null; hasStartTime: boolean }, T>(
   events: E[],
@@ -182,10 +183,12 @@ export function nowAndNext<E extends { start: Date; end: Date | null; hasStartTi
 ) {
   const timed = events.filter((event) => event.hasStartTime).sort((a, b) => a.start.getTime() - b.start.getTime());
   const current = timed.find((event) => event.start <= now && event.end !== null && event.end > now) ?? null;
+  const [next = null, later = null] = timed.filter((event) => event.start > now);
   return {
     current,
     task: current ? null : (focus[0] ?? null),
-    next: timed.find((event) => event.start > now) ?? null,
+    next,
+    later,
     empty: !events.length && !focus.length,
   };
 }

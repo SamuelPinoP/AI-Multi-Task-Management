@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { TEXT_SIZES } from "../../src/lib/text-size";
-import { continueAsGuest, middayTimeZone, openSearchWithShortcut, signUpAndLogIn, uniqueName } from "./helpers";
+import { continueAsGuest, expectAccessible, middayTimeZone, openSearchWithShortcut, signUpAndLogIn, uniqueName } from "./helpers";
 
 test("a new workspace shows one next step in every empty card", async ({ page }) => {
   await continueAsGuest(page);
@@ -349,8 +349,9 @@ test.describe("Now and next", () => {
   const timezoneId = middayTimeZone();
   test.use({ timezoneId });
 
-  async function signIn(page: Page) {
-    await continueAsGuest(page);
+  /** As a guest, or with an account: a guest's workspace holds only two events. */
+  async function signIn(page: Page, { account = false } = {}) {
+    await (account ? signUpAndLogIn(page, "Now and next") : continueAsGuest(page));
     await expect
       .poll(async () => (await page.context().cookies()).find((cookie) => cookie.name === "tz")?.value)
       .toBe(encodeURIComponent(timezoneId));
@@ -442,5 +443,111 @@ test.describe("Now and next", () => {
     // Suggested next skips the task Now already shows.
     await expect(band.getByRole("button", { name: `Start ${later}` })).toBeVisible();
     await expect(band.getByRole("button", { name: `Start ${late}` })).toHaveCount(0);
+  });
+
+  /** Adds an event today for each title, at its start time, or all day when that's "". It's midday now. */
+  async function addEvents(page: Page, starts: Record<string, string>) {
+    const { date } = await wallClock(page, 0);
+    for (const [title, startTime] of Object.entries(starts)) {
+      const data = { title, startDate: date, startTime, endDate: "", endTime: "", recurrence: "NONE" };
+      expect((await page.request.post("/api/events", { data })).ok()).toBe(true);
+    }
+  }
+
+  test("Next also shows the event after it, and each opens its own (#801)", async ({ page }) => {
+    test.info().annotations.push({ type: "time zone", description: timezoneId });
+    await signIn(page, { account: true });
+    const band = page.getByRole("region", { name: "Now and next" });
+    const next = band.getByRole("link", { name: "Planning", exact: true });
+    const then = band.getByRole("link", { name: /^Then / });
+
+    // One event left, and another that lasts all day: nothing comes after it.
+    await addEvents(page, { Planning: "14:00", "Team offsite": "" });
+    await page.reload();
+    await expect(next).toBeVisible();
+    await expect(then).toHaveCount(0);
+
+    // Of two more, the first to start.
+    await addEvents(page, { Dinner: "19:00", Dentist: "15:00" });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => localStorage.setItem("ai-multi-theme", value), theme);
+      await page.reload();
+      await expect(next).toBeVisible();
+      await expect(band).toContainText(/2:00 PM · in (1 h )?\d+ min/);
+      await expect(then).toHaveAccessibleName("Then Dentist, 3:00 PM");
+      await expectAccessible(page, `Home with two events left (${theme})`, '[aria-label="Now and next"]');
+    }
+
+    for (const [link, title] of [[then, "Dentist"], [next, "Planning"]] as const) {
+      await link.click();
+      await expect(page.getByRole("dialog", { name: "Edit event" }).getByLabel("Title")).toHaveValue(title);
+      await page.goto("/");
+    }
+  });
+
+  test("the event after Next: a long title is cut, never its time, and a wide screen's band stays as tall (#801)", async ({ page, isMobile }) => {
+    test.info().annotations.push({ type: "time zone", description: timezoneId });
+    await signIn(page, { account: true });
+    const { date } = await wallClock(page, 0);
+    // One task for Now and one for Suggested next, whose buttons make it the tallest part.
+    for (const title of ["Ship the report", "Call the venue"]) {
+      expect((await page.request.post("/api/tasks", { data: { title, dueDate: date } })).ok()).toBe(true);
+    }
+    const band = page.getByRole("region", { name: "Now and next" });
+    const height = async () => (await band.boundingBox())!.height;
+
+    await addEvents(page, { Planning: "14:00" });
+    await page.reload();
+    await expect(band.getByRole("button", { name: /^Start / })).toBeVisible();
+    const usual = await height();
+    await addEvents(page, { "Customer interview with the whole research team": "15:00" });
+
+    // Where a phone's line is too narrow to read a title beside a time, the time goes under it.
+    for (const { width, size, under } of isMobile
+      ? [
+          { width: 412, size: "default", under: false },
+          { width: 384, size: "default", under: false },
+          { width: 320, size: "default", under: true },
+          { width: 412, size: "larger", under: true },
+        ]
+      : [
+          { width: 1280, size: "default", under: false },
+          { width: 1280, size: "larger", under: false },
+        ]) {
+      const state = `${width} px, ${size} text`;
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((value) => localStorage.setItem("ai-multi-text-size", value), size);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("data-text-size", size);
+      const then = band.getByRole("link", { name: "Then Customer interview with the whole research team, 3:00 PM" });
+      await expect(then).toBeVisible();
+
+      const line = await then.evaluate((link) => {
+        const [title, time] = [...link.children] as HTMLElement[];
+        const part = link.parentElement!;
+        const [all, name, at, around] = [link, title, time, part].map((element) => element.getBoundingClientRect());
+        const opens = (x: number, y: number) => link.contains(document.elementFromPoint(x, y));
+        return {
+          rowsOfTitle: Math.round(name.height / parseFloat(getComputedStyle(title).lineHeight)),
+          titleCut: title.scrollWidth > title.clientWidth || title.scrollHeight > title.clientHeight,
+          timeUnder: at.top >= name.bottom - 1,
+          timeWhole: at.left >= all.left - 1 && at.right <= all.right + 1 && time.scrollWidth <= time.clientWidth + 1,
+          partsAsTall: [...part.parentElement!.children].every((other) => Math.abs(other.getBoundingClientRect().height - around.height) < 1),
+          /** A finger opens it at the part's edges too. */
+          tappedAtEdges: opens(around.left + 1, all.bottom + 4) && opens(around.right - 1, all.bottom + 4),
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(line, state).toEqual({
+        rowsOfTitle: under ? 2 : 1,
+        titleCut: true,
+        timeUnder: under,
+        timeWhole: true,
+        partsAsTall: !isMobile,
+        tappedAtEdges: isMobile,
+        sideways: 0,
+      });
+      if (!isMobile && size === "default") expect(await height(), state).toBeCloseTo(usual, 0);
+    }
   });
 });

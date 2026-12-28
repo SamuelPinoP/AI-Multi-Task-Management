@@ -96,6 +96,8 @@ export type HomeData = {
     current: HomeBandEvent | null;
     task: HomeFocusTask | null;
     next: HomeBandEvent | null;
+    /** The timed event after `next` (#801). */
+    later: HomeBandEvent | null;
     /** No events today and no open tasks: the band is one line. */
     empty: boolean;
     suggestion: PlannerSuggestion | null;
