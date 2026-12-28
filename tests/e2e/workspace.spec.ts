@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
-import { continueAsGuest, openSection, signUpAndLogIn, uniqueName } from "./helpers";
+import { closeNote, continueAsGuest, openNote, openSection, signUpAndLogIn, uniqueName } from "./helpers";
 
 const videoFixturePath = path.join(
   process.cwd(),
@@ -21,12 +21,11 @@ test("guest can create and search a note", async ({ page }) => {
   // Quick add creates the note and opens it for writing; it saves as you type.
   await page.getByLabel("New note title").fill(noteTitle);
   await page.getByLabel("New note title").press("Enter");
-  const editor = page.getByRole("dialog");
-  await expect(editor.getByLabel("Title")).toHaveValue(noteTitle);
+  const editor = openNote(page);
+  await expect(editor.getByLabel("Title", { exact: true })).toHaveValue(noteTitle);
   await editor.getByLabel("Note", { exact: true }).fill(noteBody);
   await expect(editor.getByRole("status")).toHaveText("Saved");
-  await editor.getByRole("button", { name: "Done" }).click();
-  await expect(editor).toBeHidden();
+  await closeNote(page);
 
   const card = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: noteTitle }) });
   await expect(card).toContainText(noteBody);

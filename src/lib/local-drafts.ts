@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { decodeDraft, draftKey, draftKeysToDrop, encodeDraft } from "@/lib/local-drafts-core";
+import { decodeDraft, draftKey, draftKeysToDrop, draftsUnder, encodeDraft } from "@/lib/local-drafts-core";
 import { getPageUserId } from "@/lib/page-user";
 
 // Text typed and not yet saved or sent, kept in this browser for the page's account (#619). The rules and
@@ -40,6 +40,21 @@ export function readDraft<T>(box: string, check: (value: unknown) => T | null): 
     return key ? check(decodeDraft(store.getItem(key), Date.now())) : null;
   } catch {
     return null;
+  }
+}
+
+/** What this account kept in the boxes whose names start with `start`, as `check` reads it, the newest first, by the rest of the name. */
+export function readDrafts<T>(start: string, check: (value: unknown) => T | null): { name: string; value: T }[] {
+  const store = storage();
+  const userId = getPageUserId();
+  if (!store || !userId) return [];
+  try {
+    return draftsUnder(Object.keys(store), (key) => store.getItem(key), Date.now(), userId, start).flatMap(({ name, value }) => {
+      const kept = check(value);
+      return kept === null ? [] : [{ name, value: kept }];
+    });
+  } catch {
+    return [];
   }
 }
 

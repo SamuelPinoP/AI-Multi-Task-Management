@@ -214,6 +214,43 @@ export async function showPhoneKeyboard(page: Page, height = 336) {
   }, height);
 }
 
+/** The keyboard goes down again after `showPhoneKeyboard`. */
+export async function hidePhoneKeyboard(page: Page) {
+  await page.evaluate(() => {
+    delete (window.visualViewport as { height?: number }).height;
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+}
+
+/** The note that's open: over the whole screen on a phone and a tablet (#782), in the side sheet on a computer. */
+export function openNote(page: Page) {
+  const sheet = page.getByRole("dialog").filter({ has: page.getByLabel("Title", { exact: true }) });
+  return page.locator("[data-note-page]").getByRole("article").or(sheet);
+}
+
+/** Closes the open note: Back on a phone, Done on a computer. */
+export async function closeNote(page: Page) {
+  await openNote(page).getByRole("button", { name: /^(Back|Done)$/ }).click();
+  await expect(openNote(page)).toHaveCount(0);
+}
+
+/** Puts the open note in the project with this name ("No project" takes it out): the chip under a page's title, or the sheet's list. */
+export async function chooseNoteProject(page: Page, isMobile: boolean, name: string) {
+  if (!isMobile) {
+    await openNote(page).getByLabel("Project").selectOption({ label: name });
+    return;
+  }
+  await openNote(page).getByRole("button", { name: /^Project/ }).click();
+  await page.getByRole("dialog").getByRole("option", { name }).click();
+}
+
+/** Asks for the open note to be deleted, up to the question whether to. */
+export async function askToDeleteNote(page: Page, isMobile: boolean) {
+  if (isMobile) await openNote(page).getByRole("button", { name: "More" }).click();
+  await page.getByRole(isMobile ? "menuitem" : "button", { name: "Delete note" }).click();
+  return page.getByRole("dialog", { name: "Delete this note?" });
+}
+
 /**
  * Press and hold, as a finger does on a phone: on the Tasks page it selects a task (#521). The
  * mouse stays down well past the page's 450 ms.

@@ -3,12 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import { ACCENTS } from "../../src/lib/accent";
 import { PRIORITIES, priorityLabels } from "../../src/lib/priority";
+import { pick } from "./attached-files";
 import {
   accountMenu,
   accountMenuItem,
   continueAsGuest,
   holdGuestStart,
   openAccountMenu,
+  openNote,
   plusTab,
   refuseGuestStart,
   signUpAndLogIn,
@@ -53,7 +55,8 @@ function dateInputValue(daysFromToday: number) {
 async function seedWorkspace(page: Page) {
   const post = async (url: string, data: Record<string, unknown>) => (await page.request.post(url, { data })).json();
   const project = (await post("/api/projects", { name: uniqueName("A11y project"), color: "#0f9488" })) as { id: string };
-  await post("/api/tasks", { title: "Overdue task", priority: "HIGH", dueDate: dateInputValue(-2), projectId: project.id });
+  const note = (await post("/api/notes", { title: "A note", content: "Some text, for [[Another note]]", projectId: project.id })) as { id: string };
+  await post("/api/tasks", { title: "Overdue task", priority: "HIGH", dueDate: dateInputValue(-2), projectId: project.id, noteId: note.id });
   await post("/api/tasks", { title: "Task for today", description: "Shown under the title", dueDate: dateInputValue(0) });
   await post("/api/tasks", { title: "Finished task", status: "DONE" });
   await post("/api/events", {
@@ -65,13 +68,12 @@ async function seedWorkspace(page: Page) {
     recurrence: "DAILY",
     projectId: project.id,
   });
-  await post("/api/notes", { title: "A note", content: "Some text", projectId: project.id });
   // A linked repository on the project page (the GitHub stand-in from github-stub.ts).
   await page.request.put(`/api/projects/${project.id}/github`, { data: { repo: "ai-multi-demo/roadmap" } });
   // A tree page with a child, so the tree view shows a filled root card and a plain one.
   const tree = (await post("/api/tree-pages", { title: "A11y tree" })) as { id: string; nodes: { id: string }[] };
   await post(`/api/tree-pages/${tree.id}/nodes`, { title: "Child idea", parentId: tree.nodes[0].id, color: "amber" });
-  return { projectId: project.id, treePath: `/tree/${tree.id}` };
+  return { projectId: project.id, notePath: `/notes/${note.id}`, treePath: `/tree/${tree.id}` };
 }
 
 test("public pages have no WCAG A/AA violations", async ({ page, browser }) => {
@@ -112,7 +114,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`every signed-in page has no WCAG A/AA violations (${theme})`, async ({ page }) => {
     test.setTimeout(120_000);
     await continueAsGuest(page);
-    const { projectId, treePath } = await seedWorkspace(page);
+    const { projectId, notePath, treePath } = await seedWorkspace(page);
     await page.evaluate((value) => localStorage.setItem("ai-multi-theme", value), theme);
     // The consent page AI apps send people to (#477), for an app that registered; a guest gets the sign-up prompt.
     const registration = await page.request.post("/api/oauth/register", {
@@ -123,7 +125,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const found: string[] = [];
     // "/login?email=…" for another address shows "Switch accounts?".
-    for (const path of ["/", "/today", "/login?email=a11y-other%40example.test", "/chats", `/chats?project=${projectId}`, "/tasks", "/projects", `/projects/${projectId}`, "/notes", "/events", "/events/calendar", "/board", "/tree", treePath, "/planner", "/goals", "/roadmap", "/integrations", consentPath, "/trash", "/account", "/ai"]) {
+    for (const path of ["/", "/today", "/login?email=a11y-other%40example.test", "/chats", `/chats?project=${projectId}`, "/tasks", "/projects", `/projects/${projectId}`, "/notes", notePath, "/events", "/events/calendar", "/board", "/tree", treePath, "/planner", "/goals", "/roadmap", "/integrations", consentPath, "/trash", "/account", "/ai"]) {
       await page.goto(path);
       await page.waitForLoadState("networkidle");
       found.push(...(await violations(page, path)));
@@ -154,13 +156,14 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto(`/projects/${projectId}`);
     await page.waitForLoadState("networkidle");
     found.push(...(await violations(page, "project page at 320px")));
-    // Quick Actions' sheets only render after a click (#305, DES-18).
+    // Quick Actions' sheets only render after a click (#305, DES-18). A new note is a page on this screen (#782).
     for (const action of ["New task", "New note", "New event"]) {
       await page.locator("#main-content").getByRole("button", { name: action, exact: true }).click();
-      await expect(page.getByRole("dialog", { name: action })).toBeVisible();
-      found.push(...(await violations(page, `project page's ${action} sheet at 320px`)));
+      const opened = action === "New note" ? openNote(page) : page.getByRole("dialog", { name: action });
+      await expect(opened).toBeVisible();
+      found.push(...(await violations(page, `project page's ${action} at 320px`)));
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: action })).toBeHidden();
+      await expect(opened).toBeHidden();
     }
     if (viewport) await page.setViewportSize(viewport);
 
@@ -573,7 +576,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const note = (await (await page.request.post("/api/notes", { data: { title: "A note with a file", content: "Some text" } })).json()) as { id: string };
     await page.goto(`/notes?openNote=${note.id}&focus=content`);
-    await files.locator('input[type="file"]').setInputFiles(fixture("sample-photo.png"));
+    await pick(page, "sample-photo.png");
     await expect(files.getByRole("button", { name: "Open sample-photo.png" })).toBeEnabled();
     found.push(...(await violations(page, "a note with a photo")));
 

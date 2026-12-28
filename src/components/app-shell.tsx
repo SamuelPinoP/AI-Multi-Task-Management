@@ -81,6 +81,7 @@ import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { isAskAiShortcut, isTypingTarget, resolveShortcut } from "@/lib/shortcuts";
 import { calendarNavItem } from "@/lib/calendar-view";
 import { formatUnreadCount } from "@/lib/chats";
+import { newNotePath } from "@/lib/note-page";
 import { savePanelCookies, shownWidth, SIDEBAR_LIMITS, type PanelSize } from "@/lib/panel-resize";
 import { projectColor } from "@/lib/project-color";
 import {
@@ -1206,6 +1207,12 @@ export function AppShell({
     setNewTaskOpen(true);
   };
 
+  /** Search's New note (#782): an empty one opens, over the whole screen on a phone. */
+  const openNewNote = () => {
+    if (guestFull("notes")) return openGuestSignup("notes");
+    router.push(newNotePath());
+  };
+
   const openNewProject = () => {
     setMenuOpen(false);
     if (guestFull("projects")) return openGuestSignup("projects");
@@ -1309,8 +1316,9 @@ export function AppShell({
         </SheetContent>
       </Sheet>
 
-      {/* relative: the AI bar floats at the bottom of this column, centred over the page (#308). */}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      {/* relative: the AI bar floats at the bottom of this column, centred over the page (#308). A note's page covers all of
+          it on a phone (#782): nothing under it shows or takes the keyboard, and the list stays where it was. */}
+      <div className="relative flex min-w-0 flex-1 flex-col under-note:invisible">
         <TopBar
           user={currentUser}
           news={nav.pendingInvitations + nav.unreadNotifications}
@@ -1369,6 +1377,7 @@ export function AppShell({
         open={searchOpen}
         onOpenChange={setSearchOpen}
         onNewTask={openNewTask}
+        onNewNote={openNewNote}
         onShowShortcuts={() => setShortcutsOpen(true)}
         integrations={integrations}
       />

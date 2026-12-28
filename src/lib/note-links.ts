@@ -24,6 +24,12 @@ export function extractNoteLinks(content: string | null | undefined) {
   return titles;
 }
 
+/** What a link to a note is written as, or null for a title no link can hold: an empty or very long one, or one with brackets. */
+export function noteLinkTo(title: string) {
+  const link = `[[${title.trim()}]]`;
+  return extractNoteLinks(link).length === 1 ? link : null;
+}
+
 /** Whether `content` links to the note titled `title`. */
 export function linksTo(content: string | null | undefined, title: string) {
   const key = noteLinkKey(title);

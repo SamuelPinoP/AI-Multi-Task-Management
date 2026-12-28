@@ -10,7 +10,9 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/components/ui/toaster";
 import { cn } from "@/lib/cn";
+import { newNotePath } from "@/lib/note-page";
 import { formatTaskDayKey } from "@/lib/task-date-buckets";
+import { useWideScreen } from "@/lib/use-wide-screen";
 import { notifyWorkspaceChanged, openGuestSignupForResponse } from "@/lib/workspace-events";
 
 type ProjectSummary = { id: string; name: string; color: string | null };
@@ -34,10 +36,11 @@ async function errorMessage(response: Response, fallback: string) {
  * Quick Actions on a project page (DES-18): three buttons that open the same
  * New task and New event sheets as the Tasks page and the Calendar, with this
  * project chosen, plus a small New note sheet. On a phone they slide up from
- * the bottom.
+ * the bottom, and New note opens a note's page there and on a tablet (#782).
  */
 export function ProjectQuickActions({ project }: { project: ProjectSummary }) {
   const router = useRouter();
+  const wide = useWideScreen();
   const [open, setOpen] = useState<QuickAction | null>(null);
   const sheetProps = (kind: QuickAction) => ({
     open: open === kind,
@@ -85,8 +88,8 @@ export function ProjectQuickActions({ project }: { project: ProjectSummary }) {
           <button
             key={kind}
             type="button"
-            onClick={() => setOpen(kind)}
-            aria-haspopup="dialog"
+            onClick={() => (kind === "NOTE" && !wide ? router.push(newNotePath(project.id)) : setOpen(kind))}
+            aria-haspopup={kind === "NOTE" && !wide ? undefined : "dialog"}
             className={cn(uiButtonClass, "flex-col gap-1 px-2 py-3 sm:flex-row sm:gap-2 sm:px-4 sm:py-2")}
           >
             <Icon aria-hidden="true" className="h-5 w-5 text-accent sm:h-4 sm:w-4" />
@@ -108,7 +111,7 @@ export function ProjectQuickActions({ project }: { project: ProjectSummary }) {
   );
 }
 
-/** A small New note form: the Notes page edits notes in place, so there is no note sheet elsewhere. */
+/** A small New note form, for computers: the Notes page edits notes in place, so there is no note sheet elsewhere. */
 function NoteSheet({
   open,
   onOpenChange,

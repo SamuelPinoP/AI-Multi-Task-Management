@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { continueAsGuest, expectHome, expectSignedInAs, pressToOpen, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
+import { closeNote, continueAsGuest, expectHome, expectSignedInAs, openNote, pressToOpen, queryDatabase, sessionUserId, signUpAndLogIn, uniqueName, userExists } from "./helpers";
 
 /*
  * The guest's log-in pop-up (#543): in a guest workspace, Log in opens over the page, like Sign up,
@@ -233,10 +233,8 @@ test("logging in deletes a guest workspace that holds only its sample, and keeps
     await page.locator("#main-content").getByRole("link", { name: "Launch website", exact: true }).click();
     await expect(page).toHaveURL(/\/projects\/[^/]+$/);
     await page.goto(`/notes?openNote=${await sampleId("Note", "Launch checklist", guest)}`);
-    const editor = page.getByRole("dialog");
-    await expect(editor.getByLabel("Title")).toHaveValue("Launch checklist");
-    await editor.getByRole("button", { name: "Done" }).click();
-    await expect(editor).toBeHidden();
+    await expect(openNote(page).getByLabel("Title", { exact: true })).toHaveValue("Launch checklist");
+    await closeNote(page);
   });
   expect(lookedAround).toBe(false);
 

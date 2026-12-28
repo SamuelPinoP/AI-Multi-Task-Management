@@ -2,18 +2,10 @@
 
 import { CalendarClock, Check, FileText, Link2, Plus, SquareCheckBig } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
-import { toast } from "@/components/ui/toaster";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { formatEventDateTime } from "@/lib/event-time";
-
-type Links = {
-  tasks: Array<{ id: string; title: string; status: "TODO" | "IN_PROGRESS" | "DONE" }>;
-  event: { id: string; title: string; startTime: string } | null;
-  events: Array<{ id: string; title: string; startTime: string }>;
-  links: Array<{ title: string; note: { id: string; title: string } | null }>;
-  backlinks: Array<{ id: string; title: string }>;
-};
+import type { NoteConnections } from "./use-note-links";
 
 const controlClass =
   "min-w-0 max-w-full rounded-lg border border-line bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
@@ -32,58 +24,18 @@ function Group({ title, icon, children }: { title: string; icon: ReactNode; chil
 }
 
 /**
- * A note's connections (SMART-05): the event it's for, tasks made from it,
- * the notes it links to with [[title]], and the notes that link back.
- * `version` changes whenever the note is saved, so the lists stay current.
+ * A note's connections in the side sheet (SMART-05): the event it's for, tasks made from it, the notes it links to with
+ * [[title]], and the notes that link back. A note's page shows them as cards (note-cards.tsx).
  */
 export function NoteLinksPanel({
-  noteId,
-  version,
+  connections: { links, busy, setEvent },
   onOpenNote,
   onCreateNote,
 }: {
-  noteId: string;
-  version: string;
+  connections: NoteConnections;
   onOpenNote: (id: string) => void;
   onCreateNote: (title: string) => void;
 }) {
-  const [links, setLinks] = useState<Links | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const response = await fetch(`/api/notes/${noteId}/links`);
-        if (response.ok && !cancelled) setLinks((await response.json()) as Links);
-      } catch {
-        // The panel stays as it was; the note itself still works.
-      }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [noteId, version]);
-
-  async function setEvent(eventId: string) {
-    setBusy(true);
-    try {
-      const response = await fetch(`/api/notes/${noteId}/event`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: eventId || null }),
-      });
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      if (!response.ok) throw new Error(body?.error ?? "Could not change the event.");
-      setLinks((current) => (current ? { ...current, event: current.events.find((event) => event.id === eventId) ?? null } : current));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the event.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!links) return null;
   const empty = !links.tasks.length && !links.links.length && !links.backlinks.length;
 
@@ -92,7 +44,7 @@ export function NoteLinksPanel({
       <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />
         Notes for event
-        <select value={links.event?.id ?? ""} onChange={(event) => void setEvent(event.target.value)} disabled={busy} className={controlClass}>
+        <select value={links.event?.id ?? ""} onChange={(event) => void setEvent(event.target.value || null)} disabled={busy} className={controlClass}>
           <option value="">No event</option>
           {links.events.map((event) => (
             <option key={event.id} value={event.id}>

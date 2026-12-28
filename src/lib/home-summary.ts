@@ -45,6 +45,14 @@ export function dueLabel(dueDate: Date | string, now: Date) {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(date);
 }
 
+/** How pressing a due date is, for the color of its label: "soon" is within a week. */
+export function dueTone(dueDate: Date | string, now: Date): "late" | "today" | "soon" | "later" {
+  const diff = daysFrom(dueDate, now);
+  if (diff < 0) return "late";
+  if (diff === 0) return "today";
+  return diff < 7 ? "soon" : "later";
+}
+
 /** How many of `dates` fall on each of the last `days` days, oldest first, ending today. */
 export function dailyCounts(dates: Array<Date | string>, now: Date, days = 7) {
   const counts = Array.from({ length: days }, () => 0);

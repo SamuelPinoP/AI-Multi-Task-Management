@@ -138,6 +138,28 @@ test("back and forward show what the router kept, however old, unless something 
   assert.equal(visit("/tasks", "traverse"), "out of date");
 });
 
+test("back from what a page put in its own address opens nothing (#782)", () => {
+  const { pages, visit } = browse();
+  visit("/notes");
+  // A note opens on a phone: the page adds it with history.pushState, which the router doesn't count as going anywhere.
+  pages.changed();
+  assert.equal(pages.opens("/notes", "traverse"), "from the server");
+  assert.equal(pages.opens("/notes?openNote=n1", "traverse"), "from the server", "forward, to the note");
+  assert.equal(pages.opens("/notes", "traverse"), "from the server");
+
+  // Opened with a link, it's a page the server drew, and the one before it doesn't have what changed since.
+  visit("/notes?openNote=n2");
+  pages.changed();
+  assert.equal(pages.opens("/notes", "traverse"), "out of date");
+});
+
+test("back to the first page of a visit, from what it put in its own address, opens nothing", () => {
+  const pages = trackKeptPages(() => 0);
+  pages.arrived("/notes");
+  pages.changed();
+  assert.equal(pages.opens("/notes", "traverse"), "from the server");
+});
+
 test("a refresh leaves only the page it drew, and what was asked for after it", () => {
   const { pages, visit, wait } = browse();
   visit("/tasks");

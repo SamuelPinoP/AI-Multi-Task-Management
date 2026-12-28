@@ -1,5 +1,5 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
-import { comeBack, middayTimeZone, signUpAndLogIn, uniqueName } from "./helpers";
+import { closeNote, comeBack, middayTimeZone, openNote, signUpAndLogIn, uniqueName } from "./helpers";
 
 // comeBack() moves the clock half a minute on. Past midnight, Events would move today's event into
 // Past and Calendar could turn to a month without it (#615), so the browser runs where it's midday
@@ -77,14 +77,14 @@ test("Notes shows a note added elsewhere and keeps what's typed in the open note
   await page.clock.install();
   await page.goto("/notes");
   await page.getByRole("button", { name: open }).click();
-  const editor = page.getByRole("dialog");
+  const editor = openNote(page);
   await editor.getByLabel("Note", { exact: true }).fill("Typed just now");
 
   const other = uniqueName("Note from elsewhere");
   await ok(page.request.post("/api/notes", { data: { title: other, content: "" } }));
   await comeBack(page);
   await expect(editor.getByLabel("Note", { exact: true })).toHaveValue("Typed just now");
-  await editor.getByRole("button", { name: "Done" }).click();
+  await closeNote(page);
   await expect(page.getByRole("button", { name: other })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ has: page.getByRole("button", { name: open }) })).toContainText("Typed just now");
 });

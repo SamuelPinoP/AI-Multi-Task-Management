@@ -25,5 +25,6 @@ test("a page of something the guest made lands on its list, which the account ha
   assert.equal(pageAfterGuestLogin("/projects/cm1guestproject/board"), "/projects");
   assert.equal(pageAfterGuestLogin("/projects/cm1guestproject/chat"), "/projects");
   assert.equal(pageAfterGuestLogin("/tasks/cm1guesttask"), "/tasks");
+  assert.equal(pageAfterGuestLogin("/notes/cm1guestnote"), "/notes");
   assert.equal(pageAfterGuestLogin("/tree/cm1guestpage"), "/tree");
 });

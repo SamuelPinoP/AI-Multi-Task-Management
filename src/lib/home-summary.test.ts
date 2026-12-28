@@ -8,6 +8,7 @@ import {
   daysFrom,
   describeWeek,
   dueLabel,
+  dueTone,
   formatMinutes,
   greetingFor,
   nowAndNext,
@@ -55,6 +56,10 @@ test("due labels", () => {
   assert.equal(dueLabel(due(1), now), "Tomorrow");
   assert.equal(dueLabel(due(2), now), "Thu");
   assert.equal(dueLabel(due(10), now), "Oct 30");
+});
+
+test("how pressing a due date is", () => {
+  assert.deepEqual([-3, -1, 0, 1, 6, 7, 30].map((days) => dueTone(due(days), now)), ["late", "late", "today", "soon", "soon", "later", "later"]);
 });
 
 test("dailyCounts buckets the last seven days, oldest first", () => {

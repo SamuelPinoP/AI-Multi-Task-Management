@@ -12,7 +12,7 @@ import { cn } from "@/lib/cn";
 import { openSearch } from "@/lib/workspace-events";
 
 /** 48 px, as in the Android app. Where large text leaves a narrow phone too little room they give way, but never under 44 px. */
-const barButtonClass =
+export const barButtonClass =
   "grid h-12 w-12 min-w-[44px] place-items-center rounded-xl text-ink outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent";
 
 /**

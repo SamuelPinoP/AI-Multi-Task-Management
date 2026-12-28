@@ -28,18 +28,36 @@ export function encodeDraft(value: unknown, now: number) {
   return JSON.stringify({ savedAt: now, value });
 }
 
-/** What's kept under a key: null when there's nothing, it can't be read, or it's older than DRAFT_MAX_AGE_MS. */
-export function decodeDraft(raw: string | null, now: number): unknown {
-  if (!raw) return null;
+const NO_DRAFT = { savedAt: 0, value: null };
+
+/** What's kept under a key and since when: the value is null when there's nothing, it can't be read, or it's older than DRAFT_MAX_AGE_MS. */
+function openDraft(raw: string | null, now: number): { savedAt: number; value: unknown } {
+  if (!raw) return NO_DRAFT;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
+    if (!parsed || typeof parsed !== "object") return NO_DRAFT;
     const { savedAt, value } = parsed as { savedAt?: unknown; value?: unknown };
-    if (typeof savedAt !== "number" || !Number.isFinite(savedAt) || now - savedAt > DRAFT_MAX_AGE_MS) return null;
-    return value ?? null;
+    if (typeof savedAt !== "number" || !Number.isFinite(savedAt) || now - savedAt > DRAFT_MAX_AGE_MS) return NO_DRAFT;
+    return { savedAt, value: value ?? null };
   } catch {
-    return null;
+    return NO_DRAFT;
   }
+}
+
+/** What's kept under a key: null when there's nothing, it can't be read, or it's older than DRAFT_MAX_AGE_MS. */
+export function decodeDraft(raw: string | null, now: number): unknown {
+  return openDraft(raw, now).value;
+}
+
+/** What an account kept in the boxes whose names start with `start`, the newest first, by the rest of the name. */
+export function draftsUnder(keys: string[], read: (key: string) => string | null, now: number, userId: string, start: string) {
+  const prefix = draftKey(userId, start);
+  return keys
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => ({ name: key.slice(prefix.length), ...openDraft(read(key), now) }))
+    .filter((draft) => draft.value !== null)
+    .sort((a, b) => b.savedAt - a.savedAt)
+    .map(({ name, value }) => ({ name, value }));
 }
 
 /**
@@ -58,12 +76,14 @@ export function keptText(value: unknown) {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-export type KeptNote = { title: string; content: string; projectId: string };
+/** `isNew` when the note never reached the server, as far as this browser knows (#782). */
+export type KeptNote = { title: string; content: string; projectId: string; isNew?: true };
 
 export function keptNote(value: unknown): KeptNote | null {
   if (!value || typeof value !== "object") return null;
-  const { title, content, projectId } = value as Record<string, unknown>;
-  return typeof title === "string" && typeof content === "string" && typeof projectId === "string" ? { title, content, projectId } : null;
+  const { title, content, projectId, isNew } = value as Record<string, unknown>;
+  if (typeof title !== "string" || typeof content !== "string" || typeof projectId !== "string") return null;
+  return { title, content, projectId, ...(isNew === true ? { isNew } : {}) };
 }
 
 /** The New task pop-up's fields, and whether it was open when the page went away. */

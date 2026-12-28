@@ -7,7 +7,7 @@
  */
 
 import { Download, MonitorX, MoreHorizontal, Paperclip, Trash2 } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AttachmentGallery, type GalleryItem } from "@/components/attachments/attachment-gallery";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -28,6 +28,9 @@ import { openGuestSignupFor } from "@/lib/workspace-events";
 /** A file being attached. A photo or video shows from the file that was picked until it's kept here. */
 type Adding = { id: string; file: File; src: string | null };
 
+/** Opens the device's own picker, to choose files to attach. */
+export type AttachmentPicker = { open: () => void };
+
 /** What's said on a file that isn't on this device. Tapping it asks for it again, whatever it says. */
 const AWAY_TEXT: Record<AwayReason | "removed", string> = {
   waiting: "Waiting for a device that has this file",
@@ -45,6 +48,8 @@ export function Attachments({
   canAdd,
   heading: Heading = "h2",
   onChange,
+  before,
+  picker: opener,
 }: {
   parent: AttachmentParent;
   /** As the server has them. What's added or deleted here shows at once, before they come again. */
@@ -54,6 +59,13 @@ export function Attachments({
   heading?: "h2" | "h3";
   /** Tells a page that keeps the list itself what changed here. */
   onChange?: (change: (attachments: readonly AttachmentView[]) => AttachmentView[]) => void;
+  /** Runs before files are attached, say to save the note they're for (#782). False attaches nothing. */
+  before?: (files: readonly File[]) => Promise<boolean>;
+  /**
+   * For a page with a button of its own to add files, such as a note's tools (#782): this gets what opens the picker. Here
+   * there's no Add files then, and nothing at all until there's a file.
+   */
+  picker?: RefObject<AttachmentPicker | null>;
 }) {
   const headingId = useId();
   const place = useRef<HTMLElement>(null);
@@ -70,6 +82,7 @@ export function Attachments({
     return [...attachments, ...added.filter(({ id }) => !known.has(id))].filter(({ id }) => !deleted.includes(id));
   }, [added, attachments, deleted]);
   const files = useFiles(shown);
+  useImperativeHandle(opener, () => ({ open: () => picker.current?.click() }), []);
   // What was added here is on this device, until someone deletes it for everyone: then it goes from the page too, which
   // may never have heard of it from the server.
   const still = added.filter(({ id }) => !files.held || files.held.has(id) || files.removed.has(id));
@@ -95,6 +108,10 @@ export function Attachments({
       else next.push({ id: crypto.randomUUID(), file, src: isMediaKind(attachmentKind(file.type, file.name)) ? URL.createObjectURL(file) : null });
     }
     if (refusals.length > 0) toast.error(refusals.length === 1 ? refusals[0] : `${refusals[0]} ${refusals.length - 1} more couldn't be attached either.`);
+    if (next.length > 0 && before && !(await before(next.map(({ file }) => file)))) {
+      for (const { src } of next) if (src) URL.revokeObjectURL(src);
+      return;
+    }
     setAdding((current) => [...current, ...next]);
     for (const { id, file, src } of next) {
       try {
@@ -217,9 +234,11 @@ export function Attachments({
   ];
   if (items.length === 0 && !canAdd) return null;
 
+  const empty = Boolean(opener) && items.length === 0;
+
   return (
-    <section ref={place} aria-labelledby={headingId} className="grid grid-cols-1 gap-2">
-      <div className="flex min-h-8 items-center gap-1">
+    <section ref={place} aria-labelledby={empty ? undefined : headingId} className={cn("grid grid-cols-1 gap-2", empty && "contents")}>
+      <div className={cn("flex min-h-8 items-center gap-1", empty && "hidden")}>
         <Heading id={headingId} className="text-sm font-semibold text-ink">
           Attachments
         </Heading>
@@ -232,10 +251,12 @@ export function Attachments({
         </HelpTip>
         {canAdd ? (
           <>
-            <button type="button" onClick={() => picker.current?.click()} className={cn(uiButtonClass, "ml-auto px-3 py-1.5 text-xs")}>
-              <Paperclip aria-hidden="true" className="h-3.5 w-3.5" />
-              Add files
-            </button>
+            {opener ? null : (
+              <button type="button" onClick={() => picker.current?.click()} className={cn(uiButtonClass, "ml-auto px-3 py-1.5 text-xs")}>
+                <Paperclip aria-hidden="true" className="h-3.5 w-3.5" />
+                Add files
+              </button>
+            )}
             <input
               ref={picker}
               type="file"

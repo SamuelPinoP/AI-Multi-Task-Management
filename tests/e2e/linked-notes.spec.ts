@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator } from "@playwright/test";
-import { signUpAndLogIn, uniqueName } from "./helpers";
+import { openNote, signUpAndLogIn, uniqueName } from "./helpers";
 
 /**
  * Selects `text` in the note editor the way a person would (the selection fires keyup too).
@@ -29,7 +29,7 @@ async function selectInEditor(editor: Locator, text: string) {
   }).toPass({ timeout: 10_000 });
 }
 
-test("linked notes: [[links]], backlinks, tasks from a selection and meeting notes (SMART-05)", async ({ page }) => {
+test("linked notes: [[links]], backlinks, tasks from a selection and meeting notes (SMART-05)", async ({ page, isMobile }) => {
   // An account: it makes more notes and events than a guest workspace holds (#458).
   await signUpAndLogIn(page, "Linked notes");
   const plan = uniqueName("Launch plan");
@@ -46,7 +46,7 @@ test("linked notes: [[links]], backlinks, tasks from a selection and meeting not
 
   // [[Links]] resolve to notes; a missing one offers to create it.
   await page.goto(`/notes?openNote=${planNote.id}&focus=content`);
-  const sheet = page.getByRole("dialog");
+  const sheet = openNote(page);
   const links = sheet.getByRole("region", { name: "Links" });
   await expect(links.getByRole("button", { name: budget, exact: true })).toBeVisible();
   await expect(links.getByRole("button", { name: `Create the note ${missing}` })).toBeVisible();
@@ -54,12 +54,12 @@ test("linked notes: [[links]], backlinks, tasks from a selection and meeting not
   // Turn a selected line into a task that points back here.
   const editor = sheet.getByLabel("Note", { exact: true });
   await selectInEditor(editor, action);
-  await sheet.getByRole("button", { name: "Turn selection into task" }).click();
+  await sheet.getByRole("button", { name: isMobile ? "Make a task" : "Turn selection into task" }).click();
   await expect(page.getByText("Task created")).toBeVisible();
   await expect(sheet.getByRole("region", { name: "Tasks from this note" }).getByRole("link", { name: action })).toBeVisible();
   // The editor's new controls pass axe's WCAG A/AA rules.
   await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
-  const axe = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const axe = await new AxeBuilder({ page }).include(isMobile ? "article" : '[role="dialog"]').withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(axe.violations.map((violation) => `${violation.id}: ${violation.nodes[0]?.target.join(" ")}`)).toEqual([]);
 
   // The linked note shows the backlink.
@@ -76,7 +76,7 @@ test("linked notes: [[links]], backlinks, tasks from a selection and meeting not
   await page.getByRole("button", { name: action, exact: true }).click();
   await page.getByRole("link", { name: "Open the note this task came from" }).click();
   await expect(page).toHaveURL(new RegExp(`openNote=${planNote.id}`));
-  await expect(page.getByRole("dialog").getByLabel("Title", { exact: true })).toHaveValue(plan);
+  await expect(sheet.getByLabel("Title", { exact: true })).toHaveValue(plan);
 
   // Meeting notes: start them from an event; the event lists them.
   const today = await page.evaluate(() => {
@@ -88,9 +88,9 @@ test("linked notes: [[links]], backlinks, tasks from a selection and meeting not
   await page.goto(`/events?event=${event.id}`);
   await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Write meeting notes" }).click();
   await expect(page).toHaveURL(/\/notes\?openNote=/);
-  const notesSheet = page.getByRole("dialog");
-  await expect(notesSheet.getByLabel("Title", { exact: true })).toHaveValue(`Notes: ${meeting}`);
-  await expect(notesSheet.getByLabel("Notes for event")).toHaveValue(event.id);
+  await expect(sheet.getByLabel("Title", { exact: true })).toHaveValue(`Notes: ${meeting}`);
+  if (isMobile) await expect(sheet.getByRole("button", { name: `Event: ${meeting}, today` })).toBeVisible();
+  else await expect(sheet.getByLabel("Notes for event")).toHaveValue(event.id);
   await page.goto(`/events?event=${event.id}`);
   await expect(
     page.getByRole("dialog", { name: "Edit event" }).getByRole("region", { name: "Meeting notes" }).getByRole("link", { name: `Notes: ${meeting}` }),

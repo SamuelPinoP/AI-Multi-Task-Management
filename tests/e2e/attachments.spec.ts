@@ -131,7 +131,7 @@ test("after 7 days a file leaves the cloud, and a device that was off gets it fr
   await expect.poll(() => pictureWidth(member, "blob:")).toBeGreaterThan(240);
 });
 
-test("someone who joins gets the project's earlier files, and someone removed loses them", async ({ page, browser }) => {
+test("someone who joins gets the project's earlier files, and someone removed loses them", async ({ page, browser, isMobile }) => {
   test.setTimeout(120_000);
   await signUpAndLogIn(page, "E2E files owner");
   const projectId = await addProject(page);
@@ -169,7 +169,8 @@ test("someone who joins gets the project's earlier files, and someone removed lo
 
   // The note they made still shows to them, without its photo. What's attached to it now stays with the project's people too.
   await member.goto(theirs);
-  await expect(attachments(member).getByRole("button", { name: "Add files" })).toBeVisible();
+  // On a phone the button is one of the note's tools (#782).
+  await expect(member.getByRole("button", { name: isMobile ? "Attach files" : "Add files", exact: true })).toBeVisible();
   await expect(attachments(member).getByText("sample-photo.png")).toHaveCount(0);
   await page.goto(theirs);
   const attached = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/attachments");

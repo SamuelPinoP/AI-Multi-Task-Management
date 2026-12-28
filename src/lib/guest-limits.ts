@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import {
   accountRequiredRefusal,
-  guestHasRoom,
+  guestLeft,
   guestLimitRefusal,
   type GuestLimitKind,
   type GuestUsage,
@@ -40,15 +40,20 @@ export async function getGuestUsage(user: { id: string; isGuest: boolean }): Pro
   return { tasks, events, notes, projects };
 }
 
+/** How many more of `kind` fit in a guest's workspace; null for accounts, which have no limits. */
+export async function guestRoom(user: { id: string; isGuest: boolean }, kind: GuestLimitKind) {
+  if (!user.isGuest) return null;
+  const used = await countOwn(kind, user.id);
+  return guestLeft({ tasks: 0, events: 0, notes: 0, projects: 0, [kind]: used }, kind);
+}
+
 /**
  * For a guest asking to make `adding` more than their workspace holds, the 403 to answer;
  * null when it fits, and always for accounts.
  */
 export async function guestLimitResponse(user: { id: string; isGuest: boolean }, kind: GuestLimitKind, adding = 1) {
-  if (!user.isGuest) return null;
-  const used = await countOwn(kind, user.id);
-  if (guestHasRoom({ tasks: 0, events: 0, notes: 0, projects: 0, [kind]: used }, kind, adding)) return null;
-  return NextResponse.json(guestLimitRefusal(kind), { status: 403 });
+  const room = await guestRoom(user, kind);
+  return room === null || adding <= room ? null : NextResponse.json(guestLimitRefusal(kind), { status: 403 });
 }
 
 /** For a guest, the 403 that says only accounts can do this; null for accounts. */

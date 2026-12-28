@@ -4,6 +4,14 @@
 @custom-variant text-scaled (&:where(html[data-text-size]:not([data-text-size="default"]) *));
 /* The browser turns speech into text (SpeechInitScript in src/components/ai/ai-microphone.tsx), so the AI's empty message boxes show a microphone (#781). */
 @custom-variant speech (&:where(html[data-speech] *));
+/* Below 1024px a note's page covers the whole screen (#782): for what's under it, which must not be read out or take the keyboard. */
+@custom-variant under-note {
+  @media (width < 64rem) {
+    &:where(html:has([data-note-page]) *) {
+      @slot;
+    }
+  }
+}
 
 /*
  * Design tokens (DES-04). One teal accent, a green-tinted neutral scale and
@@ -873,6 +881,14 @@ html[data-ai-bar] [data-sonner-toaster] {
 html[data-ai-bar="box"] [data-sonner-toaster] {
   --offset-bottom: calc(var(--ai-end, 0px) + 6.5rem + var(--ai-bar-grow, 0px)) !important;
   --mobile-offset-bottom: calc(var(--ai-end, 0px) + 6rem) !important;
+}
+
+/* A note's page on a phone (#782) covers the AI bar too, and its tools are at the bottom instead. */
+@media (width < 64rem) {
+  html[data-ai-bar]:has([data-note-page]) [data-sonner-toaster] {
+    --offset-bottom: calc(var(--toasts-above, 0px) + 1.5rem) !important;
+    --mobile-offset-bottom: calc(var(--toasts-above, 0px) + 1.5rem) !important;
+  }
 }
 
 /* They slide in and out within that 1.5rem (#814): Sonner slides them by their own height, over the

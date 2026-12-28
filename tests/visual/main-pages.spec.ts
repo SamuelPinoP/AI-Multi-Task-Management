@@ -422,6 +422,37 @@ test("Integrations", async ({ page }) => {
   await expect(page).toHaveScreenshot("integrations.png", { mask: changing(page) });
 });
 
+// Notes on a phone (#782): the list, and a note's page over the whole screen, with its project, its event and a task made
+// from it, in light and dark. The words for a day are the same whenever the pictures are taken.
+test("Notes on a phone, and a note's page", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Computers open a note in the side sheet.");
+  await signUp(page);
+  const trip = await post(page, "/api/projects", { name: "Trip to Lisbon", color: "#d97706" });
+  await post(page, "/api/notes", { title: "Books to read", content: "Three for the holidays." });
+  const note = await post(page, "/api/notes", {
+    title: "Ideas for the trip",
+    content: "Ask about the apartment near the river, and book the tram tour.\n\nThe museum is closed on Mondays, so we go on Tuesday morning.",
+    projectId: trip.id,
+  });
+  const event = await post(page, "/api/events", { title: "Tram tour", startDate: dateInputValue(0), startTime: "23:30", projectId: trip.id });
+  expect((await page.request.put(`/api/notes/${note.id}/event`, { data: { eventId: event.id } })).ok()).toBe(true);
+  await post(page, "/api/tasks", { title: "Book the tram tour", dueDate: dateInputValue(1), projectId: trip.id, noteId: note.id });
+
+  await page.goto("/notes");
+  await expect(page.getByRole("button", { name: "Ideas for the trip" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveScreenshot("notes-phone.png", { mask: changing(page) });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(`/notes?openNote=${note.id}`);
+    await expect(page.getByRole("region", { name: "Tasks from this note" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Event: Tram tour, today" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page).toHaveScreenshot(colorScheme === "light" ? "note-page.png" : "note-page-dark.png");
+  }
+});
+
 // The guest profile (#458, design 2C) where an account's row sits: at the bottom of the sidebar, and of the
 // menu sheet on a phone. The avatar's color comes from the random id, so it's masked.
 test("Guest profile", async ({ page }) => {
