@@ -441,7 +441,7 @@ test("Notes on a phone, and a note's page", async ({ page, isMobile }) => {
   await page.goto("/notes");
   await expect(page.getByRole("button", { name: "Ideas for the trip" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await expect(page).toHaveScreenshot("notes-phone.png", { mask: changing(page) });
+  await expect(page).toHaveScreenshot("notes.png", { mask: changing(page) });
 
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
