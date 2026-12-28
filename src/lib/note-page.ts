@@ -112,13 +112,19 @@ export function eventDayWords(startTime: string | Date, today: string) {
   return days > 1 && days < 7 ? formatInstant(day, "UTC", { weekday: "short" }) : dateWords(day, today);
 }
 
-/** Addresses of websites and emails. */
-const ADDRESSES = /[a-z][a-z0-9+.-]*:\/\/\S+|www\.\S+|[^\s@]+@[^\s@]+\.[^\s@]+/gi;
+/**
+ * Addresses of websites and emails, with the character before them. Looking for one only where a word starts is what keeps a
+ * long text without spaces, such as a pasted picture's data, from taking minutes.
+ */
+const ADDRESSES = /(^|[^a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+|(^|\s)[^\s@]+@[^\s@]+\.[^\s@]+/gi;
 
 /** How many words a text has, "1 word" or "72 words", as the app counts them (TextMetrics.kt): an address is one, and punctuation isn't one. */
 export function wordsIn(text: string) {
-  const addresses = text.match(ADDRESSES) ?? [];
-  const rest = text.replace(ADDRESSES, " ");
+  const addresses: string[] = [];
+  const rest = text.replace(ADDRESSES, (address: string, before = "", beforeEmail = "") => {
+    addresses.push(address);
+    return `${before}${beforeEmail} `;
+  });
   // It finds the words in languages that don't leave spaces between them. A few older browsers don't have it.
   const words = "Segmenter" in Intl ? Array.from(new Intl.Segmenter(undefined, { granularity: "word" }).segment(rest), ({ segment }) => segment) : rest.split(/\s+/);
   const count = [...addresses, ...words].filter((word) => /[\p{L}\p{Nd}]/u.test(word)).length;

@@ -86,8 +86,16 @@ test("how many words a note has", () => {
   assert.equal(wordsIn("Hello   world\nthis is   a test"), "6 words");
   assert.equal(wordsIn("Visit https://example.com! 😊"), "2 words");
   assert.equal(wordsIn("Email me at sam@example.co.uk or visit www.example.com now"), "8 words");
+  assert.equal(wordsIn("(see https://example.com/a@b?c=d, or sam@www.example.com)"), "4 words");
   assert.equal(wordsIn("!!! ... ??? -- ,,"), "0 words");
   assert.equal(wordsIn("你好，世界！"), "2 words");
+});
+
+test("a very long text without spaces, such as a pasted picture's data, is counted at once", () => {
+  const start = performance.now();
+  assert.equal(wordsIn("a".repeat(100_000)), "1 word");
+  assert.equal(wordsIn(`a@${"a".repeat(100_000)}`), "2 words");
+  assert.ok(performance.now() - start < 2_000);
 });
 
 test("the day of a note's event", () => {
