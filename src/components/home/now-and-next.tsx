@@ -5,7 +5,7 @@ import { StartTaskButton } from "@/components/home/start-task-button";
 import { IntentLink } from "@/components/ui/intent-link";
 import { cn } from "@/lib/cn";
 import { formatEventTime } from "@/lib/event-time";
-import type { HomeData } from "@/lib/home-data";
+import type { HomeBandEvent, HomeData } from "@/lib/home-data";
 import { daysFrom, dueLabel, formatMinutes } from "@/lib/home-summary";
 
 const titleClass = "mt-1 line-clamp-2 break-words text-sm font-semibold";
@@ -23,8 +23,33 @@ function Part({ label, className, children }: { label: ReactNode; className?: st
 }
 
 /**
+ * "Then Dentist, 3:00 PM": the event after the next one (#801), cut and broken as in the Android app
+ * (SamuelPinoP/Multi#904). A title too long for the line is cut beside the time, never the time. On a line under
+ * 10.6em, on a narrow phone or with large text, that would leave less than 6.5em of the title, too little to read, so
+ * it gets up to two lines of its own, with the time under them. A finger can tap from here to the part's edges.
+ */
+function Then({ event }: { event: HomeBandEvent }) {
+  return (
+    <IntentLink
+      href={`/events?event=${event.sourceId}`}
+      className={cn(
+        detailClass,
+        "@container relative flex flex-wrap gap-x-[0.25em] hover:text-accent",
+        "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-3 pointer-coarse:after:-top-0.5 pointer-coarse:after:-bottom-3",
+      )}
+    >
+      <span className="max-w-max grow basis-[6.5em] truncate break-words @max-[10.6em]:line-clamp-2 @max-[10.6em]:basis-auto @max-[10.6em]:whitespace-normal">
+        Then {event.title},
+      </span>{" "}
+      <span className="overflow-clip whitespace-nowrap">{formatEventTime(event.startTime)}</span>
+    </IntentLink>
+  );
+}
+
+/**
  * Home's "Now and next" band (DES-10): the event under way (or the top Focus
- * task), the next event today, and the planner's suggestion with Start.
+ * task), the next event today with the one after it, and the planner's
+ * suggestion with Start.
  */
 export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; now: Date; eventCount: number }) {
   if (band.empty) {
@@ -39,7 +64,7 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
     );
   }
 
-  const { current, task, next, suggestion, suggestionTask } = band;
+  const { current, task, next, later, suggestion, suggestionTask } = band;
   const minutesUntil = (date: Date) => (date.getTime() - now.getTime()) / 60_000;
 
   let nowPart: ReactNode;
@@ -122,6 +147,7 @@ export function NowAndNext({ band, now, eventCount }: { band: HomeData["band"]; 
               <span className="whitespace-nowrap">{formatEventTime(next.startTime)}</span> ·{" "}
               <span className="whitespace-nowrap">in {formatMinutes(minutesUntil(next.start))}</span>
             </p>
+            {later ? <Then event={later} /> : null}
           </>
         ) : (
           <>
