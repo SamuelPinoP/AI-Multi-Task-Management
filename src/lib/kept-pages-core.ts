@@ -65,8 +65,9 @@ export function trackKeptPages(now: () => number = Date.now) {
   const copies = new Map<string, Copy>();
   let changes = 0;
   let here = "";
-  /** The address someone went to last: the page on screen, or the one that's opening. */
+  /** The address someone went to last: the page on screen, or the one that's opening. Before that, they're on the first one. */
   let goneTo = "";
+  let firstPage = "";
 
   const isCurrent = (copy: Copy) => copy.changes === changes && now() - copy.askedAt < KEEP_MS;
   /** What the router has of the page, as far as we can tell. */
@@ -113,6 +114,7 @@ export function trackKeptPages(now: () => number = Date.now) {
     /** The page at `address` is on screen. Returns the tabs that the router can have ready to open again, from what it kept of them. */
     arrived(address: string) {
       here = pathOf(address);
+      firstPage ||= address;
       if (!copies.has(address)) copies.set(address, { askedAt: now(), changes, ready: false, usedAt: now() });
       return [...copies.keys()].filter((tab) => copyOf(tab) && canLoadAhead(tab));
     },
@@ -127,10 +129,13 @@ export function trackKeptPages(now: () => number = Date.now) {
 
     /** Someone goes to `address`: with a link or `router.push()`, or back or forward to it (`traverse`). */
     opens(address: string, how: "push" | "replace" | "traverse"): Opens {
-      goneTo = address;
       // Back and forward take what the router kept, however old it is.
       const back = how === "traverse";
       const copy = back ? copies.get(address) : copyOf(address);
+      // Or they only add to the page on screen, or take away, what it put in its address itself with `history.pushState`: a note
+      // opened on a phone (#782), say. The router never left the page, so there's nothing to open.
+      if (back && pathOf(address) === here && (address === (goneTo || firstPage) || !copy)) return "from the server";
+      goneTo = address;
       if (!copy || !(back || copy.ready)) return "from the server";
       // Opening the tab that's on screen already asks for what's new.
       if (back ? copy.changes !== changes : !isCurrent(copy) || pathOf(address) === here) return "out of date";

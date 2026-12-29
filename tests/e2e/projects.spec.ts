@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { continueAsGuest, openSection, uniqueName } from "./helpers";
+import { closeNote, continueAsGuest, openNote, openSection, uniqueName } from "./helpers";
 
 function dateInputValue(daysFromToday: number) {
   const date = new Date();
@@ -8,7 +8,7 @@ function dateInputValue(daysFromToday: number) {
 }
 
 // DES-18 (#333): Quick Actions opens the app's New task, note and event sheets with this project chosen.
-test("project quick actions: the three buttons create a task, a note and an event in the project", async ({ page }) => {
+test("project quick actions: the three buttons create a task, a note and an event in the project", async ({ page, isMobile }) => {
   await continueAsGuest(page);
   const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("Quick actions project") } })).json()) as { id: string };
   await page.goto(`/projects/${project.id}`);
@@ -30,16 +30,25 @@ test("project quick actions: the three buttons create a task, a note and an even
   expect(task).toMatchObject({ priority: "HIGH", status: "IN_PROGRESS", projectId: project.id });
   expect(task?.dueDate?.slice(0, 10)).toBe(dateInputValue(3));
 
-  // A note needs a title or some text.
   const noteTitle = uniqueName("Quick note");
   await main.getByRole("button", { name: "New note", exact: true }).click();
-  const noteSheet = page.getByRole("dialog", { name: "New note" });
-  await noteSheet.getByRole("button", { name: "Create note" }).click();
-  await expect(noteSheet.getByRole("alert")).toHaveText("Give the note a title or some text.");
-  await noteSheet.getByLabel("Title").fill(noteTitle);
-  await noteSheet.getByLabel("Note").fill("Written from Quick Actions.");
-  await noteSheet.getByRole("button", { name: "Create note" }).click();
-  await expect(noteSheet).toBeHidden();
+  if (isMobile) {
+    // On a phone it's the note's page (#782), and Back comes back here.
+    await openNote(page).getByLabel("Title", { exact: true }).fill(noteTitle);
+    await openNote(page).getByLabel("Note", { exact: true }).fill("Written from Quick Actions.");
+    await expect(openNote(page).getByRole("status")).toHaveText("Saved");
+    await closeNote(page);
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}$`));
+  } else {
+    // A note needs a title or some text.
+    const noteSheet = page.getByRole("dialog", { name: "New note" });
+    await noteSheet.getByRole("button", { name: "Create note" }).click();
+    await expect(noteSheet.getByRole("alert")).toHaveText("Give the note a title or some text.");
+    await noteSheet.getByLabel("Title").fill(noteTitle);
+    await noteSheet.getByLabel("Note").fill("Written from Quick Actions.");
+    await noteSheet.getByRole("button", { name: "Create note" }).click();
+    await expect(noteSheet).toBeHidden();
+  }
   // The project page counts its notes; the notes themselves live on the Notes page (#386).
   await expect(main.getByText(/^1 note · /)).toBeVisible();
   const notes = (await (await page.request.get("/api/notes")).json()) as { title: string; projectId: string | null }[];

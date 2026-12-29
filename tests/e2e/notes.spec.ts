@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { continueAsGuest, uniqueName } from "./helpers";
+import { askToDeleteNote, chooseNoteProject, closeNote, continueAsGuest, openNote, uniqueName } from "./helpers";
 
-test("notes: a link opens the editor; project changes save; delete moves to Trash", async ({ page }) => {
+test("notes: a link opens the editor; project changes save; delete moves to Trash", async ({ page, isMobile }) => {
   const title = uniqueName("Linked note");
   await continueAsGuest(page);
   const project = (await (await page.request.post("/api/projects", { data: { name: uniqueName("Notes project") } })).json()) as {
@@ -12,14 +12,15 @@ test("notes: a link opens the editor; project changes save; delete moves to Tras
     await page.request.post("/api/notes", { data: { title, content: "Opened from a link.", projectId: project.id } })
   ).json()) as { id: string };
 
+  // From the list, which Back on a phone goes back to.
+  await page.goto("/notes");
   await page.goto(`/notes?openNote=${note.id}&focus=title`);
-  const editor = page.getByRole("dialog");
-  await expect(editor.getByLabel("Title")).toHaveValue(title);
-  await expect(editor.getByLabel("Title")).toBeFocused();
+  const editor = openNote(page);
+  await expect(editor.getByLabel("Title", { exact: true })).toHaveValue(title);
+  await expect(editor.getByLabel("Title", { exact: true })).toBeFocused();
 
-  await editor.getByLabel("Project").selectOption("");
-  await editor.getByRole("button", { name: "Done" }).click();
-  await expect(editor).toBeHidden();
+  await chooseNoteProject(page, isMobile, "No project");
+  await closeNote(page);
   await expect(page).toHaveURL(/\/notes$/);
 
   await page.reload();
@@ -29,8 +30,7 @@ test("notes: a link opens the editor; project changes save; delete moves to Tras
   await expect(card).not.toContainText(project.name);
 
   await card.click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete note" }).click();
-  await page.getByRole("dialog", { name: "Delete this note?" }).getByRole("button", { name: "Delete" }).click();
+  await (await askToDeleteNote(page, isMobile)).getByRole("button", { name: "Delete" }).click();
   // The toast shows once the server has moved the note. The check after it
   // can't tell: while the dialog is open, the list behind it is hidden from
   // getByRole, so it passes at once, and Trash could open before the delete

@@ -98,12 +98,14 @@ export function CommandPalette({
   open,
   onOpenChange,
   onNewTask,
+  onNewNote,
   onShowShortcuts,
   integrations,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onNewTask: () => void;
+  onNewNote: () => void;
   onShowShortcuts: () => void;
   /** Whether the MCP server is on, so the Integrations page exists (#480). */
   integrations: boolean;
@@ -136,6 +138,7 @@ export function CommandPalette({
   const searched = query.trim() ? results : emptyResults;
   const visiblePages = pages.filter((page) => (integrations || !page.needsMcp) && matches(query, page.label, page.keywords));
   const showNewTask = matches(query, "new task", "add task", "create task");
+  const showNewNote = matches(query, "new note", "add note", "create note", "write");
   const showTheme = matches(query, "theme", "dark", "light", "appearance");
   // Only when searched for, so five colors don't crowd the empty palette.
   const accentOptions = query.trim()
@@ -164,13 +167,19 @@ export function CommandPalette({
           <CommandList>
             <CommandEmpty>No results for “{query.trim()}”.</CommandEmpty>
 
-            {showNewTask || showTheme || accentOptions.length > 0 || showShortcuts ? (
+            {showNewTask || showNewNote || showTheme || accentOptions.length > 0 || showShortcuts ? (
               <CommandGroup heading="Actions">
                 {showNewTask ? (
                   <CommandItem value="action-new-task" onSelect={() => { close(); onNewTask(); }}>
                     <Plus />
                     New task
                     <CommandShortcut>N</CommandShortcut>
+                  </CommandItem>
+                ) : null}
+                {showNewNote ? (
+                  <CommandItem value="action-new-note" onSelect={() => { close(); onNewNote(); }}>
+                    <NotebookPen />
+                    New note
                   </CommandItem>
                 ) : null}
                 {showTheme ? (

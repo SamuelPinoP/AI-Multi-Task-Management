@@ -5,7 +5,7 @@ import "server-only";
 // function takes the database to use (Prisma, or a transaction's client so several changes apply
 // together) and returns the note or a refusal with its status (src/lib/writes.ts). Guest limits
 // stay in the route: AI apps can't connect to a guest's account.
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { createActivity } from "@/lib/activity";
 import type { Db } from "@/lib/db-client";
 import { prisma } from "@/lib/prisma";
@@ -51,13 +51,14 @@ async function checkProject(projectId: string | null, actor: WriteActor, action:
   return null;
 }
 
-export async function createNote(actor: WriteActor, input: NoteData, db: Db = prisma): Promise<WriteResult<NoteWithProject>> {
+/** `input.id` is for the note editor, which makes a new note's ID itself (`createNoteOnce`); otherwise the note gets one here. */
+export async function createNote(actor: WriteActor, input: NoteData & { id?: string }, db: Db = prisma): Promise<WriteResult<NoteWithProject>> {
   if (!input.title && !input.content) return refuse(400, EMPTY_NOTE);
   const refused = await checkProject(input.projectId, actor, "create notes", db);
   if (refused) return refused;
 
   const note = await db.note.create({
-    data: { title: input.title, content: input.content, userId: actor.id, projectId: input.projectId },
+    data: { id: input.id, title: input.title, content: input.content, userId: actor.id, projectId: input.projectId },
     include: NOTE_INCLUDE,
   });
   await createActivity(
@@ -73,6 +74,16 @@ export async function createNote(actor: WriteActor, input: NoteData, db: Db = pr
   );
   // Notes aren't in the calendar feeds; a project's note is shown to its people.
   return { ok: true, value: note, followUp: { live: { userIds: [actor.id], projectIds: [note.projectId] } } };
+}
+
+/** Makes a note with the ID its editor gave it (#782), or returns null when there's one with that ID already. */
+export async function createNoteOnce(actor: WriteActor, id: string, input: NoteData): Promise<WriteResult<NoteWithProject> | null> {
+  try {
+    return await createNote(actor, { ...input, id });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return null;
+    throw error;
+  }
 }
 
 /** Replaces a note's title, content and project with `input`, as the note editor saves it. */

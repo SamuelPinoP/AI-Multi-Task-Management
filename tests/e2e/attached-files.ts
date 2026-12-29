@@ -46,7 +46,12 @@ export async function openTask(page: Page, address: string) {
 }
 
 export const attachments = (page: Page) => page.getByRole("region", { name: "Attachments" });
-export const pick = (page: Page, ...names: string[]) => attachments(page).locator('input[type="file"]').setInputFiles(names.map(fixture));
+/** Attaches files from the device. A note's page has no such region until it has files: its tools attach them (#782). */
+export async function pick(page: Page, ...names: string[]) {
+  // The page shows before it listens, and files picked by then are lost. Its title takes typing only once it does.
+  await expect(page.getByLabel("Title", { exact: true })).toBeEditable();
+  await attachments(page).or(page.locator("[data-note-page]")).locator('input[type="file"]').setInputFiles(names.map(fixture));
+}
 /** The button on a file that opens it, or gets it here first. */
 export const file = (page: Page, action: "Open" | "Play" | "Get", name: string) => attachments(page).getByRole("button", { name: `${action} ${name}`, exact: true });
 /** The files a browser's private storage has for the site: their sizes, by attachment. */

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
-import { queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { openNote, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 
 // The card that shows the changes an AI answer proposes (#310), on computers and phones: a checkbox
 // per change, Apply for the ticked ones, and Cancel. The server's fake model
@@ -161,9 +161,8 @@ test("a proposed note shows its title, project and text, a long text cut short u
   await expect(link).toHaveAttribute("href", `/notes?openNote=${rows[0].id}`);
 
   await link.click();
-  const editor = page.getByRole("dialog");
-  await expect(editor.getByLabel("Title")).toHaveValue(title);
-  await expect(editor.getByLabel("Note", { exact: true })).toHaveValue(text);
+  await expect(openNote(page).getByLabel("Title", { exact: true })).toHaveValue(title);
+  await expect(openNote(page).getByLabel("Note", { exact: true })).toHaveValue(text);
 });
 
 test("Cancel changes nothing and says so; a phone's buttons share the row", async ({ page, isMobile }) => {

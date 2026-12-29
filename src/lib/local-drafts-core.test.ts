@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeDraft, DRAFT_MAX_AGE_MS, draftKey, draftKeysToDrop, encodeDraft, keptNewTask, keptNote, keptText } from "./local-drafts-core";
+import { decodeDraft, DRAFT_MAX_AGE_MS, draftKey, draftKeysToDrop, draftsUnder, encodeDraft, keptNewTask, keptNote, keptText, noteBox } from "./local-drafts-core";
 
 const now = Date.UTC(2026, 10, 30, 12);
 
@@ -42,6 +42,21 @@ test("expired and unreadable text goes, and logging out takes only that account'
   assert.deepEqual(draftKeysToDrop([draftKey("ab", "ai-message")], () => encodeDraft("x", now), now, "a"), []);
 });
 
+test("an account's kept notes are found by their box, the newest first (#782)", () => {
+  const store: Record<string, string> = {
+    [draftKey("a", noteBox("1"))]: encodeDraft("Older", now - 1000),
+    [draftKey("a", noteBox("2"))]: encodeDraft("Newer", now),
+    [draftKey("a", noteBox("3"))]: encodeDraft("Expired", now - DRAFT_MAX_AGE_MS - 1),
+    [draftKey("a", noteBox("4"))]: "broken",
+    [draftKey("a", "task-title:1")]: encodeDraft("Another box", now),
+    [draftKey("b", noteBox("5"))]: encodeDraft("Someone else's", now),
+  };
+  assert.deepEqual(draftsUnder(Object.keys(store), (key) => store[key], now, "a", noteBox("")), [
+    { name: "2", value: "Newer" },
+    { name: "1", value: "Older" },
+  ]);
+});
+
 test("text is kept only when it's more than spaces", () => {
   assert.equal(keptText("Plan my week"), "Plan my week");
   assert.equal(keptText("  \n "), null);
@@ -50,6 +65,9 @@ test("text is kept only when it's more than spaces", () => {
 
 test("a note's fields come back only whole", () => {
   assert.deepEqual(keptNote({ title: "T", content: "C", projectId: "" }), { title: "T", content: "C", projectId: "" });
+  // A new note says so until the server has it (#782).
+  assert.deepEqual(keptNote({ title: "T", content: "C", projectId: "", isNew: true }), { title: "T", content: "C", projectId: "", isNew: true });
+  assert.deepEqual(keptNote({ title: "T", content: "C", projectId: "", isNew: "yes" }), { title: "T", content: "C", projectId: "" });
   assert.equal(keptNote({ title: "T", content: null, projectId: "" }), null);
   assert.equal(keptNote("T"), null);
 });

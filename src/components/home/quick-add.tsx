@@ -34,6 +34,8 @@ type QuickAddProps = {
   successMessage?: string;
   /** Where the toast's Edit action goes for the new item. */
   editHref?: (id: string) => string;
+  /** On phones and tablets, a card like the ones under it (Notes, #782). */
+  card?: boolean;
 };
 
 type ProjectOption = { id: string; name: string; color: string | null };
@@ -90,6 +92,7 @@ export function QuickAdd({
   successMessage = "Task added",
   editHref = (id) => `/tasks/${id}`,
   quiet = false,
+  card = false,
 }: QuickAddProps = {}) {
   const router = useRouter();
   const smart = endpoint === TASKS_ENDPOINT && field === "title";
@@ -291,11 +294,14 @@ export function QuickAdd({
     <form
       onSubmit={handleSubmit}
       // One minmax(0, 1fr) column: an auto column would grow to the row's one-line width and widen the page on phones (#288).
-      className="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border border-line bg-surface px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft"
+      className={cn(
+        "grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border border-line bg-surface px-3 py-2 transition-colors focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft",
+        card && "max-lg:rounded-2xl max-lg:py-0 max-lg:pl-3.5 max-lg:pr-1.5 max-lg:shadow-card",
+      )}
     >
       {/* On phones the buttons take a row of their own, so the text keeps the full width. */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <Plus aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
+      <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-1", card && "max-lg:h-13 max-lg:gap-x-3")}>
+        <Plus aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-accent", card && "max-lg:h-5 max-lg:w-5 max-lg:[stroke-width:2.25]")} />
         <label htmlFor={QUICK_ADD_INPUT_ID} className="sr-only">
           {label}
         </label>
@@ -312,7 +318,10 @@ export function QuickAdd({
           maxLength={TASK_TITLE_MAX}
           autoComplete="off"
           aria-describedby={smart ? detailsId : undefined}
-          className="min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none placeholder:text-muted"
+          className={cn(
+            "min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none placeholder:text-muted",
+            card && "max-lg:self-stretch max-lg:placeholder:text-[0.96875rem]",
+          )}
         />
         {smart ? (
           // Buttons that open the same pickers as the task page (#362, design 1B); typed codes keep working.

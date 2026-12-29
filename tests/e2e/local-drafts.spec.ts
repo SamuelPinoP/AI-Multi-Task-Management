@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { accountMenuItem, continueAsGuest, endSession, logIn, openAccountMenu, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, closeNote, continueAsGuest, endSession, logIn, openAccountMenu, openNote, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // #619: text typed and not yet saved or sent is kept in this browser, for its account, until the server has
 // it: after the session ended and the person logs in again, and after the tab closed or reloaded.
@@ -70,7 +70,7 @@ test("a note typed after the session ended is back after logging in again", asyn
     id: string;
   };
   await page.goto(`/notes?openNote=${note.id}&focus=content`);
-  const editor = page.getByRole("dialog");
+  const editor = openNote(page);
   await expect(editor.getByLabel("Note", { exact: true })).toHaveValue("Saved before.");
 
   await endSession(context);
@@ -123,11 +123,11 @@ test("a note that couldn't be saved is back when it opens again after the tab cl
   const title = uniqueName("Offline note");
   const note = (await (await page.request.post("/api/notes", { data: { title, content: "Saved." } })).json()) as { id: string };
   await page.goto(`/notes?openNote=${note.id}&focus=content`);
-  await expect(page.getByRole("dialog").getByLabel("Note", { exact: true })).toHaveValue("Saved.");
+  await expect(openNote(page).getByLabel("Note", { exact: true })).toHaveValue("Saved.");
   // The connection drops while typing, and the tab closes before it's back: no save reaches the server.
   await context.setOffline(true);
-  await typeAtEnd(page.getByRole("dialog").getByLabel("Note", { exact: true }), " Typed while offline.");
-  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Not saved");
+  await typeAtEnd(openNote(page).getByLabel("Note", { exact: true }), " Typed while offline.");
+  await expect(openNote(page).getByRole("status")).toHaveText("Not saved");
 
   await page.close();
   await context.setOffline(false);
@@ -137,7 +137,7 @@ test("a note that couldn't be saved is back when it opens again after the tab cl
   const card = next.getByRole("listitem").filter({ has: next.getByRole("button", { name: title }) });
   await expect.soft(card).toContainText("Unsaved changes");
   await next.getByRole("button", { name: title }).click();
-  const editor = next.getByRole("dialog");
+  const editor = openNote(next);
   await expect(editor.getByLabel("Note", { exact: true })).toHaveValue("Saved. Typed while offline.");
   await expect(editor.getByText(NOTE_RESTORED)).toBeVisible();
   await expect(editor.getByRole("status")).toHaveText("Saved");
@@ -148,7 +148,7 @@ test("a note that couldn't be saved is back when it opens again after the tab cl
   await expect(editor.getByLabel("Note", { exact: true })).toHaveValue("Saved.");
   await expect(editor.getByText(NOTE_RESTORED)).toHaveCount(0);
   await expect.poll(() => noteContent(next, note.id)).toBe("Saved.");
-  await editor.getByRole("button", { name: "Done" }).click();
+  await closeNote(next);
   await expect(card).not.toContainText("Unsaved changes");
 });
 

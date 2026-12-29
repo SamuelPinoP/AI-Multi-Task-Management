@@ -18,8 +18,8 @@ function measure() {
   let above = 0;
   for (const element of keptBelow) {
     const { top, height } = element.getBoundingClientRect();
-    // Hidden, like the tabs on a computer, an element has no height and keeps nothing.
-    if (height > 0) above = Math.max(above, window.innerHeight - top);
+    // Hidden, an element keeps nothing: the tabs have no height on a computer, and aren't visible under a note's page (#782).
+    if (height > 0 && getComputedStyle(element).visibility !== "hidden") above = Math.max(above, window.innerHeight - top);
   }
   const root = document.documentElement;
   if (above > 0) {

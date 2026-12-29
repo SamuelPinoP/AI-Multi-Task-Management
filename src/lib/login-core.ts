@@ -19,13 +19,13 @@ export function loginFailureMessage(error: string | undefined, retrySeconds?: nu
   return null;
 }
 
-// Pages of one thing the guest made: a project and its board and chat, a task, a tree page.
-const ITEM_PAGE = /^\/(projects|tasks|tree)\/([^/]+)/;
+// Pages of one thing the guest made: a project and its board and chat, a task, a note, a tree page.
+const ITEM_PAGE = /^\/(projects|tasks|notes|tree)\/([^/]+)/;
 
 /**
  * Where logging in from a guest workspace lands (#543): the same page, now in the account. What the
- * guest made stays behind in the guest workspace, so on a page of one of its projects, tasks or tree
- * pages the account lands on that list instead of a page it can't open.
+ * guest made stays behind in the guest workspace, so on a page of one of its projects, tasks, notes or
+ * tree pages the account lands on that list instead of a page it can't open.
  */
 export function pageAfterGuestLogin(pathname: string) {
   const item = ITEM_PAGE.exec(pathname);
