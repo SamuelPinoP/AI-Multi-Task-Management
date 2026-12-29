@@ -331,10 +331,12 @@ const fitted = new Map();
 for (const size of [...new Set([...TAB_SIZES, ...APP_PIXELS])]) fitted.set(size, await fittedImage(size));
 
 const outputs = [
-  // The manifest's icons. One that changes needs a new name, here and in src/app/manifest.ts, which says why.
-  ["public/icons/icon-192-v2.png", await png(drawn(72, rounded, 192))],
-  ["public/icons/icon-512-v2.png", await png(drawn(72, rounded, 512))],
-  ["public/icons/maskable-512-v2.png", await png(drawn(72, maskable, 512).removeAlpha())],
+  // The manifest's icons. When one changes, all need the next number, here and in src/app/manifest.ts, which says why.
+  ["public/icons/icon-16-v3.png", fitted.get(16)],
+  ["public/icons/icon-32-v3.png", fitted.get(32)],
+  ["public/icons/icon-192-v3.png", await png(drawn(72, rounded, 192))],
+  ["public/icons/icon-512-v3.png", await png(drawn(72, rounded, 512))],
+  ["public/icons/maskable-512-v3.png", await png(drawn(72, maskable, 512).removeAlpha())],
   ["public/icons/apple-touch-icon.png", await png(drawn(72, square, 180).removeAlpha())],
   // Push notifications' icon and badge, for public/sw.js. Status bar icons are 24 dp,
   // and Chrome scales badges to at most 96 px (24 dp at 4x).

@@ -199,19 +199,30 @@ export function plusTab(page: Page) {
   return page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "New task", exact: true });
 }
 
+/** Waits until the page, as it is now, has been drawn. */
+async function frameDrawn(page: Page) {
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 /**
  * A phone's keyboard, which headless Chromium doesn't have. It shrinks the visual viewport, not the layout viewport
  * that fixed boxes are placed in, so a box pinned to the bottom of the screen goes under it (#667). This makes the
  * visual viewport `height` px shorter, as a keyboard that tall does, and returns where the keyboard starts.
+ *
+ * A page notices its new size as it's drawn, and a real keyboard takes many frames to move. So this and
+ * `hidePhoneKeyboard` wait until the page has been drawn: on a computer that's slow at drawing, the keyboard was down and
+ * up again before that, so the page noticed nothing and the typed line stayed under it.
  */
 export async function showPhoneKeyboard(page: Page, height = 336) {
-  return page.evaluate((keyboard) => {
+  const keyboardTop = await page.evaluate((keyboard) => {
     const viewport = window.visualViewport!;
     const top = window.innerHeight - keyboard;
     Object.defineProperty(viewport, "height", { configurable: true, get: () => top });
     viewport.dispatchEvent(new Event("resize"));
     return top;
   }, height);
+  await frameDrawn(page);
+  return keyboardTop;
 }
 
 /** The keyboard goes down again after `showPhoneKeyboard`. */
@@ -220,6 +231,7 @@ export async function hidePhoneKeyboard(page: Page) {
     delete (window.visualViewport as { height?: number }).height;
     window.visualViewport!.dispatchEvent(new Event("resize"));
   });
+  await frameDrawn(page);
 }
 
 /** The note that's open: over the whole screen on a phone and a tablet (#782), in the side sheet on a computer. */
@@ -232,6 +244,17 @@ export function openNote(page: Page) {
 export async function closeNote(page: Page) {
   await openNote(page).getByRole("button", { name: /^(Back|Done)$/ }).click();
   await expect(openNote(page)).toHaveCount(0);
+}
+
+/**
+ * Closes a tab that's offline, and brings the connection back. Playwright's offline mode ends with its tab: one that
+ * closes in the app is online again for a last moment, and can save what was typed. So it leaves the app first.
+ */
+export async function closeTabOffline(page: Page) {
+  const context = page.context();
+  await page.goto("about:blank");
+  await page.close();
+  await context.setOffline(false);
 }
 
 /** Puts the open note in the project with this name ("No project" takes it out): the chip under a page's title, or the sheet's list. */

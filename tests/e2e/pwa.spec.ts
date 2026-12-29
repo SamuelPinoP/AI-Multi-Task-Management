@@ -25,8 +25,9 @@ test("the manifest, icons and service worker load signed out", { tag: "@smoke" }
     icons: { src: string; sizes: string; purpose?: string }[];
   };
   expect(manifest).toMatchObject({ name: "AI Multi", display: "standalone", start_url: "/" });
-  // Chrome's install criteria: a 192px and a 512px icon. Android also wants a maskable one.
-  expect(manifest.icons.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(["192x192", "512x512"]));
+  // Chrome's install criteria: a 192px and a 512px icon. Android also wants a maskable one. Once
+  // it's installed, "Open in app" in Chrome's address bar shows the 16px or the 32px one (SamuelPinoP/Multi#889).
+  expect(manifest.icons.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(["16x16", "32x32", "192x192", "512x512"]));
   expect(manifest.icons.some((icon) => icon.purpose === "maskable")).toBe(true);
 
   // Also push notifications' icon, and the badge they show in Android's status bar (public/sw.js).

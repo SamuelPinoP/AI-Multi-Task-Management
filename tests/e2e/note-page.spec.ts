@@ -4,6 +4,7 @@ import {
   askToDeleteNote,
   clickToOpen,
   closeNote,
+  closeTabOffline,
   continueAsGuest,
   expectAccessible,
   hidePhoneKeyboard,
@@ -168,8 +169,7 @@ test.describe("on a phone", () => {
     await expect(status(page)).toHaveText("Not saved");
     // The page covers the app's own word that there's no connection, so it says so too.
     await expect(page.getByText("You're offline").filter({ visible: true })).toHaveCount(1);
-    await page.close();
-    await context.setOffline(false);
+    await closeTabOffline(page);
 
     // The browser starts again: the list has the note, and says what's the matter with it.
     const next = await context.newPage();
