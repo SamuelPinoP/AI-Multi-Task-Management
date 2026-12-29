@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -62,6 +63,24 @@ test("every manifest icon is a PNG of the size it declares", () => {
     assert.equal(pngSize(read(path.join("public", icon.src))), icon.sizes, icon.src);
   }
   assert.ok(icons.some((icon) => icon.purpose === "maskable"), "a maskable icon for Android");
+});
+
+/**
+ * The number in the addresses of the manifest's icons, and a fingerprint of their pictures.
+ * Never change one without the other.
+ */
+const MANIFEST_ICONS = "v3 3cf519783fa59ba3";
+
+test("when an icon of the manifest changes, all of them get the next number, or installed copies keep the old ones", async () => {
+  // Chrome on a computer keeps copies of an installed app's icons, and looks for new ones only
+  // when the address of the largest changes: "Open in app" went on showing a logo that had
+  // been replaced (SamuelPinoP/Multi#889).
+  const icons = manifest().icons ?? [];
+  const numbers = [...new Set(icons.map(({ src }) => src.match(/-(v\d+)\.png$/)?.[1]))];
+  assert.equal(numbers.length, 1, `one number for all of ${icons.map(({ src }) => src).join(", ")}`);
+  const pictures = createHash("sha256");
+  for (const { src } of icons) pictures.update((await pixels(read(path.join("public", src)))).data);
+  assert.equal(`${numbers[0]} ${pictures.digest("hex").slice(0, 16)}`, MANIFEST_ICONS);
 });
 
 /** The image public/sw.js gives push notifications as their "icon" or "badge". */
@@ -163,6 +182,15 @@ test("each tab size shows the five arrows apart, which the drawing scaled down d
   for (const { size, image } of faviconImages()) {
     await checkFitted(image, `the ${size} px tab icon`);
     assert.notEqual(shapes(await drawn(logo, size)), 5, `the drawing at ${size} px`);
+  }
+});
+
+test("Open in app, in Chrome's address bar, shows the tab's icon: the manifest has the tab's 16 and 32 px images", () => {
+  // Chrome draws that button from the 16 px icon, or from the 32 px one above 100% display
+  // scale. Without them it scales the 192 px icon down to a pale blur (SamuelPinoP/Multi#889).
+  for (const size of [16, 32]) {
+    const tab = faviconImages().find((each) => each.size === size);
+    assert.ok(tab?.image.equals(read(manifestIcon(`${size}x${size}`, "any"))), `the ${size} px icon is the tab's`);
   }
 });
 
