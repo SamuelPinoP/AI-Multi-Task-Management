@@ -234,6 +234,17 @@ export async function closeNote(page: Page) {
   await expect(openNote(page)).toHaveCount(0);
 }
 
+/**
+ * Closes a tab that's offline, and brings the connection back. Playwright's offline mode ends with its tab: one that
+ * closes in the app is online again for a last moment, and can save what was typed. So it leaves the app first.
+ */
+export async function closeTabOffline(page: Page) {
+  const context = page.context();
+  await page.goto("about:blank");
+  await page.close();
+  await context.setOffline(false);
+}
+
 /** Puts the open note in the project with this name ("No project" takes it out): the chip under a page's title, or the sheet's list. */
 export async function chooseNoteProject(page: Page, isMobile: boolean, name: string) {
   if (!isMobile) {

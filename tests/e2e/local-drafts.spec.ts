@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { accountMenuItem, closeNote, continueAsGuest, endSession, logIn, openAccountMenu, openNote, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
+import { accountMenuItem, closeNote, closeTabOffline, continueAsGuest, endSession, logIn, openAccountMenu, openNote, sessionUserId, signUpAndLogIn, uniqueName } from "./helpers";
 
 // #619: text typed and not yet saved or sent is kept in this browser, for its account, until the server has
 // it: after the session ended and the person logs in again, and after the tab closed or reloaded.
@@ -129,8 +129,7 @@ test("a note that couldn't be saved is back when it opens again after the tab cl
   await typeAtEnd(openNote(page).getByLabel("Note", { exact: true }), " Typed while offline.");
   await expect(openNote(page).getByRole("status")).toHaveText("Not saved");
 
-  await page.close();
-  await context.setOffline(false);
+  await closeTabOffline(page);
   const next = await context.newPage();
   await next.goto("/notes");
   // The card says so; opening the note brings the text back and saves it.
