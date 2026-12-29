@@ -9,9 +9,20 @@ import { currentSessionToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 /** An attachment as an `AttachmentView`. */
-export const VIEW = { id: true, name: true, type: true, size: true, checksum: true, previewType: true, user: { select: { id: true, name: true } } } as const;
+export const VIEW = {
+  id: true,
+  name: true,
+  type: true,
+  size: true,
+  checksum: true,
+  previewType: true,
+  createdAt: true,
+  recordingSeconds: true,
+  recordingWords: true,
+  user: { select: { id: true, name: true } },
+} as const;
 
-/** The attachments this person gets with an item, as `AttachmentView`s and in the order they were added, for any query that brings a note or a task. */
+/** The attachments this person gets with an item, as `AttachmentView`s and in the order they were added or recorded, for any query that brings a note or a task. */
 export function attachmentsFor(userId: string) {
   return {
     where: visibleAttachmentWhere(userId),

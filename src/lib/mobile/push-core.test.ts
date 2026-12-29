@@ -116,7 +116,7 @@ const NO_PHONE_PUSH: Record<string, string> = {
 };
 const SYNCED_WRITES = /\b(?:prisma|tx)\.(?:task|taskLabel|event|project|projectMember|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
 const SYNCED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|project)-writes|attachments\/(?:api|server|mailbox))";/m;
-const TELLS_PHONES = /\b(?:notifyLive|runFollowUps|attachedFile|deletedFile|checkedIn)\(/;
+const TELLS_PHONES = /\b(?:notifyLive|runFollowUps|attachedFile|deletedFile|changedRecording|checkedIn)\(/;
 
 test("every API route that changes what a phone syncs tells the people's phones (#689)", () => {
   const root = path.join(process.cwd(), "src/app/api");

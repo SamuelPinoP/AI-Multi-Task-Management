@@ -24,16 +24,33 @@ const NEW = {
   checksum: "a".repeat(64),
   preview: "UklGRg==",
 };
+/** A note's recording (#783), as the device that made it sends it. */
+const RECORDING = { ...NEW, name: "Recording.webm", preview: null, recordingSeconds: 36, recordingWords: "PENDING", createdAt: "2026-12-28T15:15:00.000Z" };
 
 test("a new attachment is read with the item it's on", () => {
-  assert.deepEqual(readNewAttachment(NEW), NEW);
+  assert.deepEqual(readNewAttachment(NEW), { ...NEW, recording: null });
   assert.deepEqual(readNewAttachment({ ...NEW, parent: { kind: "task", id: "cmtask1" }, name: "C:\\Files\\plan.pdf", preview: null }), {
     ...NEW,
     parent: { kind: "task", id: "cmtask1" },
     name: "plan.pdf",
     preview: null,
+    recording: null,
   });
   assert.equal(readNewAttachment({ ...NEW, type: "text/html" })?.name, "sunset.jpg", "the type comes from the name, not from what's said");
+  assert.deepEqual(readNewAttachment({ ...NEW, recordingSeconds: null, recordingWords: null, createdAt: RECORDING.createdAt }), { ...NEW, recording: null }, "only a recording says when it was made");
+});
+
+test("a note's recording is read with its length, the state of its words and when it was made (#783)", () => {
+  const { recordingSeconds: seconds, recordingWords: words, createdAt: madeAt, ...file } = RECORDING;
+  assert.deepEqual(readNewAttachment(RECORDING), { ...file, recording: { seconds, words, madeAt } });
+  for (const [why, body] of Object.entries({
+    "a length alone": { ...RECORDING, recordingWords: undefined },
+    "words alone": { ...RECORDING, recordingSeconds: null },
+    "a state nobody knows": { ...RECORDING, recordingWords: "LATER" },
+    "on a task": { ...RECORDING, parent: { kind: "task", id: "cmtask1" } },
+  })) {
+    assert.equal(readNewAttachment(body), null, why);
+  }
 });
 
 test("anything that isn't a new attachment is refused", () => {
@@ -91,6 +108,18 @@ test("a file that can't be attached says why, by name, with the project chat's t
   for (const name of ["page.html", "picture.svg", "setup.exe", "noextension"]) {
     assert.match(attachmentRefusal({ name, size: 10 }, 0) ?? "", /can't be attached\. Photos, videos, PDFs/, name);
   }
+});
+
+test("a recording can be what browsers and phones record, up to the size of a file that isn't a video (#783)", () => {
+  const { recording } = readNewAttachment(RECORDING)!;
+  for (const name of ["a.webm", "a.ogg", "a.m4a", "a.mp4"]) assert.equal(attachmentRefusal({ name, size: STANDARD_FILE_SIZE_LIMIT, recording }, 0), null, name);
+  const long = { name: "a.webm", size: 12 * 1024 * 1024 };
+  assert.match(attachmentRefusal({ ...long, recording }, 0) ?? "", /“a\.webm” is 12\.0 MB\. It can be up to 10 MB\./);
+  assert.equal(attachmentRefusal({ ...long, recording: null }, 0), null, "a video that long is fine");
+  assert.match(attachmentRefusal({ name: "a.mp3", size: 10, recording }, 0) ?? "", /“a\.mp3” can't be attached as a recording\. WebM, Ogg, M4A and MP4 files can\./);
+  assert.match(attachmentRefusal({ name: "a.webm", size: 0, recording }, 0) ?? "", /“a\.webm” is empty/);
+  assert.match(attachmentRefusal({ name: "a.webm", size: 10, recording }, ATTACHMENTS_PER_ITEM) ?? "", /room for 20 files here/);
+  assert.match(attachmentRefusal({ name: "a.m4a", size: 10 }, 0) ?? "", /can't be attached\. Photos, videos, PDFs/, "a sound that isn't a recording");
 });
 
 test("a device says what it keeps and what it did, each file once", () => {

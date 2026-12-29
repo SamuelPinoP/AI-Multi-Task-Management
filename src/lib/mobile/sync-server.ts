@@ -124,8 +124,19 @@ const NOTE_SELECT = {
   userId: true,
   projectId: true,
 } satisfies Prisma.NoteSelect;
-/** A task's or a note's files, for apps that know them (#748). */
-const ATTACHMENT_SELECT = { id: true, name: true, type: true, size: true, checksum: true, previewType: true, preview: true } satisfies Prisma.AttachmentSelect;
+/** A task's or a note's files, for apps that know them (#748), with what makes some of them recordings (#783). */
+const ATTACHMENT_SELECT = {
+  id: true,
+  name: true,
+  type: true,
+  size: true,
+  checksum: true,
+  previewType: true,
+  preview: true,
+  createdAt: true,
+  recordingSeconds: true,
+  recordingWords: true,
+} satisfies Prisma.AttachmentSelect;
 const EVENT_SELECT = {
   id: true,
   title: true,

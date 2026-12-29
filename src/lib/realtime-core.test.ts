@@ -88,7 +88,7 @@ const SHARED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|e
 /** The project chats' shared functions (src/lib/project-chat-writes.ts), which send the hint themselves. */
 const CHAT_WRITES = ["chatMessageAdded", "editChatMessage", "deleteChatMessage"];
 /** The handlers that the website and the Android app share for attached files (#748), which do too. */
-const FILE_HANDLERS = ["attachedFile", "deletedFile", "checkedIn"];
+const FILE_HANDLERS = ["attachedFile", "deletedFile", "changedRecording", "checkedIn"];
 /** How many calls that send a hint are in the source. */
 const hintCalls = (source: string, ...others: string[]) =>
   ["notifyLive", "runFollowUps", ...CHAT_WRITES, ...FILE_HANDLERS, ...others].reduce((count, name) => count + source.split(`${name}(`).length - 1, 0);

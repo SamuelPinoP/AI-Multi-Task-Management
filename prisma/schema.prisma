@@ -1147,6 +1147,16 @@ model Device {
   @@index([userId])
 }
 
+/// What became of the words in a note's recording (#783), which are the note's own text. It only moves on, in this order.
+enum RecordingWords {
+  /// They're not written yet.
+  PENDING
+  /// None were heard.
+  NONE_HEARD
+  /// They're in the note's text.
+  WRITTEN
+}
+
 /// A file on a note or a task (#743): what it is, and a small preview. The file itself is on the devices of everyone who
 /// can see the item, and only passes through the cloud (the README's "Attachments").
 /// Exactly one of `noteId` and `taskId` is set, which the database checks. src/lib/attachments/items.ts says what it takes to
@@ -1168,6 +1178,7 @@ model Attachment {
   /// A picture of a few KB, for a device that doesn't have the file yet: image/webp, image/jpeg or image/png.
   previewType String?
   preview     Bytes?
+  /// When it was added, or a recording made: an item's files show in this order.
   createdAt   DateTime  @default(now())
   /// When devices last got something new to do about it: it was added, it reached the cloud, or one asked for it.
   changedAt   DateTime  @default(now())
@@ -1175,6 +1186,11 @@ model Attachment {
   askedAt     DateTime?
   /// Who needs it: their own devices are asked before other people's.
   askedById   String?
+
+  /// How long a note's recording is, in seconds (#783). Any other file has neither this nor the next one, which the
+  /// database checks.
+  recordingSeconds Int?
+  recordingWords   RecordingWords?
 
   user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   note    Note?            @relation(fields: [noteId], references: [id], onDelete: Cascade)

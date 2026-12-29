@@ -6,15 +6,17 @@ import type { SyncAttachment } from "../../src/lib/mobile/sync-core";
 import { fixture } from "./attached-files";
 import { connectPhone, newAddress } from "./phone";
 
-// A phone whose Android app keeps the files on tasks and notes (#748): it sends what a version of the app that keeps them
-// does.
+// A phone whose Android app keeps the files on tasks and notes (#748), for mobile-files.spec.ts and recordings.spec.ts: it
+// sends what a version of the app that keeps them does.
 
 type Fields = Record<string, unknown> & { attachments?: SyncAttachment[] };
 export type Item = { kind: string; id: string; version: string | null; deletedAt: string | null; fields: Fields | null };
 export type Answer = { results: { status: string; version?: string }[]; items: Item[]; cursor: string; more: boolean; push: boolean; knows?: string[]; files?: string };
 export type Parent = { kind: "note" | "task"; id: string };
 
+/** What the version of the app that brought files says it knows, and one that knows a note's recordings too (#783). */
 export const KNOWS = ["subtasks", "assignees", "attachments"];
+export const KNOWS_RECORDINGS = [...KNOWS, "recordings"];
 /** How soon something shows on a page that's open, once the server knows of it. */
 export const SOON = { timeout: 10_000 };
 
@@ -32,7 +34,7 @@ export async function json<T = { id: string }>(response: APIResponse): Promise<T
  * A phone that keeps files, as the contract in #748 has it: it syncs, checks in when the sync's `files` isn't what its last
  * check-in answered, and then downloads, sends and deletes what it's told to, until there's nothing left to do.
  */
-export async function phoneWithFiles(page: Page, request: APIRequestContext, { scopes }: { scopes?: string[] } = {}) {
+export async function phoneWithFiles(page: Page, request: APIRequestContext, { scopes, knows = KNOWS }: { scopes?: string[]; knows?: string[] } = {}) {
   const phone = await connectPhone(page, request, scopes);
   const address = newAddress();
   const items = new Map<string, Item>();
@@ -48,7 +50,7 @@ export async function phoneWithFiles(page: Page, request: APIRequestContext, { s
   async function sync(changes: unknown[] = []) {
     const results: Answer["results"] = [];
     for (let left = changes, more = true; more; left = []) {
-      const answer: Answer = await json<Answer>(await call("POST", "sync", { account: phone.userId, cursor, knows: KNOWS, push: address, changes: left }));
+      const answer: Answer = await json<Answer>(await call("POST", "sync", { account: phone.userId, cursor, knows, push: address, changes: left }));
       results.push(...answer.results);
       for (const item of answer.items) items.set(`${item.kind}:${item.id}`, item);
       ({ cursor, more, files: told } = answer);
@@ -87,10 +89,10 @@ export async function phoneWithFiles(page: Page, request: APIRequestContext, { s
     }
   }
 
-  /** Attaches a file, and sends it if another device needs it. */
-  async function attach(parent: Parent, name: string, preview: string | null = null) {
+  /** Attaches a file, and sends it if another device needs it. `more` is what it says besides, as of a recording. */
+  async function attach(parent: Parent, name: string, preview: string | null = null, more: Record<string, unknown> = {}) {
     const [id, bytes] = [randomUUID(), bytesOf(name)];
-    const answer = await json<AttachAnswer>(await call("POST", "attachments", { id, parent, name, size: bytes.length, checksum: sha256(bytes), preview }));
+    const answer = await json<AttachAnswer>(await call("POST", "attachments", { id, parent, name, size: bytes.length, checksum: sha256(bytes), preview, ...more }));
     files.set(id, bytes);
     if (answer.send) await catchUp({ sent: [await send(answer.send)] });
     return id;

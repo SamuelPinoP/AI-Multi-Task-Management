@@ -8,7 +8,8 @@ import { bytesOf, json, KNOWS, phoneWithFiles, sha256, SOON, tinyFile, type Answ
 
 // Files on tasks and notes, on phones with the Android app (#748): the requests a version of the app that keeps them
 // sends, against the local server. The folder the app serves in place of the R2 bucket takes links signed for one file,
-// like the bucket, and the phone has no cookie, so the links it gets have to be enough.
+// like the bucket, and the phone has no cookie, so the links it gets have to be enough. A note's recordings are in
+// recordings.spec.ts.
 
 /** The smallest picture there is, as a phone's preview of a photo. */
 const PREVIEW = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

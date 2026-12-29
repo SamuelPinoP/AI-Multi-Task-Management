@@ -93,7 +93,8 @@ export default function PrivacyPage() {
           everyone who can see it, and on their phones if they connected AI Multi for Android, not on AI Multi&apos;s
           servers. To reach them it waits in cloud storage until each browser that is signed in and each of those phones
           has it, for 7 days at most. AI Multi keeps its name, type, size and SHA-256 fingerprint, a preview of a few
-          kilobytes, and which of those browsers and phones have it.
+          kilobytes, and which of those browsers and phones have it. A recording on a note is one of these files: for it,
+          AI Multi also keeps how long it is, when it was made, and whether its words are written.
         </p>
         <p>
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
