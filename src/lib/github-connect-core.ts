@@ -27,7 +27,7 @@ export function readGithubChoices(value: unknown): GithubRepositoryChoice[] {
   });
 }
 
-/** A name without what repositories and projects write differently: "All Floors" and "all-floors" are one. */
+/** A name without what repositories and projects write differently: "Garden Plans" and "garden-plans" are one. */
 const plainName = (name = "") => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /**
