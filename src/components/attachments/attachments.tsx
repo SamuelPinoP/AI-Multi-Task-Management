@@ -10,20 +10,18 @@ import { Download, MonitorX, MoreHorizontal, Paperclip, Trash2 } from "lucide-re
 import { type RefObject, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AttachmentGallery, type GalleryItem } from "@/components/attachments/attachment-gallery";
+import { AWAY_TEXT, sayWhyNot } from "@/components/attachments/file-problems";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { logInAgainAction, SESSION_ENDED_CHANGE } from "@/components/session-ended-text";
 import { uiButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HelpTip } from "@/components/ui/help-tip";
 import { toast } from "@/components/ui/toaster";
-import { attachFile, type AwayReason, deleteAttachment, getFile, removeFromDevice, RequestProblem, useFiles } from "@/lib/attachments/client";
+import { attachFile, deleteAttachment, getFile, removeFromDevice, useFiles } from "@/lib/attachments/client";
 import { attachmentPreviewUrl, attachmentRefusal, type AttachmentParent, type AttachmentView } from "@/lib/attachments/core";
 import { attachmentKind, isMediaKind, opensInTab, shownType } from "@/lib/attachments/display";
 import { useDroppedFiles, usePastedFiles } from "@/lib/attachments/incoming-files";
-import { fileProblem, problemText } from "@/lib/attachments/problems";
 import { cn } from "@/lib/cn";
 import { ACCEPTED_FILE_TYPES } from "@/lib/project-chat-attachment-validation";
-import { openGuestSignupFor } from "@/lib/workspace-events";
 
 /** A file being attached. A photo or video shows from the file that was picked until it's kept here. */
 type Adding = { id: string; file: File; src: string | null };
@@ -31,20 +29,10 @@ type Adding = { id: string; file: File; src: string | null };
 /** Opens the device's own picker, to choose files to attach. */
 export type AttachmentPicker = { open: () => void };
 
-/** What's said on a file that isn't on this device. Tapping it asks for it again, whatever it says. */
-const AWAY_TEXT: Record<AwayReason | "removed", string> = {
-  waiting: "Waiting for a device that has this file",
-  gone: "This file is gone: no device has it any more",
-  wifi: "Downloads on Wi-Fi. Tap to get it now",
-  full: "No room in this browser. Tap to try again",
-  unreached: "Couldn't reach AI Multi. Tap to try again",
-  unsupported: "This browser can't keep files. Update it, or use another",
-  removed: "Removed from this device. Tap to get it again",
-};
-
 export function Attachments({
   parent,
   attachments,
+  elsewhere = 0,
   canAdd,
   heading: Heading = "h2",
   onChange,
@@ -54,6 +42,8 @@ export function Attachments({
   parent: AttachmentParent;
   /** As the server has them. What's added or deleted here shows at once, before they come again. */
   attachments: readonly AttachmentView[];
+  /** How many more files it has that show in another place, such as a note's recordings (#784): there's room for so many in all. */
+  elsewhere?: number;
   /** Whether this person may change what they're attached to: whoever may can also delete its files. */
   canAdd: boolean;
   heading?: "h2" | "h3";
@@ -88,22 +78,11 @@ export function Attachments({
   const still = added.filter(({ id }) => !files.held || files.held.has(id) || files.removed.has(id));
   if (still.length < added.length) setAdded(still);
 
-  function sayWhyNot(error: unknown, name: string) {
-    if (error instanceof RequestProblem) {
-      if (error.status === 401) toast.error(SESSION_ENDED_CHANGE, { action: logInAgainAction });
-      else if (!openGuestSignupFor(error.answer)) toast.error(error.message);
-      return;
-    }
-    const { reason } = fileProblem(error);
-    if (reason === "unknown") console.error("An attached file's change failed:", error);
-    toast.error(problemText(reason, name));
-  }
-
   async function add(picked: readonly File[]) {
     const refusals: string[] = [];
     const next: Adding[] = [];
     for (const file of picked) {
-      const refusal = attachmentRefusal(file, shown.length + adding.length + next.length);
+      const refusal = attachmentRefusal(file, elsewhere + shown.length + adding.length + next.length);
       if (refusal) refusals.push(refusal);
       else next.push({ id: crypto.randomUUID(), file, src: isMediaKind(attachmentKind(file.type, file.name)) ? URL.createObjectURL(file) : null });
     }

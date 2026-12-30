@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type { AttachmentView } from "../../src/lib/attachments/core";
-import { attachments, file, kept, listen } from "./attached-files";
-import { addEditor, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
+import { attachments, kept, listen } from "./attached-files";
+import { addEditor, openNote, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
 import { messagesFor } from "./phone";
 import { bytesOf, json, KNOWS_RECORDINGS, phoneWithFiles, sha256, SOON, tinyFile, type Parent } from "./phone-with-files";
 
-// Recordings on notes (#783): a file on a note that says how long it is and what became of its words. The app and the
-// website will record them (SamuelPinoP/Multi#907, #784); here a phone of the tests' own attaches one, as the app will.
+// Recordings on notes (#783): a file on a note that says how long it is and what became of its words. The website records
+// them in voice-notes.spec.ts (#784); here a phone of the tests' own attaches one, as the app will (SamuelPinoP/Multi#907).
 
 /** A second of sound, as Chromium's own recorder wrote it. */
 const SOUND = "sample-recording.webm";
@@ -21,6 +21,9 @@ async function noteFrom(phone: Awaited<ReturnType<typeof phoneWithFiles>>, title
   expect(await phone.sync([{ ...note, version: null, deletedAt: null, fields: { title, content } }])).toMatchObject([{ status: "saved" }]);
   return note;
 }
+
+/** The button of a recording's player on the open note. It works once this browser has the sound. */
+const play = (page: Page) => openNote(page).getByRole("button", { name: "Play the recording" });
 
 /** The files on a note, as the website's own list of notes has them. */
 async function onWebsite(page: Page, { id }: Parent) {
@@ -41,11 +44,11 @@ test("a recording made on a phone plays on a teammate's page, and what became of
     await listen(page, `/notes?openNote=${note.id}`);
 
     const id = await phone.attach(note, SOUND, null, recording(MIDDAY));
-    await expect(file(page, "Open", SOUND)).toBeEnabled(SOON);
+    await expect(play(page)).toBeEnabled(SOON);
     expect(await kept(page)).toEqual({ [id]: bytesOf(SOUND).length });
-    await expect(attachments(page).getByText(/^WEBM audio · /)).toBeVisible();
-    await file(page, "Open", SOUND).click();
-    const sound = page.getByRole("dialog").locator("audio");
+    await expect(attachments(page).getByRole("button", { name: SOUND }), "its player is its place, not the note's other files").toHaveCount(0);
+    await play(page).click();
+    const sound = openNote(page).locator("audio");
     await expect.poll(() => sound.evaluate((audio: HTMLAudioElement) => audio.currentTime), "it plays").toBeGreaterThan(0);
 
     // The website and the app both say all of it: how long, which words, and when it was made rather than attached.
@@ -129,7 +132,7 @@ test("deleting a recording leaves the note's text, and one goes with its note an
   const recorded = () => queryDatabase(`SELECT id FROM "Attachment" WHERE "userId" = $1 AND "recordingWords" IS NOT NULL ORDER BY "createdAt"`, [phone.userId]).then(({ rows }) => rows.map(({ id }) => id));
 
   const deleted = await phone.attach(note, SOUND, null, recording(MIDDAY, "WRITTEN"));
-  await expect(file(page, "Open", SOUND)).toBeEnabled(SOON);
+  await expect(play(page)).toBeEnabled(SOON);
   await json(await page.request.delete(`/api/attachments/${deleted}`));
   expect(await onWebsite(page, note)).toMatchObject({ content: "Milk and bread", attachments: [] });
   await phone.catchUp();

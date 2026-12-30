@@ -13,6 +13,9 @@
   }
 }
 
+/* A phone on its side, or a window as low: what's under each other on a page goes side by side (#784). */
+@custom-variant low-page (@media (orientation: landscape) and (height < 30rem));
+
 /*
  * Design tokens (DES-04). One teal accent, a green-tinted neutral scale and
  * semantic colors for priority and status. Components use the semantic names

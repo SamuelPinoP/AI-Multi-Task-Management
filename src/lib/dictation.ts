@@ -11,10 +11,18 @@ export function isInstalledApp() {
   return window.matchMedia("(display-mode: standalone)").matches;
 }
 
-/** The browser's recognizer, which Safari and Chrome before version 139 have under a prefixed name. Null without one. */
-export function createRecognizer(): Recognizer | null {
+/** The browser's recognizer, which Safari and Chrome before version 139 have under a prefixed name. */
+function recognition() {
   const { SpeechRecognition, webkitSpeechRecognition } = window as SpeechWindow;
-  const Recognition = SpeechRecognition ?? webkitSpeechRecognition;
+  return SpeechRecognition ?? webkitSpeechRecognition;
+}
+
+/** Whether this browser turns speech into text. */
+export const hasRecognizer = () => Boolean(recognition());
+
+/** Null in a browser without one. */
+export function createRecognizer(): Recognizer | null {
+  const Recognition = recognition();
   if (!Recognition) return null;
   const recognizer = new Recognition();
   // Otherwise Chrome on a computer takes half a second of silence for the end, which cuts people off
@@ -24,18 +32,40 @@ export function createRecognizer(): Recognizer | null {
   return recognizer;
 }
 
-/** How often the panel's bars follow the sound. They ease from one height to the next. */
+/** How often the bars of a sound wave follow the sound. They ease from one height to the next. */
 const LEVEL_MS = 60;
 
+/** Tells `onLevel` how loud the sound of a microphone is, from 0 to 1, until what it returns is called. The sound stays in the page. */
+export function soundLevel(sound: MediaStream, onLevel: (level: number) => void) {
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  context.createMediaStreamSource(sound).connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  const timer = window.setInterval(() => {
+    analyser.getFloatTimeDomainData(samples);
+    onLevel(loudness(samples));
+  }, LEVEL_MS);
+  return () => {
+    window.clearInterval(timer);
+    void context.close();
+  };
+}
+
 /**
- * Tells `onLevel` how loud the person speaks, from 0 to 1, until it's stopped. The sound stays in
- * the page. Only Chrome and Edge on a computer let the page hear the microphone beside the
- * recognizer: on a phone the second one to listen cuts the first one off, and elsewhere the browser
- * would ask for the microphone twice. There `onLevel` gets nothing, and the panel moves with the words.
+ * Whether the page can hear the microphone while the recognizer listens. Only Chrome and Edge on a computer let it: on a
+ * phone the second one to listen cuts the first one off, and elsewhere the browser would ask for the microphone twice.
+ */
+export function hearsBesideRecognizer() {
+  const { userAgentData } = navigator as Navigator & { userAgentData?: { mobile: boolean } };
+  return Boolean(userAgentData && !userAgentData.mobile && !isTouchScreen());
+}
+
+/**
+ * Tells `onLevel` how loud the person speaks, from 0 to 1, until it's stopped. Where the page can't hear them
+ * (`hearsBesideRecognizer`), `onLevel` gets nothing, and the panel moves with the words.
  */
 export function followLevel(onLevel: (level: number) => void) {
-  const { userAgentData } = navigator as Navigator & { userAgentData?: { mobile: boolean } };
-  if (!userAgentData || userAgentData.mobile || isTouchScreen()) return () => {};
+  if (!hearsBesideRecognizer()) return () => {};
 
   let stopped = false;
   let letGo = () => {};
@@ -44,18 +74,10 @@ export function followLevel(onLevel: (level: number) => void) {
       // The recognizer has it by now, so this never asks the person again.
       if ((await navigator.permissions.query({ name: "microphone" })).state !== "granted") return;
       const sound = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const context = new AudioContext();
-      const analyser = context.createAnalyser();
-      context.createMediaStreamSource(sound).connect(analyser);
-      const samples = new Float32Array(analyser.fftSize);
-      const timer = window.setInterval(() => {
-        analyser.getFloatTimeDomainData(samples);
-        onLevel(loudness(samples));
-      }, LEVEL_MS);
+      const stopLevel = soundLevel(sound, onLevel);
       letGo = () => {
-        window.clearInterval(timer);
+        stopLevel();
         sound.getTracks().forEach((track) => track.stop());
-        void context.close();
       };
       if (stopped) letGo();
     } catch {

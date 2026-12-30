@@ -21,16 +21,19 @@ import { readDraft, readDrafts } from "@/lib/local-drafts";
 import { keptNote, noteBox } from "@/lib/local-drafts-core";
 import { newNotePath, noteInAddress, openNotePath, titleFromFile, withNewerNotes } from "@/lib/note-page";
 import { fieldsOf, isBlank, sameFields } from "@/lib/note-saver";
+import { useHeldNotes } from "@/lib/open-notes";
 import { useHydrated } from "@/lib/use-hydrated";
 import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { useWideScreen } from "@/lib/use-wide-screen";
+import { isRecording, recordingsOf } from "@/lib/voice-notes/core";
+import { useRecordingsHere } from "@/lib/voice-notes/recordings-here";
 import { openGuestSignup } from "@/lib/workspace-events";
 import { moveNoteToTrash, nameNote } from "./note-actions";
 import { NoteCard, type ListedNote } from "./note-card";
 import { NoteMissing } from "./note-missing";
 import { OpenNote, type OpenNoteHost } from "./open-note";
 import { useNoteAddress } from "./use-note-address";
-import { useClosingNotes, type Note, type NoteProject } from "./use-note-editor";
+import type { Note, NoteProject } from "./use-note-editor";
 
 const controlClass =
   "min-w-0 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
@@ -92,32 +95,44 @@ export function NotesPage(brought: {
     };
   }, [hydrated, lookedFor, setNotes, unknown]);
 
-  const closing = useClosingNotes();
+  const held = useHeldNotes();
+  const recordedHere = useRecordingsHere();
   const listed = useMemo((): ListedNote[] => {
     if (!hydrated) return [];
     const known = new Set(notes.map(({ id }) => id));
     const projectOf = (id: string) => projects.find((project) => project.id === id) ?? null;
+    const filesOf = (id: string, attachments: Note["attachments"] = []) => {
+      const here = recordedHere.filter(({ noteId }) => noteId === id);
+      return {
+        recordings: recordingsOf(attachments, here.map(({ attachment }) => attachment)),
+        isWriting: here.some(({ words }) => words === "coming"),
+        files: attachments.filter((attachment) => !isRecording(attachment)).length,
+      };
+    };
     // New notes that the server doesn't have: one that was just closed, or that couldn't be saved.
     const onlyHere = readDrafts(noteBox(""), keptNote).flatMap(({ name: id, value }) => {
       if (!value.isNew || known.has(id)) return [];
-      const saving = closing.some((saver) => saver.id === id);
-      return [{ id, title: value.title, content: value.content, project: projectOf(value.projectId), updatedAt: null, saving, unsaved: !saving && id !== open?.id }];
+      const saving = held.some((saver) => saver.id === id && saver.getView().status !== "failed");
+      return [{ id, title: value.title, content: value.content, project: projectOf(value.projectId), updatedAt: null, ...filesOf(id), saving, unsaved: !saving && id !== open?.id }];
     });
     return [
       ...onlyHere,
       ...notes.map((note) => {
-        const saver = closing.find((other) => other.id === note.id);
-        const kept = saver || note.id === open?.id ? null : readDraft(noteBox(note.id), keptNote);
-        const fields = saver ? saver.getView().fields : null;
+        // Until it's saved, what's written there is newer than the page's copy.
+        const writing = held.find((saver) => saver.id === note.id)?.getView();
+        const saving = writing?.status === "saving";
+        const fields = writing && writing.status !== "saved" ? writing.fields : null;
+        const kept = saving || note.id === open?.id ? null : readDraft(noteBox(note.id), keptNote);
         return {
           ...note,
           ...(fields && !isBlank(fields) ? { title: fields.title, content: fields.content, project: projectOf(fields.projectId) } : {}),
-          saving: Boolean(saver),
+          ...filesOf(note.id, note.attachments),
+          saving,
           unsaved: Boolean(kept && !sameFields(kept, fieldsOf(note))),
         };
       }),
     ].filter(({ id }) => !trashed.includes(id));
-  }, [closing, hydrated, notes, open?.id, projects, trashed]);
+  }, [held, hydrated, notes, open?.id, projects, recordedHere, trashed]);
 
   const query = searchQuery.trim().toLowerCase();
   const visibleNotes = listed.filter(
@@ -158,8 +173,9 @@ export function NotesPage(brought: {
   async function onEmptied(id: string) {
     const note = notes.find((item) => item.id === id);
     if (!note) return;
-    if (note.attachments?.length) {
-      const named = await nameNote(id, titleFromFile(note.attachments[0]));
+    const files = [...recordingsOf([], recordedHere.filter(({ noteId }) => noteId === id).map(({ attachment }) => attachment)), ...(note.attachments ?? [])];
+    if (files.length) {
+      const named = await nameNote(id, titleFromFile(files.find(isRecording) ?? files[0]));
       if (named) setNotes((current) => current.map((item) => (item.id === id ? { ...named, attachments: item.attachments } : item)));
       return;
     }

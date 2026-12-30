@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
   dictationMessage,
+  heardIn,
   LAST_WORDS_MS,
   listen,
   loudness,
@@ -59,6 +60,9 @@ test("the words go in one line, with a capital, whatever pieces they came in", (
   assert.equal(wordsOf([result("istanbul'a git")], "tr-TR"), "İstanbul'a git");
   assert.equal(wordsOf([result("  ")], "en-US"), "");
   assert.equal(wordsOf([], "en-US"), "");
+  // A voice note (#784) puts them together itself, so there they stay as they were heard.
+  assert.equal(heardIn([result("paint the fence", true), result(" on\nSaturday ")]), "paint the fence on Saturday");
+  assert.equal(heardIn([result("paint the fence", true), result(" on saturday")], true), "paint the fence");
 });
 
 test("the whole words that were there before are the settled ones", () => {

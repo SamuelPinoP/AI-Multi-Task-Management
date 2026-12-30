@@ -12,6 +12,7 @@ import { attachmentKind, shownType } from "@/lib/attachments/display";
 import { checkInDueIn, forgetLastCheckIn, lastCheckIn, saveLastCheckIn } from "@/lib/attachments/last-check-in";
 import { makePreview } from "@/lib/attachments/preview";
 import { FileProblem, fileProblem } from "@/lib/attachments/problems";
+import { type NewRecording, recordingType } from "@/lib/attachments/recordings";
 import { getPageUserId } from "@/lib/page-user";
 import { STANDARD_FILE_SIZE_LIMIT } from "@/lib/project-chat-attachment-validation";
 import { sendWithProgress } from "@/lib/send-with-progress";
@@ -580,15 +581,18 @@ export async function getFile(id: string): Promise<boolean> {
   }
 }
 
-/** Keeps a file in this browser, attaches it to a note or a task as `id`, and sends it to the others. Every way of adding a file ends here. */
-export async function attachFile(id: string, parent: AttachmentParent, file: File): Promise<AttachAnswer> {
+/**
+ * Keeps a file in this browser, attaches it to a note or a task as `id`, and sends it to the others. Every way of adding a
+ * file ends here. With `recording`, it's one of a note's recordings (#784).
+ */
+export async function attachFile(id: string, parent: AttachmentParent, file: File, recording: NewRecording | null = null): Promise<AttachAnswer> {
   if (!canKeepFiles()) throw new FileProblem("unsupported");
   start();
   const bytes = await file.arrayBuffer().catch(() => {
     throw new FileProblem("unreadable");
   });
   // A copy of its own, since the one on the disk can change.
-  const kept = new Blob([bytes], { type: shownType("", file.name) });
+  const kept = new Blob([bytes], { type: (recording && recordingType(file.name)) ?? shownType("", file.name) });
   const [checksum, preview] = await Promise.all([fileChecksum(bytes), makePreview(kept, attachmentKind(kept.type, file.name))]);
   // Asks the browser not to clear this site's files by itself when the disk fills up.
   void navigator.storage?.persist?.();
@@ -597,7 +601,10 @@ export async function attachFile(id: string, parent: AttachmentParent, file: Fil
     const answer = await oneTabAtATime(async () => {
       // Kept first: a page that closes now leaves a file no attachment has, which the next check-in deletes.
       await keepFile(id, kept);
-      return ask<AttachAnswer>("POST", "/api/attachments", { id, parent, name: cleanAttachmentName(file.name), size: kept.size, checksum, preview });
+      return ask<AttachAnswer>("POST", "/api/attachments", {
+        ...{ id, parent, name: cleanAttachmentName(file.name), size: kept.size, checksum, preview },
+        ...(recording ? { recordingSeconds: recording.seconds, recordingWords: recording.words, createdAt: recording.madeAt } : {}),
+      });
     });
     attachedHere.add(id);
     await changed();

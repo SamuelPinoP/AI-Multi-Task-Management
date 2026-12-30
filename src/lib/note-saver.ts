@@ -92,6 +92,8 @@ export class NoteSaver<Note extends SavedNote = SavedNote> {
   readonly id: string;
   private readonly io: NoteIo<Note>;
   private host: NoteHost<Note> | null = null;
+  /** The last save, while no page has heard of it: a voice note (#784) is saved before its note opens. */
+  private unheard: { note: Note; made: boolean } | null = null;
   private view: NoteView;
   private readonly listeners = new Set<() => void>();
   /** When the server last changed the note, as far as this page knows. */
@@ -143,6 +145,10 @@ export class NoteSaver<Note extends SavedNote = SavedNote> {
 
   attach(host: NoteHost<Note>) {
     this.host = host;
+    if (!this.unheard) return;
+    const { note, made } = this.unheard;
+    this.unheard = null;
+    host.onSaved(note, this.view.fields, made);
   }
 
   /** The note is on screen. The first time, `kept` is what this browser kept of it, if anything (#619), which goes back in and is saved. */
@@ -320,6 +326,8 @@ export class NoteSaver<Note extends SavedNote = SavedNote> {
     this.updatedAt = note.updatedAt;
     this.show({ stored: true, saved: sent });
     this.io.keep(this.id, true, this.toSend() ? this.view.fields : null);
-    if (!this.gone) this.host?.onSaved(note, this.view.fields, made);
+    if (this.gone) return;
+    if (this.host) this.host.onSaved(note, this.view.fields, made);
+    else this.unheard = { note, made: made || Boolean(this.unheard?.made) };
   }
 }

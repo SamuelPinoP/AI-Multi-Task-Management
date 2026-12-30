@@ -11,16 +11,18 @@ export type LastCheckIn = {
   forWifi: boolean;
   /** How many files are here. */
   files: number;
+  /** How many recordings made here (#784) AI Multi doesn't have yet. */
+  recordings: number;
 };
 
-const NEVER: LastCheckIn = { version: "", againAt: 0, forWifi: false, files: 0 };
+const NEVER: LastCheckIn = { version: "", againAt: 0, forWifi: false, files: 0, recordings: 0 };
 
 /** The record as it was saved, or an empty one for anything else: storage can hold what an older version wrote. */
 export function readLastCheckIn(raw: string | null): LastCheckIn {
   try {
-    const { version, againAt, forWifi, files } = JSON.parse(raw ?? "null") as Record<string, unknown>;
+    const { version, againAt, forWifi, files, recordings } = JSON.parse(raw ?? "null") as Record<string, unknown>;
     if (typeof version !== "string" || typeof againAt !== "number" || typeof files !== "number") return NEVER;
-    return { version, againAt, forWifi: forWifi === true, files };
+    return { version, againAt, forWifi: forWifi === true, files, recordings: typeof recordings === "number" ? recordings : 0 };
   } catch {
     return NEVER;
   }

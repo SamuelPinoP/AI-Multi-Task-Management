@@ -59,14 +59,19 @@ export const SILENCE_MS = 10_000;
 /** After Stop, how long the recognizer has to settle the last words. Some versions of Safari on an iPhone never do. */
 export const LAST_WORDS_MS = 2_000;
 
-/** The results as they go into the message box: in one line, starting with a capital. */
-export function wordsOf(results: ArrayLike<RecognizerResult>, lang: string, onlyFinal = false) {
-  const words = Array.from(results)
+/** The words in the results, in one line, as the recognizer wrote them. */
+export function heardIn(results: ArrayLike<RecognizerResult>, onlyFinal = false) {
+  return Array.from(results)
     .filter((result) => result.isFinal || !onlyFinal)
     .map((result) => result[0]?.transcript ?? "")
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** The results as they go into the message box: in one line, starting with a capital. */
+export function wordsOf(results: ArrayLike<RecognizerResult>, lang: string, onlyFinal = false) {
+  const words = heardIn(results, onlyFinal);
   const [first = ""] = words;
   return first.toLocaleUpperCase(lang) + words.slice(first.length);
 }
