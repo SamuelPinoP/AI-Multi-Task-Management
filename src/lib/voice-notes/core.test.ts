@@ -23,8 +23,8 @@ import {
 test("the sound and its words where the browser can do both at once, and a choice where it can't", () => {
   const ways = (records: boolean, writes: boolean, atOnce: boolean) => waysToRecord({ records, writes, atOnce });
   assert.deepEqual(ways(true, true, true), ["both"], "Chrome and Edge on a computer");
-  assert.deepEqual(ways(true, true, false), ["sound", "words"], "phones, and Safari");
-  assert.deepEqual(ways(true, false, false), ["sound"], "Firefox");
+  assert.deepEqual(ways(true, true, false), ["sound", "words"], "phones, Safari, and Firefox on a computer");
+  assert.deepEqual(ways(true, false, false), ["sound"], "Firefox on Android");
   assert.deepEqual(ways(false, true, false), ["words"]);
   assert.deepEqual(ways(false, false, false), []);
 });

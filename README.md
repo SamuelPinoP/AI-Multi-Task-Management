@@ -688,8 +688,8 @@ offers:
 | Browser | A voice note has |
 | --- | --- |
 | Chrome and Edge on a computer | The sound and its words |
-| Safari, and the browsers of phones and tablets | The sound or the words. The page asks before it records, and remembers the answer |
-| A browser without speech recognition, such as Firefox | The sound |
+| Safari, Firefox on a computer, and the browsers of phones and tablets | The sound or the words. The page asks before it records, and remembers the answer |
+| A browser without speech recognition, such as Firefox on Android or before version 160 | The sound |
 
 When speech recognition stops, for example because it needs a connection, the
 recording goes on and the note says that its words couldn't be written.
