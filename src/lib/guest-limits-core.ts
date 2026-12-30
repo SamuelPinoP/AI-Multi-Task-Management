@@ -14,7 +14,7 @@ export type GuestLimitKind = keyof typeof GUEST_LIMITS;
 export type GuestUsage = Record<GuestLimitKind, number>;
 
 /** Why the sign-up pop-up opened: a limit, something only accounts can do, or the guest's own choice. */
-export type GuestSignupReason = GuestLimitKind | "ai" | "ai-apps" | "mobile-app" | "people" | "messages" | "calendar-feed" | "notifications" | "github" | "files" | "signup";
+export type GuestSignupReason = GuestLimitKind | "ai" | "ai-apps" | "mobile-app" | "people" | "messages" | "calendar-feed" | "notifications" | "github" | "files" | "voice-notes" | "signup";
 
 /** The API's answer, with status 403, when a guest asks for more than their workspace holds. */
 export const GUEST_LIMIT_CODE = "GUEST_LIMIT";
@@ -58,6 +58,8 @@ const ACCOUNT_ONLY: Record<Exclude<GuestSignupReason, GuestLimitKind | "signup">
   github: { title: "Connecting GitHub needs a free account", error: "Create an account to connect GitHub." },
   // They go to every device of an account, and a guest has one browser (#743).
   files: { title: "Attaching files needs a free account", error: "Create an account to attach files." },
+  // Their sound is a file on the note (#784).
+  "voice-notes": { title: "Voice notes need a free account", error: "Create an account to record voice notes." },
 };
 
 export function isGuestLimitKind(value: unknown): value is GuestLimitKind {

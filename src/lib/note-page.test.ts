@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { editedWords, eventDayWords, heardFrom, newNotePath, noteInAddress, notePath, openNotePath, titleFromFile, wentTo, withNewerNotes, wordsIn } from "./note-page";
+import { editedWords, eventDayWords, heardFrom, listedAs, newNotePath, noteInAddress, notePath, openNotePath, titleFromFile, wentTo, withNewerNotes, wordsIn } from "./note-page";
 
 test("a note's addresses", () => {
   assert.equal(notePath("cm1"), "/notes/cm1");
@@ -109,7 +109,17 @@ test("the day of a note's event", () => {
   assert.equal(words("2026-12-26T10:00:00.000Z"), "Dec 26");
 });
 
+test("the list calls a note by its title, its first line or what it is, and shows the text under that", () => {
+  assert.deepEqual(listedAs({ title: " Trip ", content: "Ask Leo.\nPack." }, false), { name: "Trip", text: "Ask Leo.\nPack." });
+  assert.deepEqual(listedAs({ title: " ", content: "\n Ask Leo. \n\nPack.\nGo." }, true), { name: "Ask Leo.", text: "Pack.\nGo." });
+  assert.deepEqual(listedAs({ title: "", content: "Ask Leo." }, false), { name: "Ask Leo.", text: "" });
+  assert.deepEqual(listedAs({ title: "", content: null }, true), { name: "Voice note", text: "" });
+  assert.deepEqual(listedAs({ title: "", content: "  " }, false), { name: "Untitled note", text: "" });
+});
+
 test("a note with only files is named after the first one", () => {
+  assert.equal(titleFromFile({ name: "Recording 2.webm", type: "audio/webm", recordingSeconds: 36 }), "Voice note");
+  assert.equal(titleFromFile({ name: "Interview.mp3", type: "audio/mpeg", recordingSeconds: null }), "Interview");
   assert.equal(titleFromFile({ name: "IMG_2041.HEIC", type: "image/heic" }), "Photo");
   assert.equal(titleFromFile({ name: "clip.mov", type: "" }), "Video");
   assert.equal(titleFromFile({ name: "Tickets Lisbon.pdf", type: "application/pdf" }), "Tickets Lisbon");

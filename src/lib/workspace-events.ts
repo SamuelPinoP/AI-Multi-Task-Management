@@ -75,3 +75,37 @@ export async function openGuestSignupForResponse(response: Response) {
 export function notifyWorkspaceChanged() {
   window.dispatchEvent(new Event(WORKSPACE_CHANGED_EVENT));
 }
+
+/** A voice note to make (#784). */
+export type NewVoiceNote = {
+  /** The open note it's for, with the recordings that note has. Null makes a new note. */
+  note: { id: string; recordings: readonly { name: string }[] } | null;
+  /** What was said already, in the AI's listening panel. */
+  words: string;
+  /**
+   * The recording page closed, and no other note opened: whoever opened it takes the keyboard back. `byKeyboard`: its button
+   * was pressed with a key.
+   */
+  onClosed: (byKeyboard: boolean) => void;
+};
+
+/** Asks the shell to open the recording page: `detail` is a NewVoiceNote. */
+export const OPEN_VOICE_NOTE_EVENT = "workspace:open-voice-note";
+
+export function openVoiceNote(voiceNote: NewVoiceNote) {
+  window.dispatchEvent(new CustomEvent<NewVoiceNote>(OPEN_VOICE_NOTE_EVENT, { detail: voiceNote }));
+}
+
+/** Asks the AI's chat to close where it covers the page, on phones and tablets: something opens under it. */
+export const UNCOVER_PAGE_EVENT = "workspace:uncover-page";
+
+export function uncoverPage() {
+  window.dispatchEvent(new Event(UNCOVER_PAGE_EVENT));
+}
+
+/** Asks the shell to draw the page on the screen again: something it shows was sent to AI Multi, and the page doesn't know. */
+export const REFRESH_PAGE_EVENT = "workspace:refresh-page";
+
+export function refreshPage() {
+  window.dispatchEvent(new Event(REFRESH_PAGE_EVENT));
+}

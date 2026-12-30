@@ -34,14 +34,30 @@ export function useFilesOnEveryPage(counts: { files: string } | null) {
   }, [counts]);
 }
 
+const loadKeptRecordings = () => import("@/lib/voice-notes/kept-recordings");
+
+/** Mounted by the app shell too: sends the recordings (#784) that an earlier page, or a lost connection, left in this browser. */
+export function useRecordingsOnEveryPage() {
+  useEffect(() => {
+    const send = () => {
+      if (lastCheckIn().recordings > 0) void import("@/lib/voice-notes/recordings-here").then(({ sendRecordings }) => sendRecordings());
+    };
+    send();
+    window.addEventListener("online", send);
+    return () => window.removeEventListener("online", send);
+  }, []);
+}
+
+const nothingHere = () => lastCheckIn().files === 0 && lastCheckIn().recordings === 0;
+
 /**
  * What to ask before logging out, or null when nothing would be lost: logging out takes the account's files out of this
  * browser, and some may be nowhere else yet.
  */
 export async function lostOnLogOut(): Promise<string | null> {
-  if (lastCheckIn().files === 0) return null;
-  const onlyHere = load()
-    .then(({ filesOnlyHere }) => filesOnlyHere())
+  if (nothingHere()) return null;
+  const onlyHere = Promise.all([load().then(({ filesOnlyHere }) => filesOnlyHere()), loadKeptRecordings().then(({ keptRecordings }) => keptRecordings())])
+    .then((files) => files.flat())
     .catch(() => null);
   return lostOnLogOutText(await Promise.race([onlyHere, after(LOG_OUT_WAITS_MS, null)]));
 }
@@ -58,9 +74,7 @@ export function lostOnLogOutText(onlyHere: readonly { name: string }[] | null) {
 
 /** Takes the account's files out of this browser, before its session ends. */
 export async function dropAccountFiles() {
-  if (lastCheckIn().files === 0) return;
-  const dropped = load()
-    .then(({ removeAllFromDevice }) => removeAllFromDevice())
-    .catch(() => undefined);
+  if (nothingHere()) return;
+  const dropped = Promise.allSettled([load().then(({ removeAllFromDevice }) => removeAllFromDevice()), loadKeptRecordings().then(({ deleteKeptRecordings }) => deleteKeptRecordings())]);
   await Promise.race([dropped, after(LOG_OUT_WAITS_MS, undefined)]);
 }

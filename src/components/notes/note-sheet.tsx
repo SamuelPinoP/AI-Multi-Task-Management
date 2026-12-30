@@ -1,10 +1,11 @@
 "use client";
 
-import { ListPlus, Maximize2, Minimize2, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { AudioLines, ListPlus, Maximize2, Minimize2, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Attachments } from "@/components/attachments/attachments";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { NoteRecordings } from "@/components/voice-notes/note-recordings";
 import { cn } from "@/lib/cn";
 import { taskFromSelection } from "@/lib/note-links";
 import { NoteLinksPanel } from "./note-links-panel";
@@ -98,6 +99,7 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
         placeholder="Untitled note"
         className="w-full bg-transparent text-2xl font-bold tracking-tight text-ink outline-none placeholder:text-muted/70"
       />
+      <NoteRecordings view={view} />
       <label className="sr-only" htmlFor="note-content">
         Note
       </label>
@@ -108,7 +110,7 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
         onChange={(event) => editor.change({ content: event.target.value })}
         onSelect={(event) => setSelection(event.currentTarget.value.slice(event.currentTarget.selectionStart, event.currentTarget.selectionEnd))}
         onBlur={editor.flush}
-        placeholder="Start writing..."
+        placeholder={view.isWriting ? undefined : "Start writing..."}
         className="min-h-64 w-full flex-1 resize-none bg-transparent text-base leading-7 text-ink outline-none placeholder:text-muted/70"
       />
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
@@ -135,11 +137,15 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
           <ListPlus aria-hidden="true" className="h-3.5 w-3.5" />
           Turn selection into task
         </button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => view.recordVoiceNote(event.currentTarget)} className={cn(uiButtonClass, "px-2.5 py-1 text-xs")}>
+          <AudioLines aria-hidden="true" className="h-3.5 w-3.5" />
+          Voice note
+        </button>
         {view.updatedAt ? <span className="ml-auto">Last updated {new Date(view.updatedAt).toLocaleString()}</span> : null}
       </div>
       {note ? (
         <div className="border-t border-line pt-3">
-          <Attachments heading="h3" parent={{ kind: "note", id: note.id }} attachments={note.attachments ?? []} canAdd onChange={view.changeAttachments} />
+          <Attachments heading="h3" parent={{ kind: "note", id: note.id }} attachments={view.files} elsewhere={view.recordings.length} canAdd onChange={view.changeAttachments} />
         </div>
       ) : null}
       <NoteLinksPanel connections={view.connections} onOpenNote={view.openNote} onCreateNote={(title) => void view.makeNote(title)} />

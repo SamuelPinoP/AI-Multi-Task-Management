@@ -19,6 +19,7 @@ More in [Screenshots](#screenshots).
 - Project collaboration with invitations and Owner, Admin and Editor roles enforced server-side: everyone edits, admins invite, remove and promote members, and only the owner dismisses or removes an admin
 - Project chat with file attachments using local, Vercel Blob, or private AWS S3 storage
 - Attachments on notes and tasks, picked, dropped or pasted, that are on every device of everyone who can see them before they open them
+- Voice notes: a recording on a note, with its words under it as the note's text
 - A sidebar where each project opens to its Overview, Board and Chat, with unread chat counts
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
 - An installable app (phones and desktops) that keeps the pages you've opened readable offline
@@ -36,7 +37,9 @@ at risk?". It lives in the AI bar at the bottom of every page and on the AI page
 While its message box is empty, the round button is a microphone (#781). What
 the person says shows as they speak and then waits in the box, so they read it
 before they send it. The browser turns the speech into text, and the sound never
-reaches AI Multi. A browser that can't do that shows the arrow instead.
+reaches AI Multi. A browser that can't do that shows the arrow instead. **Voice
+note** takes the words to a new note instead, and goes on with a recording (see
+"Voice notes" below).
 
 Six tools look things up for it, each limited to what the person can see:
 `list_open_tasks`, `list_events`, `list_projects`, `search_notes`, `list_goals`
@@ -665,6 +668,44 @@ Without a bucket, as in development and the e2e tests, files wait in a temporary
 folder that the app serves itself, through links signed for one file, like the
 bucket's. On a Vercel preview with its own database they have nowhere to wait, so
 they stay on the device that added them.
+
+## Voice notes
+
+**Voice note**, in a note's tools and in the panel that listens for the AI, opens
+the recording page (#784), which the Android app has too: the time, how loud the
+person speaks and their words as they say them, with **Discard**, **Stop and save**
+and **Pause**. The note then has a player over its text: play and pause, a line to
+drag, the speed, and a menu to share, save or delete the sound. The words are the
+note's text, so they can be corrected, searched and turned into tasks, and changing
+them never changes the sound. A note can have several recordings. From the second
+one on, their words go at the end of the text, under a line such as "Recording 2,
+3:15 PM".
+
+**The words** come from the browser's own speech recognition, as they do for the AI,
+so they cost nothing and have no limit. What a browser can do decides what the page
+offers:
+
+| Browser | A voice note has |
+| --- | --- |
+| Chrome and Edge on a computer | The sound and its words |
+| Safari, Firefox on a computer, and the browsers of phones and tablets | The sound or the words. The page asks before it records, and remembers the answer |
+| A browser without speech recognition, such as Firefox on Android or before version 160 | The sound |
+
+When speech recognition stops, for example because it needs a connection, the
+recording goes on and the note says that its words couldn't be written.
+
+**Saving.** The browser keeps the sound before anything else happens. Then the note
+opens, its last words join it, and once AI Multi has the text the sound follows as an
+attachment. So nothing is lost without a connection or when the tab closes: the
+recording plays in that browser meanwhile, and goes from any page of AI Multi that's
+open there with a connection. It follows the rules of attachments (above), so guests
+can't make one, and it can be 10 MB, which is about 40 minutes.
+
+**The file** is WebM with Opus sound wherever the browser records that. Only Safari
+before 18.4 doesn't, and makes an MP4. A browser writes a WebM as it goes, without its
+length and without an index, so some players can't show how long it is or move through
+it. `src/lib/voice-notes/webm.ts` adds both before the file is kept. A file that it can't
+make out is kept as the browser wrote it.
 
 ## Project chat attachment storage
 

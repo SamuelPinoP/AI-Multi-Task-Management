@@ -20,6 +20,7 @@ import { CHAT_SIZE, CHAT_SIZE_KEY, dragChatSize, keyChatSize, parseChatSize, typ
 import { cn } from "@/lib/cn";
 import { isAskAiShortcut, sendsChatMessage } from "@/lib/shortcuts";
 import { useWideScreen } from "@/lib/use-wide-screen";
+import { UNCOVER_PAGE_EVENT } from "@/lib/workspace-events";
 
 function readSavedSize() {
   try {
@@ -181,6 +182,14 @@ export function AiDock({ ownComposer = false }: { ownComposer?: boolean }) {
       root.style.removeProperty("--ai-bar-grow");
     };
   }, []);
+
+  // A phone's chat covers the page, and what was asked for from it opens there, such as a new voice note (#784).
+  useEffect(() => {
+    if (wide) return;
+    const onUncover = () => collapse();
+    window.addEventListener(UNCOVER_PAGE_EVENT, onUncover);
+    return () => window.removeEventListener(UNCOVER_PAGE_EVENT, onUncover);
+  }, [collapse, wide]);
 
   // Opening reads the allowance once, and puts the cursor in the chat's message box.
   useEffect(() => {

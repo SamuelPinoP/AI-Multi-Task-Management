@@ -6,11 +6,12 @@ import { checkInDueIn, readLastCheckIn } from "./last-check-in";
 import { lostOnLogOutText } from "./on-every-page";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
-const NEVER = { version: "", againAt: 0, forWifi: false, files: 0 };
+const NEVER = { version: "", againAt: 0, forWifi: false, files: 0, recordings: 0 };
 
 test("what the last check-in left is read back only when it's whole", () => {
-  const saved = { version: "device.files", againAt: NOW, forWifi: true, files: 3 };
+  const saved = { version: "device.files", againAt: NOW, forWifi: true, files: 3, recordings: 2 };
   assert.deepEqual(readLastCheckIn(JSON.stringify(saved)), saved);
+  assert.deepEqual(readLastCheckIn(JSON.stringify({ ...saved, recordings: undefined })), { ...saved, recordings: 0 }, "as it was before voice notes");
   for (const odd of [null, "", "{", "[]", "7", JSON.stringify({ version: 7 }), JSON.stringify({ version: "x", againAt: "soon", files: 1 })]) {
     assert.deepEqual(readLastCheckIn(odd), NEVER, String(odd));
   }

@@ -4,8 +4,8 @@ import { FIRST_SAVE_PAUSE_MS, NoteSaver, SAVE_PAUSE_MS, SaveFailure, type NoteFi
 
 type Sent = { id: string; stored: boolean; fields: NoteFields; leaving: boolean; answer: (at?: string) => Promise<void>; fail: (error?: unknown) => Promise<void> };
 
-/** What the saver asks of the browser: requests a test answers itself, storage, and a clock it moves. */
-function setUp(note: SavedNote | { id: string; projectId: string | null; isNew: true }) {
+/** What the saver asks of the browser: requests a test answers itself, storage, and a clock it moves. A page `hears` it, or does from `attach` on. */
+function setUp(note: SavedNote | { id: string; projectId: string | null; isNew: true }, { hears = true } = {}) {
   const sent: Sent[] = [];
   const kept = new Map<string, NoteFields & { isNew: boolean }>();
   const heard: string[] = [];
@@ -46,12 +46,15 @@ function setUp(note: SavedNote | { id: string; projectId: string | null; isNew: 
     },
     note,
   );
-  saver.attach({
-    onSaved: (saved, shown, made) => heard.push(`${made ? "made" : "saved"} ${saved.title}|${saved.content ?? ""}, shown ${shown.title}|${shown.content}`),
-    onEmptied: (id) => heard.push(`emptied ${id}`),
-  });
+  const attach = () =>
+    saver.attach({
+      onSaved: (saved, shown, made) => heard.push(`${made ? "made" : "saved"} ${saved.title}|${saved.content ?? ""}, shown ${shown.title}|${shown.content}`),
+      onEmptied: (id) => heard.push(`emptied ${id}`),
+    });
+  if (hears) attach();
   return {
     saver,
+    attach,
     sent,
     kept,
     heard,
@@ -106,6 +109,24 @@ test("a new note goes to the server once something is typed, and later changes a
   saver.change({ content: "1,200" });
   pass(SAVE_PAUSE_MS);
   assert.deepEqual([sent[1].id, sent[1].stored, sent[1].fields.content], ["note-2", true, "1,200"]);
+});
+
+test("a note that's saved before a page shows it says so to the one that does", async () => {
+  // A voice note (#784) is written before it opens.
+  const { saver, attach, sent, heard, pass } = setUp(blank, { hears: false });
+  saver.enter(null);
+  saver.change({ content: "We take" });
+  pass(FIRST_SAVE_PAUSE_MS);
+  await sent[0].answer();
+  saver.change({ content: "We take the train" });
+  pass(SAVE_PAUSE_MS);
+  await sent[1].answer();
+  assert.deepEqual(heard, []);
+  saver.change({ content: "We take the train then" });
+  attach();
+  assert.deepEqual(heard, ["made |We take the train, shown |We take the train then"], "once, as a note the page doesn't have yet");
+  attach();
+  assert.equal(heard.length, 1);
 });
 
 test("a new note typed on while it's being made is made once, and what came after follows", async () => {

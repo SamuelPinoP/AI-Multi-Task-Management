@@ -69,8 +69,9 @@ import { ResizeHandle } from "@/components/ui/resize-handle";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { keepToastsAbove, toast } from "@/components/ui/toaster";
 import { Tooltip, TooltipDetail, TooltipKey } from "@/components/ui/tooltip";
+import { VoiceNotes } from "@/components/voice-notes/voice-notes";
 import { isFullHeightPage, isNavItemActive, type NavMatch } from "@/lib/app-nav";
-import { useFilesOnEveryPage } from "@/lib/attachments/on-every-page";
+import { useFilesOnEveryPage, useRecordingsOnEveryPage } from "@/lib/attachments/on-every-page";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
 import { cn } from "@/lib/cn";
 import { GITHUB_LOOK_AGAIN_MS, githubSyncScopeOf } from "@/lib/github-sync-core";
@@ -105,6 +106,7 @@ import {
   OPEN_NEW_TASK_EVENT,
   OPEN_SEARCH_EVENT,
   openGuestSignup,
+  REFRESH_PAGE_EVENT,
   WORKSPACE_CHANGED_EVENT,
   type NewTaskDraft,
 } from "@/lib/workspace-events";
@@ -1080,8 +1082,18 @@ export function AppShell({
     return () => window.clearTimeout(timer);
   }, [loadedMidSync, refreshIfChanged, showWorkspaceShell]);
 
+  // Something the page shows went to AI Multi without the page (#784), so it asks too.
+  useEffect(() => {
+    if (!showWorkspaceShell) return;
+    const refresh = () => void refreshIfChanged(runPageRefreshes);
+    window.addEventListener(REFRESH_PAGE_EVENT, refresh);
+    return () => window.removeEventListener(REFRESH_PAGE_EVENT, refresh);
+  }, [refreshIfChanged, showWorkspaceShell]);
+
   // Attached files (#743) come here before anyone opens the note or task they're on, whenever the counts say there are new ones.
   useFilesOnEveryPage(nav);
+  // A recording made here (#784) goes from here, on whatever page there's a connection again.
+  useRecordingsOnEveryPage();
 
   // Live updates (#496): for someone who shares a project, a teammate's change shows here within seconds, with no
   // reload and no polling. After a change the server sends the people it concerns a hint through the Worker
@@ -1385,6 +1397,7 @@ export function AppShell({
       <ProjectSheet open={newProjectOpen} onOpenChange={setNewProjectOpen} onSubmit={createProject} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} aiBox={!currentUser.isGuest} />
       <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+      <VoiceNotes isGuest={isGuest} />
       {currentUser.isGuest ? (
         <GuestAuthDialog
           open={guestAuth.open}

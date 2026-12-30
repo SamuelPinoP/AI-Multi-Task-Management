@@ -1,5 +1,6 @@
 import { attachmentKind, fileExtension } from "@/lib/attachments/display";
 import { dayKeyInZone, formatInstant } from "@/lib/user-time";
+import { isRecording, VOICE_NOTE } from "@/lib/voice-notes/core";
 
 // The small rules of a note's page (#782): its addresses, and what the Android app has too (SamuelPinoP/Multi#906), when it
 // was edited, how many words it has and a name for a note that only has files.
@@ -131,8 +132,22 @@ export function wordsIn(text: string) {
   return count === 1 ? "1 word" : `${count} words`;
 }
 
-/** The title of a note that only has files: "Photo" or "Video", or the first file's name without its extension. */
-export function titleFromFile({ name, type }: { name: string; type: string }) {
+export const UNTITLED_NOTE = "Untitled note";
+
+/**
+ * What the list calls a note, and what it shows of its text under that. Without a title it goes by its first line, as in the
+ * app (`noteTitle` in NoteItem.kt), and with neither by what it is.
+ */
+export function listedAs({ title, content }: { title: string; content: string | null }, hasRecording: boolean) {
+  const text = (content ?? "").trim();
+  if (title.trim()) return { name: title.trim(), text };
+  const [firstLine] = text.split("\n", 1);
+  return { name: firstLine.trim() || (hasRecording ? VOICE_NOTE : UNTITLED_NOTE), text: text.slice(firstLine.length).trim() };
+}
+
+/** The title of a note that only has files: "Voice note", "Photo" or "Video", or the first file's name without its extension. */
+export function titleFromFile({ name, type, recordingSeconds = null }: { name: string; type: string; recordingSeconds?: number | null }) {
+  if (isRecording({ recordingSeconds })) return VOICE_NOTE;
   const kind = attachmentKind(type, name);
   if (kind === "image") return "Photo";
   if (kind === "video") return "Video";

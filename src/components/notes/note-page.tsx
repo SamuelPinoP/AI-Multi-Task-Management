@@ -9,7 +9,7 @@
  * sheet there (note-sheet.tsx).
  */
 
-import { ArrowLeft, ArrowUpRight, CalendarDays, ChevronDown, createLucideIcon, Ellipsis, Folder, Link2, Paperclip, Share2, SquareCheckBig, Trash2, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, AudioLines, CalendarDays, ChevronDown, createLucideIcon, Ellipsis, Folder, Link2, Paperclip, Share2, SquareCheckBig, Trash2, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Attachments, type AttachmentPicker } from "@/components/attachments/attachments";
@@ -21,6 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { GrowingTextarea } from "@/components/ui/growing-textarea";
 import { keepToastsAbove, remeasureToasts } from "@/components/ui/toaster";
 import { useTodayKey, useUserTimeZone } from "@/components/user-time-zone";
+import { NoteRecordings } from "@/components/voice-notes/note-recordings";
 import { cn } from "@/lib/cn";
 import { formatEventDateTime } from "@/lib/event-time";
 import { fillVisibleArea } from "@/lib/keyboard-inset";
@@ -143,7 +144,7 @@ function ToolButton({ icon: Icon, label, className, ...props }: ComponentProps<"
   );
 }
 
-/** The tools of a note. Dictate (#796) and Voice note (#784) come after Link once they work. */
+/** The tools of a note. Dictate (#796) comes after Link once it works. */
 function NoteTools({ view, box, picker, className }: { view: OpenNoteView; box: RefObject<HTMLTextAreaElement | null>; picker: RefObject<AttachmentPicker | null>; className?: string }) {
   return (
     <div role="group" aria-label="Tools" className={cn("items-center", className)}>
@@ -152,6 +153,16 @@ function NoteTools({ view, box, picker, className }: { view: OpenNoteView; box: 
       <NoteLinkTool notes={view.others} box={box}>
         <ToolButton icon={Chain} label="Link a note" />
       </NoteLinkTool>
+      {/* Drawn 38 px tall, and 44 to a finger. */}
+      <button
+        type="button"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => view.recordVoiceNote(event.currentTarget)}
+        className="relative ml-auto mr-1.5 flex h-9.5 min-w-0 items-center gap-1.75 rounded-full bg-accent-soft pl-2.75 pr-3.5 text-sm font-semibold text-accent outline-none transition-colors after:absolute after:-inset-y-0.75 after:inset-x-0 hover:bg-[color-mix(in_srgb,var(--accent)_10%,var(--accent-soft))] focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <AudioLines aria-hidden="true" className="h-4.5 w-4.5 shrink-0" />
+        <span className="truncate">Voice note</span>
+      </button>
     </div>
   );
 }
@@ -239,7 +250,7 @@ export function NotePage({ view, overList, ready, focus }: {
   /** The field that the note's address asks to write in. */
   focus: "title" | "content" | null;
 }) {
-  const { editor, note } = view;
+  const { editor } = view;
   const { fields } = editor;
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -258,7 +269,7 @@ export function NotePage({ view, overList, ready, focus }: {
   // A new note is ready to write in, and one that opens to be read leaves the keyboard down. An iPhone's comes up only if
   // the field gets the focus during the tap, so this can't wait for the next frame.
   const start = useEffectEvent(() => {
-    const field = focus ?? (isBlank(fields) ? "content" : null);
+    const field = focus ?? (isBlank(fields) && !view.recordings.length ? "content" : null);
     if (field) writeIn(field === "title" ? titleBox.current : textBox.current);
     else if (openedHere) heading.current?.focus({ preventScroll: true });
   });
@@ -342,6 +353,7 @@ export function NotePage({ view, overList, ready, focus }: {
             <ProjectChip view={view} disabled={!ready} />
             <EventChip view={view} />
           </div>
+          <NoteRecordings view={view} className="mt-3.5" />
           <label htmlFor="note-content" className="sr-only">
             Note
           </label>
@@ -352,7 +364,7 @@ export function NotePage({ view, overList, ready, focus }: {
             onChange={(event) => type({ content: event.target.value })}
             onBlur={editor.flush}
             disabled={!ready}
-            placeholder="Start writing"
+            placeholder={view.isWriting ? undefined : "Start writing"}
             wrapperClassName="mt-4"
             textClassName={textClass}
             className={fieldClass}
@@ -360,7 +372,8 @@ export function NotePage({ view, overList, ready, focus }: {
           <div className="mt-4.5 grid grid-cols-1 gap-4.5">
             <Attachments
               parent={{ kind: "note", id: editor.id }}
-              attachments={note?.attachments ?? []}
+              attachments={view.files}
+              elsewhere={view.recordings.length}
               canAdd
               onChange={view.changeAttachments}
               before={view.readyForFiles}

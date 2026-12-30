@@ -1,27 +1,43 @@
 "use client";
 
-import { Paperclip } from "lucide-react";
+import { AudioLines, Paperclip } from "lucide-react";
 import { useUserTimeZone } from "@/components/user-time-zone";
+import type { AttachmentView } from "@/lib/attachments/core";
+import { formatDuration } from "@/lib/attachments/display";
 import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/home-summary";
-import { editedWords } from "@/lib/note-page";
+import { editedWords, listedAs, UNTITLED_NOTE } from "@/lib/note-page";
 import { projectColor } from "@/lib/project-color";
+import { spokenDuration } from "@/lib/voice-notes/core";
 import type { Note } from "./use-note-editor";
 
-/** A note in the list. `saving` and `unsaved` say what of it the server doesn't have (#619): opening it brings that back. */
-export type ListedNote = Pick<Note, "id" | "title" | "content" | "project" | "attachments"> & { updatedAt: string | null; saving: boolean; unsaved: boolean };
+/** A note in the list. */
+export type ListedNote = Pick<Note, "id" | "title" | "content" | "project"> & {
+  updatedAt: string | null;
+  /** Its recordings (#784), and whether the last words of one are still to come. */
+  recordings: readonly AttachmentView[];
+  isWriting: boolean;
+  /** How many other files it has. */
+  files: number;
+  /** What of it the server doesn't have (#619): opening it brings that back. */
+  saving: boolean;
+  unsaved: boolean;
+};
 
 function agoWords(updatedAt: string, now: Date) {
   const ago = relativeTime(new Date(updatedAt), now);
   return ago === "now" ? "just now" : `${ago} ago`;
 }
 
-/** One note of the list: its title, the first lines, and when it was edited. The whole card opens it. */
+const chipClass = "inline-flex h-6 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-[0.75rem] font-[550]";
+
+/** One note of the list: its name, the first lines, and when it was edited. The whole card opens it. */
 export function NoteCard({ note, open, wide, onOpen }: { note: ListedNote; open: boolean; wide: boolean; onOpen: () => void }) {
   const timeZone = useUserTimeZone();
-  const title = note.title.trim();
-  const body = (note.content ?? "").trim();
-  const files = note.attachments?.length ?? 0;
+  const { files, recordings } = note;
+  const { name, text } = listedAs(note, recordings.length > 0);
+  const body = text || (note.isWriting ? "Writing the words…" : "");
+  const seconds = recordings.reduce((sum, { recordingSeconds }) => sum + (recordingSeconds ?? 0), 0);
   const now = new Date();
 
   return (
@@ -31,7 +47,7 @@ export function NoteCard({ note, open, wide, onOpen }: { note: ListedNote; open:
         open ? "border-accent" : "border-line",
       )}
     >
-      {/* The title is the button's whole label; its ::after covers the card, so the whole card opens the note. */}
+      {/* The name is the button's whole label; its ::after covers the card, so the whole card opens the note. */}
       <button
         type="button"
         onClick={onOpen}
@@ -40,12 +56,11 @@ export function NoteCard({ note, open, wide, onOpen }: { note: ListedNote; open:
         <span
           className={cn(
             "line-clamp-2 text-base font-semibold leading-5.5 tracking-[-0.01em] wrap-anywhere lg:text-[0.9375rem] lg:leading-normal lg:tracking-normal",
-            !title && "text-muted",
+            name === UNTITLED_NOTE && "text-muted",
           )}
         >
-          {title || "Untitled note"}
+          {name}
         </span>
-        {!title && body ? <span className="sr-only">: {body.slice(0, 60)}</span> : null}
       </button>
       {body ? <span className="mt-0.75 line-clamp-2 whitespace-pre-line text-sm leading-5 text-muted wrap-anywhere lg:mt-1.5 lg:line-clamp-4">{body}</span> : null}
       <span className="mt-auto flex items-center gap-x-2 pt-2.5 text-xs text-muted max-lg:leading-5.5 lg:flex-wrap lg:gap-x-3 lg:gap-y-1 lg:pt-3">
@@ -56,6 +71,12 @@ export function NoteCard({ note, open, wide, onOpen }: { note: ListedNote; open:
           </span>
         ) : null}
         {note.unsaved ? <span className="shrink-0 font-semibold text-warning">Unsaved changes</span> : null}
+        {wide && recordings.length ? (
+          <span className="inline-flex items-center gap-1">
+            <AudioLines aria-hidden="true" className="h-3 w-3" />
+            <Length seconds={seconds} />
+          </span>
+        ) : null}
         {wide && files ? (
           <span className="inline-flex items-center gap-1">
             <Paperclip aria-hidden="true" className="h-3 w-3" />
@@ -65,13 +86,33 @@ export function NoteCard({ note, open, wide, onOpen }: { note: ListedNote; open:
         ) : null}
         {note.saving && !note.updatedAt ? <span className="shrink-0">Saving…</span> : null}
         {note.updatedAt ? <span className="shrink-0">Edited {wide ? agoWords(note.updatedAt, now) : editedWords(note.updatedAt, now, timeZone)}</span> : null}
-        {!wide && files ? (
-          <span className="ml-auto inline-flex h-6 shrink-0 items-center gap-1 rounded-lg border border-line px-2 text-[0.75rem] font-[550]">
-            <Paperclip aria-hidden="true" className="h-3.25 w-3.25" />
-            {files} file{files === 1 ? "" : "s"}
+        {!wide && (files || recordings.length) ? (
+          <span className="ml-auto flex shrink-0 gap-1.5">
+            {files ? (
+              <span className={chipClass}>
+                <Paperclip aria-hidden="true" className="h-3.25 w-3.25" />
+                {files} file{files === 1 ? "" : "s"}
+              </span>
+            ) : null}
+            {recordings.length ? (
+              <span className={chipClass}>
+                <AudioLines aria-hidden="true" className="h-3.25 w-3.25" />
+                <Length seconds={seconds} />
+              </span>
+            ) : null}
           </span>
         ) : null}
       </span>
     </div>
+  );
+}
+
+/** How long a note's recordings are. */
+function Length({ seconds }: { seconds: number }) {
+  return (
+    <>
+      <span className="sr-only">Voice note, {spokenDuration(seconds)}</span>
+      <span aria-hidden="true">{formatDuration(seconds)}</span>
+    </>
   );
 }

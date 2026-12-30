@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
+import { fakeMicrophone } from "../e2e/fake-microphone";
 import { accountMenu, accountMenuChoice, continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogIn } from "../e2e/helpers";
 
 /*
@@ -422,10 +423,15 @@ test("Integrations", async ({ page }) => {
   await expect(page).toHaveScreenshot("integrations.png", { mask: changing(page) });
 });
 
-// Notes on a phone (#782): the list, and a note's page over the whole screen, with its project, its event and a task made
-// from it, in light and dark. The words for a day are the same whenever the pictures are taken.
-test("Notes on a phone, and a note's page", async ({ page, isMobile }) => {
+// Notes on a phone (#782): the recording page a voice note starts on (#784), the list, and a note's page over the whole
+// screen, with its project, its event, its recording and a task made from it, in light and dark. The words for a day are the
+// same whenever the pictures are taken.
+test("Notes on a phone, a note's page, and a voice note", async ({ page, isMobile }) => {
   test.skip(!isMobile, "Computers open a note in the side sheet.");
+  await fakeMicrophone(page);
+  // A recording takes a second or two to make, so the pictures say how long it is.
+  const seconds = 36;
+  await page.addInitScript((duration) => Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => duration }), seconds);
   await signUp(page);
   const trip = await post(page, "/api/projects", { name: "Trip to Lisbon", color: "#d97706" });
   await post(page, "/api/notes", { title: "Books to read", content: "Three for the holidays." });
@@ -438,6 +444,19 @@ test("Notes on a phone, and a note's page", async ({ page, isMobile }) => {
   expect((await page.request.put(`/api/notes/${note.id}/event`, { data: { eventId: event.id } })).ok()).toBe(true);
   await post(page, "/api/tasks", { title: "Book the tram tour", dueDate: dateInputValue(1), projectId: trip.id, noteId: note.id });
 
+  await page.goto(`/notes?openNote=${note.id}`);
+  await expect(page.getByLabel("Title", { exact: true })).toBeEditable();
+  await page.getByRole("button", { name: "Voice note", exact: true }).click();
+  const recorder = page.getByRole("dialog", { name: "Voice note", exact: true });
+  await expect(recorder.getByRole("radio", { name: "Sound" })).toBeChecked();
+  await page.waitForLoadState("networkidle");
+  await expect(page).toHaveScreenshot("voice-note.png");
+  await recorder.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(recorder.getByRole("timer"), "there's something to keep").toHaveText(/0:0[1-9]/);
+  await recorder.getByRole("button", { name: "Stop and save", exact: true }).click();
+  const setLength = () => queryDatabase(`UPDATE "Attachment" SET "recordingSeconds" = $1, "recordingWords" = 'WRITTEN' WHERE "noteId" = $2 RETURNING id`, [seconds, note.id]);
+  await expect.poll(async () => (await setLength()).rows.length).toBe(1);
+
   await page.goto("/notes");
   await expect(page.getByRole("button", { name: "Ideas for the trip" })).toBeVisible();
   await page.waitForLoadState("networkidle");
@@ -448,6 +467,8 @@ test("Notes on a phone, and a note's page", async ({ page, isMobile }) => {
     await page.goto(`/notes?openNote=${note.id}`);
     await expect(page.getByRole("region", { name: "Tasks from this note" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Event: Tram tour, today" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Recording", exact: true })).toContainText("0:36");
+    await expect(page.getByRole("button", { name: "Play the recording" })).toBeEnabled();
     await page.waitForLoadState("networkidle");
     await expect(page).toHaveScreenshot(colorScheme === "light" ? "note-page.png" : "note-page-dark.png");
   }

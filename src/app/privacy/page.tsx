@@ -97,6 +97,16 @@ export default function PrivacyPage() {
           AI Multi also keeps how long it is, when it was made, and whether its words are written.
         </p>
         <p>
+          <strong>Voice notes.</strong> Recording one here uses your microphone, once you allow it in your browser, from
+          when the page says that it records until you stop or pause. The sound is kept as a file on the note, as above.
+          Your browser, not AI Multi, writes the words, the same way as when you{" "}
+          <a href="#ai" className={legalLinkClass}>
+            speak to the assistant
+          </a>
+          : most browsers send the sound to the company that makes them for that, under its own privacy terms. Where the
+          page asks you to choose, Sound writes no words and Words keeps no sound.
+        </p>
+        <p>
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
           fingerprint of its secret. Other cookies and your browser&apos;s local storage remember your time zone, theme,
           accent color, text size, how you left the sidebar, chats and calendar, and whether this browser has signed in to

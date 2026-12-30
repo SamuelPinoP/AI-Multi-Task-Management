@@ -1,16 +1,21 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { toast } from "@/components/ui/toaster";
-import type { AttachmentView } from "@/lib/attachments/core";
+import { useRecordingPageAhead } from "@/components/voice-notes/voice-notes";
+import { ATTACHMENTS_PER_ITEM, type AttachmentView } from "@/lib/attachments/core";
+import { isTouchScreen } from "@/lib/dictation";
+import { giveKeyboardTo } from "@/lib/give-keyboard";
 import { taskFromSelection } from "@/lib/note-links";
-import { titleFromFile } from "@/lib/note-page";
+import { listedAs, titleFromFile } from "@/lib/note-page";
 import { isBlank, type NoteHost } from "@/lib/note-saver";
 import { useHydrated } from "@/lib/use-hydrated";
 import { useWideScreen } from "@/lib/use-wide-screen";
-import { openGuestSignup } from "@/lib/workspace-events";
+import { isRecording, recordingsOf } from "@/lib/voice-notes/core";
+import { deleteRecordingsOf, useRecordingsHere } from "@/lib/voice-notes/recordings-here";
+import { openGuestSignup, openVoiceNote } from "@/lib/workspace-events";
 import { copyNoteLink, makeNamedNote, makeTaskFrom, moveNoteToTrash, openOwnPage, shareNote } from "./note-actions";
 import { NotePage } from "./note-page";
 import { NoteSheet } from "./note-sheet";
@@ -43,6 +48,12 @@ export type OpenNoteView = {
   /** The other notes, which it can link to. */
   others: readonly { id: string; title: string }[];
   connections: NoteConnections;
+  /** The oldest first, also those that AI Multi doesn't have yet (#784). */
+  recordings: readonly AttachmentView[];
+  /** The last words of one are still to come. */
+  isWriting: boolean;
+  /** The note's other files. */
+  files: readonly AttachmentView[];
   close: () => void;
   openNote: (id: string) => void;
   /** Makes the note that a link names. */
@@ -54,6 +65,8 @@ export type OpenNoteView = {
   askToDelete: () => void;
   /** Whether files can be attached. A guest gets the sign-up pop-up instead. */
   canAttach: () => boolean;
+  /** Opens the recording page, for one more recording in this note. `button` was tapped. */
+  recordVoiceNote: (button: HTMLElement) => void;
   /** Before files are attached: a new note is made first, with the first one's name if it has no words yet. */
   readyForFiles: (files: readonly File[]) => Promise<boolean>;
   changeAttachments: (change: (attachments: readonly AttachmentView[]) => AttachmentView[]) => void;
@@ -87,6 +100,14 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { fields } = editor;
+  const recordedHere = useRecordingsHere();
+  const attachments = note?.attachments;
+  const recordings = useMemo(
+    () => recordingsOf(attachments ?? [], recordedHere.filter((recording) => recording.noteId === id).map(({ attachment }) => attachment)),
+    [attachments, id, recordedHere],
+  );
+  const files = useMemo(() => (attachments ?? []).filter((attachment) => !isRecording(attachment)), [attachments]);
+  useRecordingPageAhead();
   const project = projects.find((option) => option.id === fields.projectId) ?? (note?.project?.id === fields.projectId ? note.project : null);
 
   /** Whether the server has the note, or gets it now. Not one without words: the notice says why when it can't be saved. */
@@ -117,6 +138,7 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
     const stored = editor.stored || (editor.status === "saving" && (await editor.save()));
     if (!stored || (await moveNoteToTrash({ id, title: fields.title }, () => host.onRestored(id)))) {
       editor.forget();
+      if (!stored) void deleteRecordingsOf(id);
       host.onDeleted(id);
     }
     setDeleting(false);
@@ -131,6 +153,9 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
     projects,
     others: notes.filter((other) => other.id !== id),
     connections,
+    recordings,
+    isWriting: recordedHere.some(({ noteId, words }) => noteId === id && words === "coming"),
+    files,
     close: host.close,
     openNote: host.open,
     async makeNote(title) {
@@ -151,8 +176,21 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
     async copyLink() {
       if (await onServer()) await copyNoteLink(id, project);
     },
-    askToDelete: () => (editor.stored || !isBlank(fields) ? setAsking(true) : host.close()),
+    askToDelete: () => (editor.stored || !isBlank(fields) || recordings.length ? setAsking(true) : host.close()),
     canAttach,
+    recordVoiceNote(button) {
+      if (recordings.length + files.length >= ATTACHMENTS_PER_ITEM) {
+        toast.error(`A note has room for ${ATTACHMENTS_PER_ITEM} files, and a recording is one.`);
+        return;
+      }
+      // On a computer someone goes on writing where they were. A phone would open its keyboard over the note for that.
+      const before = document.activeElement;
+      openVoiceNote({
+        note: { id, recordings },
+        words: "",
+        onClosed: (byKeyboard) => giveKeyboardTo(before instanceof HTMLTextAreaElement && !isTouchScreen() ? before : button, byKeyboard),
+      });
+    },
     async readyForFiles(files) {
       if (!canAttach()) return false;
       if (editor.stored) return true;
@@ -176,7 +214,7 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
         title="Delete this note?"
         message={
           editor.stored || editor.status === "saving"
-            ? `“${fields.title.trim() || "Untitled note"}” moves to Trash, where you can restore it.`
+            ? `“${listedAs(fields, recordings.length > 0).name.slice(0, 80)}” moves to Trash, where you can restore it.`
             : "It isn't saved anywhere else yet, so it can't be restored."
         }
         loading={deleting}
