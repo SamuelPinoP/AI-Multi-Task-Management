@@ -3,7 +3,8 @@
 // browser and the tests share these rules, so this file has no Node or browser-only APIs. The README's "Attachments"
 // describes the whole system.
 import { fileExtension, formatFileSize } from "@/lib/attachments/display";
-import { attachmentSizeLimit, validateProjectChatAttachment } from "@/lib/project-chat-attachment-validation";
+import { type NewRecording, readRecording, recordingProblem, type RecordingWords } from "@/lib/attachments/recordings";
+import { attachmentSizeLimit, STANDARD_FILE_SIZE_LIMIT, validateProjectChatAttachment } from "@/lib/project-chat-attachment-validation";
 
 /** The most files on one note or task. */
 export const ATTACHMENTS_PER_ITEM = 20;
@@ -30,10 +31,15 @@ export type AttachmentView = {
   checksum: string;
   /** Null when there's no preview to show while the file isn't here. */
   previewType: string | null;
+  /** When it was attached, or a recording made. An item's files are in this order. */
+  createdAt: string;
+  /** For a note's recording (#783), how long it is and what became of its words. Null for any other file. */
+  recordingSeconds: number | null;
+  recordingWords: RecordingWords | null;
   user: { id: string; name: string | null };
 };
 
-/** A new attachment, as the device that has the file sends it. */
+/** A new attachment, as `readNewAttachment` reads it from what the device that has the file sends. */
 export type NewAttachment = {
   id: string;
   parent: AttachmentParent;
@@ -42,6 +48,8 @@ export type NewAttachment = {
   checksum: string;
   /** In base64. */
   preview: string | null;
+  /** Null when it isn't a note's recording. It's sent as `recordingSeconds`, `recordingWords` and `createdAt`, the names it has in an `AttachmentView`. */
+  recording: NewRecording | null;
 };
 
 /** Where a device sends a file it has, for the others: the bytes go straight there. It first makes sure they add up to `checksum`. */
@@ -114,13 +122,18 @@ export function cleanAttachmentName(name: string) {
   return base.slice(0, ATTACHMENT_NAME_MAX - extension.length).trimEnd() + extension;
 }
 
-/** Why a file can't be attached, in words for the person, or null when it can. `attached` is how many the item has already. */
-export function attachmentRefusal(file: { name: string; size: number }, attached: number) {
+/**
+ * Why a file can't be attached, in words for the person, or null when it can. `attached` is how many the item has already,
+ * and a file with a `recording` is one of a note's recordings.
+ */
+export function attachmentRefusal(file: { name: string; size: number; recording?: NewRecording | null }, attached: number) {
   if (attached >= ATTACHMENTS_PER_ITEM) return `There's room for ${ATTACHMENTS_PER_ITEM} files here, so “${file.name}” wasn't attached.`;
   if (file.size === 0) return `“${file.name}” is empty, so it wasn't attached.`;
   const checked = { name: cleanAttachmentName(file.name), size: file.size, type: "" };
-  const problem = validateProjectChatAttachment(checked);
-  if (problem === "too-large") return `“${file.name}” is ${formatFileSize(file.size)}. It can be up to ${formatFileSize(attachmentSizeLimit(checked)).replace(".0", "")}.`;
+  const problem = file.recording ? recordingProblem(checked) : validateProjectChatAttachment(checked);
+  const limit = file.recording ? STANDARD_FILE_SIZE_LIMIT : attachmentSizeLimit(checked);
+  if (problem === "too-large") return `“${file.name}” is ${formatFileSize(file.size)}. It can be up to ${formatFileSize(limit).replace(".0", "")}.`;
+  if (problem && file.recording) return `“${file.name}” can't be attached as a recording. WebM, Ogg, M4A and MP4 files can.`;
   if (problem) return `“${file.name}” can't be attached. Photos, videos, PDFs, Office files, text and ZIP files can.`;
   return null;
 }
@@ -128,12 +141,16 @@ export function attachmentRefusal(file: { name: string; size: number }, attached
 /** A new attachment from a request's body, cleaned, or null when it isn't one. `attachmentRefusal` says if it can be attached. */
 export function readNewAttachment(body: unknown): NewAttachment | null {
   if (!body || typeof body !== "object") return null;
-  const { id, parent, name, size, checksum, preview } = body as Record<string, unknown>;
+  const { id, parent, name, size, checksum, preview, recordingSeconds, recordingWords } = body as Record<string, unknown>;
   const { kind, id: parentId } = (parent && typeof parent === "object" ? parent : {}) as Record<string, unknown>;
   if (!isAttachmentId(id)) return null;
   if (!ATTACHMENT_PARENTS.includes(kind as AttachmentParentKind) || typeof parentId !== "string" || !parentId) return null;
   if (typeof name !== "string" || typeof checksum !== "string" || !CHECKSUM.test(checksum)) return null;
   if (!Number.isSafeInteger(size) || (size as number) < 0) return null;
+  // Only a note has recordings, and one that says half of what it is can't be read.
+  const recorded = recordingSeconds != null || recordingWords != null;
+  const recording = recorded && kind === "note" ? readRecording(body as Record<string, unknown>) : null;
+  if (recorded && !recording) return null;
   // One that's too big, or isn't base64, is left out: the file is what matters.
   const kept = typeof preview === "string" && preview.length <= Math.ceil(PREVIEW_MAX_BYTES / 3) * 4 && BASE64.test(preview);
   return {
@@ -143,6 +160,7 @@ export function readNewAttachment(body: unknown): NewAttachment | null {
     size: size as number,
     checksum,
     preview: kept ? preview : null,
+    recording,
   };
 }
 

@@ -474,6 +474,32 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     One that comes back as a new item (#750) has none.
   - The items answered with `conflict` come without previews once they take as much
     as a page, so that an answer always fits in what Vercel sends (4.5 MB).
+- **A note's recordings** (#783) are files on it that also say how long they are
+  and what became of their words. The words themselves are the note's text. The
+  website's requests and answers (`/api/attachments`, `/api/notes`) have the same
+  fields as the app's:
+  - `recordingSeconds`: how long the recording is, in whole seconds.
+  - `recordingWords`: `PENDING` when its words aren't written yet, `NONE_HEARD`
+    when a device listened and heard none, or `WRITTEN` when they're in the
+    note's text.
+  - `createdAt`: when it was made. For any other file, that's when it was
+    attached, and the two fields above are null. A note's files come in this
+    order, so its recordings do in the order they were made.
+  - The phone gets them on every file once it names `"recordings"` in `knows`,
+    next to `"attachments"`. An app that doesn't gets a recording as a file like
+    any other, and exactly the answers it got before.
+  - The phone attaches a recording as it does a file, with these three fields
+    too, once the answer's `knows` has `"recordings"`. It goes on a note, as
+    `.m4a`, `.mp4`, `.webm` or `.ogg`, which is what phones and browsers record,
+    and up to 10 MB. AI Multi keeps the phone's `createdAt` unless it's in the
+    future, so recordings that waited for a connection keep their order.
+  - A device that writes the words later, or hears none, saves the note's text
+    first and then says so: `PATCH /api/mobile/attachments/{id}` (or
+    `/api/attachments/{id}`) with `{ "recordingWords": "WRITTEN" }`. It gets
+    `{ attachment }`, as AI Multi has it now. The state only moves on, from
+    `PENDING` to `NONE_HEARD` to `WRITTEN`, so a request that comes late or twice
+    changes nothing. A device looks at it before it adds words, since another one
+    may have written them.
 - **Push messages** (#689): after a change, the phones of the people it
   concerns hear that something changed, through Firebase Cloud Messaging, and
   sync. The contract is the app's (its `ARCHITECTURE.md`, "Push messages").
@@ -627,7 +653,9 @@ up to 10 MB), and 20 files on a note or task. What waits in R2 counts toward the
 8 GB that chat files share (`PROJECT_CHAT_S3_QUOTA_BYTES`), and each person can
 have 500 MB waiting at once (`PROJECT_CHAT_USER_QUOTA_BYTES`), apart from their
 chat files. When there's no room, a file stays on the device that added it, which
-sends it once there is.
+sends it once there is. A note's recording is sound, in the formats and with the
+fields that "The Android app" above lists under "A note's recordings", and up to
+10 MB whatever its extension.
 
 **On something else,** such as a comment or an event, attachments use these same
 parts: `src/lib/attachments/items.ts` lists what a new kind of item needs, and

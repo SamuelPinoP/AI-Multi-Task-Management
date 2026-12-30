@@ -58,6 +58,9 @@ const UUID = "0b7e9a52-3c1d-4f6e-8a9b-1c2d3e4f5a6b";
 const DAY = 86_400_000;
 /** What a version of the app with subtasks and assignees (#742) says it knows. */
 const KNOWS_BOTH: Knows = { ...KNOWS_NOTHING, subtasks: true, assignees: true };
+/** The same with files (#748), and then with recordings too (#783). */
+const KNOWS_FILES: Knows = { ...KNOWS_BOTH, attachments: true };
+const KNOWS_RECORDINGS: Knows = { ...KNOWS_FILES, recordings: true };
 
 // ---- The request
 
@@ -146,13 +149,15 @@ test("an app says what it knows, one thing at a time, and AI Multi passes over w
   assert.deepEqual(knows(["subtasks", "assignees"]), KNOWS_BOTH);
   assert.deepEqual(knows(["assignees", "sections"]), { ...KNOWS_NOTHING, assignees: true });
   assert.deepEqual(knows(["attachments"]), { ...KNOWS_NOTHING, attachments: true });
+  assert.deepEqual(knows(["subtasks", "assignees", "attachments", "recordings"]), KNOWS_RECORDINGS);
 });
 
 test("the answer names what AI Multi knows too, and says nothing of it to an app that named nothing (#754)", () => {
   assert.deepEqual(knowsToo(KNOWS_BOTH), { knows: ["subtasks", "assignees"] });
   assert.deepEqual(knowsToo({ ...KNOWS_NOTHING, subtasks: true }), { knows: ["subtasks"] });
   assert.deepEqual(knowsToo({ ...KNOWS_NOTHING, assignees: true }), { knows: ["assignees"] });
-  assert.deepEqual(knowsToo({ ...KNOWS_BOTH, attachments: true }), { knows: ["subtasks", "assignees", "attachments"] });
+  assert.deepEqual(knowsToo(KNOWS_FILES), { knows: ["subtasks", "assignees", "attachments"] });
+  assert.deepEqual(knowsToo(KNOWS_RECORDINGS), { knows: ["subtasks", "assignees", "attachments", "recordings"] });
   const answer = { account: "u1", push: false };
   assert.equal(JSON.stringify({ ...answer, ...knowsToo(KNOWS_NOTHING) }), JSON.stringify(answer));
 });
@@ -177,7 +182,7 @@ test("a cursor comes back as it went out, and anything else is no cursor", () =>
 });
 
 test("a cursor goes on only for an app that knows the same: one updated since reads everything again (#742)", () => {
-  const known: Knows[] = [KNOWS_NOTHING, { ...KNOWS_NOTHING, subtasks: true }, { ...KNOWS_NOTHING, assignees: true }, KNOWS_BOTH, { ...KNOWS_BOTH, attachments: true }];
+  const known: Knows[] = [KNOWS_NOTHING, { ...KNOWS_NOTHING, subtasks: true }, { ...KNOWS_NOTHING, assignees: true }, KNOWS_BOTH, KNOWS_FILES, KNOWS_RECORDINGS];
   for (const [from, had] of known.entries()) {
     for (const [to, has] of known.entries()) {
       assert.deepEqual(decodeCursor(encodeCursor(cursor(), had), has), from === to ? cursor() : null, `${JSON.stringify(had)} to ${JSON.stringify(has)}`);
@@ -392,8 +397,9 @@ test("a task without its assignee has a version that no task has, so the phone t
 
 test("an app that knows them gets the files on a task and a note, with their small pictures (#748)", () => {
   // Nothing but these goes to the phone, whatever else the row has.
-  const photo = { id: "f1", name: "Receipt.jpg", type: "image/jpeg", size: 2_048, checksum: "ab".repeat(32), previewType: "image/webp", preview: Buffer.from("small"), userId: "m1" };
-  const plan = { id: "f2", name: "Plan.pdf", type: "application/pdf", size: 9, checksum: "cd".repeat(32), previewType: null, preview: null };
+  const rest = { userId: "m1", createdAt: NOW, recordingSeconds: null, recordingWords: null };
+  const photo = { id: "f1", name: "Receipt.jpg", type: "image/jpeg", size: 2_048, checksum: "ab".repeat(32), previewType: "image/webp", preview: Buffer.from("small"), ...rest };
+  const plan = { id: "f2", name: "Plan.pdf", type: "application/pdf", size: 9, checksum: "cd".repeat(32), previewType: null, preview: null, ...rest };
   const [onPhone, planOnPhone] = [
     { id: "f1", name: "Receipt.jpg", type: "image/jpeg", size: 2_048, checksum: "ab".repeat(32), previewType: "image/webp", preview: "c21hbGw=" },
     { id: "f2", name: "Plan.pdf", type: "application/pdf", size: 9, checksum: "cd".repeat(32), previewType: null, preview: null },
@@ -421,6 +427,74 @@ test("an app that knows them gets the files on a task and a note, with their sma
   assert.deepEqual(withoutPreviews(item), { ...item, fields: { ...has, attachments: [{ ...onPhone, preview: null }, planOnPhone] } });
   const older = syncItem("note", "n1", noteFields(note), NOW, null);
   assert.deepEqual([withoutPreviews(older), withoutPreviews(syncItem("note", "n1", null, NOW, null)).fields], [older, null]);
+});
+
+/** A note with a recording (#783) and a photo, as the database has them. */
+const VOICE_NOTE = {
+  title: "Trip",
+  content: "Milk",
+  createdAt: new Date("2026-11-01T09:30:00.000Z"),
+  attachments: [
+    {
+      id: "r1",
+      name: "Recording.m4a",
+      type: "audio/mp4",
+      size: 144_000,
+      checksum: "ef".repeat(32),
+      previewType: null,
+      preview: null,
+      createdAt: new Date("2026-12-18T15:15:00.000Z"),
+      recordingSeconds: 36,
+      recordingWords: "PENDING" as const,
+    },
+    {
+      id: "f1",
+      name: "Receipt.jpg",
+      type: "image/jpeg",
+      size: 2_048,
+      checksum: "ab".repeat(32),
+      previewType: "image/webp",
+      preview: Buffer.from("small"),
+      createdAt: new Date("2026-12-19T08:00:00.000Z"),
+      recordingSeconds: null,
+      recordingWords: null,
+    },
+  ],
+};
+/** The same once another device wrote the recording's words. */
+const WRITTEN_NOTE = { ...VOICE_NOTE, attachments: VOICE_NOTE.attachments.map((each) => (each.recordingWords ? { ...each, recordingWords: "WRITTEN" as const } : each)) };
+
+test("an app that knows recordings gets when each was made, how long it is and what became of its words (#783)", () => {
+  const { attachments } = noteFields(VOICE_NOTE, KNOWS_RECORDINGS);
+  assert.deepEqual(attachments, [
+    { ...VOICE_NOTE.attachments[0], createdAt: "2026-12-18T15:15:00.000Z" },
+    { ...VOICE_NOTE.attachments[1], preview: "c21hbGw=", createdAt: "2026-12-19T08:00:00.000Z" },
+  ]);
+  // They come with the files, so an app that names only recordings gets neither.
+  assert.deepEqual(noteFields(VOICE_NOTE, { ...KNOWS_NOTHING, recordings: true }), noteFields(VOICE_NOTE));
+
+  // Words written elsewhere are a new version of the note, which is how the phone hears of them.
+  const [had, has] = [noteFields(VOICE_NOTE, KNOWS_RECORDINGS), noteFields(WRITTEN_NOTE, KNOWS_RECORDINGS)];
+  assert.notEqual(versionOf(had, null), versionOf(has, null));
+  // Also when that happened while the phone's own change to the note was being saved: the answer to it says so.
+  assert.deepEqual(changedWithIt(had, { title: "Trip" }, has), { attachments: has.attachments });
+  assert.deepEqual(changedWithIt(had, { title: "Trip" }, had), {});
+});
+
+test("an app from before recordings gets one as a file, and to the letter what it got before (#783)", () => {
+  // Written down from the code as it was then, with a sound file on the note.
+  const older = { ...VOICE_NOTE, attachments: VOICE_NOTE.attachments.slice(0, 1) };
+  assert.equal(
+    JSON.stringify(syncItem("note", "n1", noteFields(older, KNOWS_FILES), NOW, null)),
+    '{"kind":"note","id":"n1","version":"vnGMRchC7-UY2rZj_8wgW3","updatedAt":"2026-12-20T12:00:00.000Z","deletedAt":null,"fields":{"title":"Trip","content":"Milk","createdAt":"2026-11-01T09:30:00.000Z",' +
+      `"attachments":[{"id":"r1","name":"Recording.m4a","type":"audio/mp4","size":144000,"checksum":"${"ef".repeat(32)}","previewType":null,"preview":null}]}}`,
+  );
+  const files = "2.WzE3OTc3Njc5NDAwMDAsMiwidGFzay1hIiwxNzk3NjgxNjAwMDAwLDEsbnVsbCxbInN1YnRhc2tzIiwiYXNzaWduZWVzIiwiYXR0YWNobWVudHMiXV0";
+  assert.equal(encodeCursor(cursor(), KNOWS_FILES), files);
+  assert.deepEqual(decodeCursor(files, KNOWS_FILES), cursor());
+  // Nothing it can see changes when the words are written, so its copy of the note stays right.
+  assert.equal(versionOf(noteFields(VOICE_NOTE, KNOWS_FILES), null), versionOf(noteFields(WRITTEN_NOTE, KNOWS_FILES), null));
+  assert.deepEqual(noteFields(VOICE_NOTE, KNOWS_BOTH), noteFields(WRITTEN_NOTE));
 });
 
 test("a member's name never has an email address in it", () => {

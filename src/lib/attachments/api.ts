@@ -8,7 +8,8 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { readCheckIn, readNewAttachment } from "@/lib/attachments/core";
 import { checkIn, type Device, onlyOnDevice } from "@/lib/attachments/mailbox";
-import { addAttachment, deleteAttachment } from "@/lib/attachments/server";
+import { readRecordingWords } from "@/lib/attachments/recordings";
+import { addAttachment, changeRecordingWords, deleteAttachment } from "@/lib/attachments/server";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import { type LiveScope, mergeLiveScopes } from "@/lib/realtime-core";
@@ -49,6 +50,23 @@ export async function attachedFile(request: Request, actor: WriteActor, device: 
     return NextResponse.json(result.value, { status: 201 });
   } catch (error) {
     return failed("Failed to attach the file", error);
+  }
+}
+
+/**
+ * Says what became of a recording's words (#783), once a device has written them or heard none: `{ recordingWords }`, and
+ * `{ attachment }` back, as an `AttachmentView`. Asking twice, or late, answers what AI Multi has and changes nothing.
+ */
+export async function changedRecording(request: Request, actor: WriteActor, id: string, from: FromPhone = {}) {
+  try {
+    const words = readRecordingWords(await request.json().catch(() => null));
+    if (!words) return NextResponse.json({ error: "AI Multi doesn't know what became of that recording's words." }, { status: 400 });
+    const result = await changeRecordingWords(actor, id, words);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    if (result.followUp.live) tellDevices(result.followUp.live, from);
+    return NextResponse.json({ attachment: result.value });
+  } catch (error) {
+    return failed("Failed to change the recording", error);
   }
 }
 

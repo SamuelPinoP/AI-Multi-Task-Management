@@ -51,7 +51,8 @@ const CONTENT_TYPES_BY_EXTENSION: Record<string, string> = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".zip": "application/zip",
 };
-const SHOWN_TYPES = new Set(Object.values(CONTENT_TYPES_BY_EXTENSION));
+/** And that of a recording (#783) in a .webm file, which is a video otherwise. */
+const SHOWN_TYPES = new Set([...Object.values(CONTENT_TYPES_BY_EXTENSION), "audio/webm"]);
 /** What a file of any other type is shown with: the browser only ever downloads it. */
 const DOWNLOAD_ONLY_TYPE = "application/octet-stream";
 
@@ -79,7 +80,8 @@ export function attachmentKind(fileType: string, fileName: string): AttachmentKi
   const extension = fileExtension(fileName);
 
   if (type.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) return "image";
-  if (type.startsWith("video/") || VIDEO_EXTENSIONS.has(extension)) return "video";
+  // A recording (#783) can be a .webm or .mp4 file too: its type says that it's only sound.
+  if (type.startsWith("video/") || (VIDEO_EXTENSIONS.has(extension) && !type.startsWith("audio/"))) return "video";
   if (type.startsWith("audio/") || AUDIO_EXTENSIONS.has(extension)) return "audio";
   if (type === "application/pdf" || extension === ".pdf") return "pdf";
   if (

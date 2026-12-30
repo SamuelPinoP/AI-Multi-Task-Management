@@ -3,7 +3,9 @@
 // phone has to meet. src/lib/mobile/sync-server.ts does the reading and writing. The app's half is described
 // in its ARCHITECTURE.md, "The API" (SamuelPinoP/Multi), and the comments on #688.
 import { createHash } from "node:crypto";
+import type { RecordingWords } from "@/lib/attachments/recordings";
 import { LABEL_COLORS, LABEL_NAME_MAX, LABELS_PER_TASK_MAX, cleanLabelName, isLabelColor } from "@/lib/labels";
+import { madeAt, parseInstant } from "@/lib/made-at";
 import { isPriority, type Priority } from "@/lib/priority";
 import { TASK_STATUSES, TITLE_TOO_LONG } from "@/lib/schemas/task";
 import { formatTaskDueDateInput, parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
@@ -34,15 +36,15 @@ const DAY_MS = 86_400_000;
 /**
  * What only newer versions of the app know. An app names what it knows in every request (`knows`), and gets it:
  * "subtasks" (#742), as tasks with a `parentId`; "assignees" (#742), a task's `assigneeId` and the `members` of a
- * project; and "attachments" (#748), the files on a task or a note, and when the phone has something to do about them
- * (`files` in the answer). The answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets
- * exactly the answers from before these existed, so installed versions keep working: a new field would change the
- * version of every item it has.
+ * project; "attachments" (#748), the files on a task or a note, and when the phone has something to do about them
+ * (`files` in the answer); and "recordings" (#783), which of those files are a note's recordings, and what became of their
+ * words. The answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets exactly the answers
+ * from before these existed, so installed versions keep working: a new field would change the version of every item it has.
  */
-export const SYNC_FEATURES = ["subtasks", "assignees", "attachments"] as const;
+export const SYNC_FEATURES = ["subtasks", "assignees", "attachments", "recordings"] as const;
 export type SyncFeature = (typeof SYNC_FEATURES)[number];
 export type Knows = Readonly<Record<SyncFeature, boolean>>;
-export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false, attachments: false };
+export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false, attachments: false, recordings: false };
 
 const namesOf = (knows: Knows) => SYNC_FEATURES.filter((name) => knows[name]);
 
@@ -59,9 +61,21 @@ export function knowsToo(knows: Knows): { knows?: SyncFeature[] } {
 export type SyncMember = { id: string; name: string };
 /**
  * A file on a task or a note, as the phone gets it: what it is, and a small picture in base64 to show until the phone has
- * the file. That comes when the phone checks in (src/lib/attachments/mailbox.ts).
+ * the file. That comes when the phone checks in (src/lib/attachments/mailbox.ts). Only an app that knows recordings gets
+ * the last three, which say what they do in an `AttachmentView` (src/lib/attachments/core.ts).
  */
-export type SyncAttachment = { id: string; name: string; type: string; size: number; checksum: string; previewType: string | null; preview: string | null };
+export type SyncAttachment = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  checksum: string;
+  previewType: string | null;
+  preview: string | null;
+  createdAt?: string;
+  recordingSeconds?: number | null;
+  recordingWords?: RecordingWords | null;
+};
 export type FieldValue = string | string[] | SyncMember[] | SyncAttachment[] | null;
 export type Fields = Record<string, FieldValue>;
 
@@ -173,7 +187,12 @@ export function parseSyncRequest(body: unknown): { ok: true; request: SyncReques
 function parseKnows(value: unknown): Knows | null {
   if (value === undefined || value === null) return KNOWS_NOTHING;
   if (!Array.isArray(value) || value.some((name) => typeof name !== "string")) return null;
-  return { subtasks: value.includes("subtasks"), assignees: value.includes("assignees"), attachments: value.includes("attachments") };
+  return {
+    subtasks: value.includes("subtasks"),
+    assignees: value.includes("assignees"),
+    attachments: value.includes("attachments"),
+    recordings: value.includes("recordings"),
+  };
 }
 
 function parseChange(change: Record<string, unknown>, kind: string, id: string): ParsedChange {
@@ -211,13 +230,6 @@ export function mayGoBack(
   const mayHave = (record: ItemRecord) =>
     record.userId === userId || (record.userId !== null && owners.has(record.userId) && record.projectId !== null && projects.has(record.projectId));
   return new Set([...last.values()].filter(mayHave).map((record) => record.itemId));
-}
-
-/** A time as the API writes them (ISO 8601 in UTC), or null. */
-export function parseInstant(value: unknown): Date | null {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 /** A day as `yyyy-MM-dd`, at midnight UTC, or null when it isn't one. */
@@ -387,14 +399,15 @@ export function projectFields(
   };
 }
 
-type AttachmentRow = Omit<SyncAttachment, "preview"> & { preview: Uint8Array | null };
+type AttachmentRow = Omit<Required<SyncAttachment>, "preview" | "createdAt"> & { preview: Uint8Array | null; createdAt: Date };
 
-/** An item's files for an app that knows them, read-only, in the order they were added; no such field for one that doesn't. */
+/** An item's files for an app that knows them, read-only, in the order they were added or recorded; no such field for one that doesn't. */
 function filesOf(row: { attachments?: readonly AttachmentRow[] }, knows: Knows): { attachments?: SyncAttachment[] } {
   if (!knows.attachments) return {};
   return {
-    attachments: (row.attachments ?? []).map(({ id, name, type, size, checksum, previewType, preview }) => {
-      return { id, name, type, size, checksum, previewType, preview: preview && Buffer.from(preview).toString("base64") };
+    attachments: (row.attachments ?? []).map(({ id, name, type, size, checksum, previewType, preview, createdAt, recordingSeconds, recordingWords }) => {
+      const file = { id, name, type, size, checksum, previewType, preview: preview && Buffer.from(preview).toString("base64") };
+      return knows.recordings ? { ...file, createdAt: createdAt.toISOString(), recordingSeconds, recordingWords } : file;
     }),
   };
 }
@@ -512,9 +525,12 @@ export function withoutPreviews(item: SyncItem): SyncItem {
   return files ? { ...item, fields: { ...item.fields, attachments: files.map((file) => ({ ...file, preview: null })) } } : item;
 }
 
-/** A field's value as the phone holds it: text, null, or a set (compared in order): of members too, and of files, which never change. */
+/**
+ * A field's value as the phone holds it: text, null, or a set (compared in order): of members too, and of files, of which
+ * only what became of a recording's words changes.
+ */
 function comparable(value: unknown): unknown {
-  if (Array.isArray(value)) return [...new Set(value.map((entry) => (isRecord(entry) ? JSON.stringify([entry.id, entry.name]) : String(entry))))].sort();
+  if (Array.isArray(value)) return [...new Set(value.map((entry) => (isRecord(entry) ? JSON.stringify([entry.id, entry.name, entry.recordingWords]) : String(entry))))].sort();
   if (value === undefined || value === null) return null;
   return typeof value === "string" ? value : String(value);
 }
@@ -542,10 +558,9 @@ export function changedWithIt(had: Fields | null, sent: Record<string, unknown>,
   return savedDifferently({ ...nothing, ...had, ...sent }, saved);
 }
 
-/** When a new item was made: the phone's time for it, unless that is in the future or before AI Multi existed. */
+/** When a new item was made: the phone's time for it, unless that can't be right (`madeAt`). */
 export function createdAtFrom(fields: Record<string, unknown>, now: Date): Date {
-  const sent = parseInstant(fields.createdAt);
-  return sent && sent.getTime() <= now.getTime() && sent.getUTCFullYear() >= 2000 ? sent : now;
+  return madeAt(fields.createdAt, now);
 }
 
 /** When a change put the item in the trash: the phone's time, but never later than now. */

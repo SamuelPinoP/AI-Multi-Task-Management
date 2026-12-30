@@ -1,117 +1,19 @@
-import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
-import type { AttachAnswer, CheckIn, CheckInAnswer, SendLink } from "../../src/lib/attachments/core";
-import type { SyncAttachment } from "../../src/lib/mobile/sync-core";
-import { addTask, attachments, file, fixture, inCloud, kept, letAWeekPass, listen, openTask, pick } from "./attached-files";
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import type { AttachAnswer } from "../../src/lib/attachments/core";
+import { addTask, attachments, file, inCloud, kept, letAWeekPass, listen, openTask, pick } from "./attached-files";
 import { addEditor, endSession, queryDatabase, signUpAndLogIn, uniqueName } from "./helpers";
-import { connectPhone, messagesFor, newAddress } from "./phone";
+import { connectPhone, messagesFor } from "./phone";
+import { bytesOf, json, KNOWS, phoneWithFiles, sha256, SOON, tinyFile, type Answer, type Item, type Parent } from "./phone-with-files";
 
 // Files on tasks and notes, on phones with the Android app (#748): the requests a version of the app that keeps them
 // sends, against the local server. The folder the app serves in place of the R2 bucket takes links signed for one file,
-// like the bucket, and the phone has no cookie, so the links it gets have to be enough.
+// like the bucket, and the phone has no cookie, so the links it gets have to be enough. A note's recordings are in
+// recordings.spec.ts.
 
-type Fields = Record<string, unknown> & { attachments?: SyncAttachment[] };
-type Item = { kind: string; id: string; version: string | null; deletedAt: string | null; fields: Fields | null };
-type Answer = { results: { status: string; version?: string }[]; items: Item[]; cursor: string; more: boolean; push: boolean; knows?: string[]; files?: string };
-type Parent = { kind: "note" | "task"; id: string };
-
-const KNOWS = ["subtasks", "assignees", "attachments"];
 /** The smallest picture there is, as a phone's preview of a photo. */
 const PREVIEW = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-/** How soon something shows on a page that's open, once the server knows of it. */
-const SOON = { timeout: 10_000 };
-
-const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
-const bytesOf = (name: string) => readFileSync(fixture(name));
 const idIn = (address: string) => address.split("/").pop()!;
-/** What attaching a file says, for one that AI Multi refuses. */
-const tinyFile = (parent: Parent) => ({ id: randomUUID(), parent, name: "a.txt", size: 1, checksum: "0".repeat(64), preview: null });
-
-async function json<T = { id: string }>(response: APIResponse): Promise<T> {
-  expect(response.ok(), `${response.url()}: ${await response.text()}`).toBe(true);
-  return (await response.json()) as T;
-}
-
-/**
- * A phone that keeps files, as the contract in #748 has it: it syncs, checks in when the sync's `files` isn't what its last
- * check-in answered, and then downloads, sends and deletes what it's told to, until there's nothing left to do.
- */
-async function phoneWithFiles(page: Page, request: APIRequestContext, { scopes }: { scopes?: string[] } = {}) {
-  const phone = await connectPhone(page, request, scopes);
-  const address = newAddress();
-  const items = new Map<string, Item>();
-  const files = new Map<string, Buffer>();
-  let cursor: string | null = null;
-  let told: string | undefined;
-  let answered: string | undefined;
-
-  const call = (method: string, path: string, data?: unknown) =>
-    request.fetch(`/api/mobile/${path}`, { method, headers: { authorization: `Bearer ${phone.token}` }, data });
-
-  /** Sends changes and reads to the end. */
-  async function sync(changes: unknown[] = []) {
-    const results: Answer["results"] = [];
-    for (let left = changes, more = true; more; left = []) {
-      const answer: Answer = await json<Answer>(await call("POST", "sync", { account: phone.userId, cursor, knows: KNOWS, push: address, changes: left }));
-      results.push(...answer.results);
-      for (const item of answer.items) items.set(`${item.kind}:${item.id}`, item);
-      ({ cursor, more, files: told } = answer);
-    }
-    return results;
-  }
-
-  async function checkIn(said: Partial<CheckIn> = {}) {
-    const answer = await json<CheckInAnswer>(await call("POST", "attachments/device", { held: [...files.keys()], ...said }));
-    for (const id of answer.drop) files.delete(id);
-    answered = answer.version;
-    return answer;
-  }
-
-  /** Straight to the cloud, with the headers it was told and nothing else. */
-  async function send({ id, url, headers, checksum }: SendLink) {
-    expect(sha256(files.get(id)!)).toBe(checksum);
-    expect((await request.put(url, { headers, data: files.get(id)! })).status()).toBe(200);
-    return id;
-  }
-
-  /** What it does when a push message comes: syncs, and does what there is to do about files. */
-  async function catchUp(said: Partial<CheckIn> = {}) {
-    await sync();
-    if (told === answered && !Object.keys(said).length) return;
-    for (let news: Partial<CheckIn> | null = said; news; ) {
-      const { get, send: toSend } = await checkIn(news);
-      for (const { id, url, size, checksum } of get) {
-        const bytes = await (await request.get(url)).body();
-        expect([bytes.length, sha256(bytes)]).toEqual([size, checksum]);
-        files.set(id, bytes);
-      }
-      const sent: string[] = [];
-      for (const link of toSend) sent.push(await send(link));
-      news = get.length || sent.length ? { sent } : null;
-    }
-  }
-
-  /** Attaches a file, and sends it if another device needs it. */
-  async function attach(parent: Parent, name: string, preview: string | null = null) {
-    const [id, bytes] = [randomUUID(), bytesOf(name)];
-    const answer = await json<AttachAnswer>(await call("POST", "attachments", { id, parent, name, size: bytes.length, checksum: sha256(bytes), preview }));
-    files.set(id, bytes);
-    if (answer.send) await catchUp({ sent: [await send(answer.send)] });
-    return id;
-  }
-
-  /** Forgets how far it had read, as after a 410. */
-  function startOver() {
-    cursor = null;
-    items.clear();
-  }
-
-  /** The names of the files on an item, or null when the phone doesn't have it. */
-  const on = ({ kind, id }: Parent) => items.get(`${kind}:${id}`)?.fields?.attachments?.map((each) => each.name) ?? null;
-
-  return { ...phone, address, items, files, call, sync, checkIn, catchUp, attach, startOver, on };
-}
 
 async function addProject(owner: Page) {
   return (await json(await owner.request.post("/api/projects", { data: { name: uniqueName("E2E phone files") } }))).id;

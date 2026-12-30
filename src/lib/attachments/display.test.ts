@@ -31,6 +31,16 @@ test("detects the kind from the stored type or the extension", () => {
   assert.equal(attachmentKind("application/octet-stream", "mystery"), "file");
 });
 
+test("a recording is sound, though its file is one that videos use too (#783)", () => {
+  for (const [type, name] of [["audio/webm", "Recording.webm"], ["audio/mp4", "Recording.mp4"], ["audio/mp4", "Recording.m4a"], ["audio/ogg", "Recording.ogg"]]) {
+    assert.equal(attachmentKind(type, name), "audio", name);
+    assert.equal(shownType(type, name), type, name);
+  }
+  assert.equal(attachmentTypeLabel("audio", "Recording.webm"), "WEBM audio");
+  // Without that type they're videos, as they were.
+  assert.deepEqual([attachmentKind("", "clip.webm"), attachmentKind("video/mp4", "clip.mp4"), shownType("", "clip.webm")], ["video", "video", "video/webm"]);
+});
+
 test("only previewable kinds open inline", () => {
   for (const kind of ["image", "video", "pdf", "docx", "text"] as const) {
     assert.equal(canPreviewKind(kind), true, kind);

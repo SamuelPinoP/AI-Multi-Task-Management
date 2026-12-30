@@ -13,6 +13,7 @@ import { syncGithubAfter } from "@/lib/github-sync";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess } from "@/lib/project-access";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
+import { asSent } from "@/lib/workspace-lists";
 
 type TaskPageProps = { params: Promise<{ id: string }> };
 
@@ -70,6 +71,6 @@ export default async function TaskPage({ params }: TaskPageProps) {
   // The same shape /api/tasks returns, with dates as strings.
   const initialTask = JSON.parse(JSON.stringify(task)) as Task;
   return (
-    <TaskPageView initialTask={initialTask} attachments={attachments} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />
+    <TaskPageView initialTask={initialTask} attachments={asSent(attachments)} parent={parent} canEdit={canEdit} estimate={estimate} github={github} />
   );
 }
