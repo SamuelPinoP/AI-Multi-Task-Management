@@ -18,7 +18,8 @@ import { visibleTaskWhere } from "@/lib/task-include";
 
 // Connecting a project to a repository through the "AI Multi" GitHub App (#487). One trip to GitHub and back:
 //
-// 1. Connect goes to GitHub's account page. GitHub asks the person once; after that it sends them straight back.
+// 1. Connect goes to GitHub's account page. GitHub asks the person once; after that it sends them straight back, with a
+//    code that works once. A callback that comes too late for its code starts this step again.
 // 2. The callback asks GitHub who they are and which repositories both they and the app can open. If the app isn't
 //    installed anywhere they can reach, it goes on to the install page, and /api/github/setup brings them back to step 1.
 // 3. The project's page opens the picker, and connecting takes only a repository from that list.

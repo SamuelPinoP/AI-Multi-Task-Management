@@ -8,6 +8,7 @@ import {
   githubAppSettings,
   githubInstallations,
   githubInstallUrl,
+  type GithubAccountProblem,
   type GithubAppSettings,
 } from "./github-app";
 import { LABEL_NAME_MAX } from "./labels";
@@ -710,13 +711,18 @@ const EXCHANGE = { code: "the-code", redirectUri: "https://app.example.test/api/
 
 type Installations = Record<string, { suspended?: boolean; status?: number; repositories: { id: number; full_name: string; private?: boolean }[] }>;
 
+/** GitHub's answer to a code: a token for eight hours. */
+const TOKEN = { access_token: "ghu_person", token_type: "bearer", scope: "", expires_in: 28_800, refresh_token: "ghr_person", refresh_token_expires_in: 15_897_600 };
+/** The same from an App that turned expiring tokens off. */
+const ENDLESS_TOKEN = { access_token: "ghu_person", token_type: "bearer", scope: "" };
+
 /** A GitHub where the person (@mona) can reach the given installations; `overrides` answers first. */
 function personsGithub(installations: Installations, overrides: (call: Call) => Answer | undefined = () => undefined) {
   return fakeFetch((call) => {
     const url = new URL(call.url);
     const override = overrides(call);
     if (override) return override;
-    if (url.pathname === "/login/oauth/access_token") return { body: { access_token: "ghu_person", token_type: "bearer" } };
+    if (url.pathname === "/login/oauth/access_token") return { body: TOKEN };
     if (url.pathname === "/user") return { body: { login: "mona", id: 7 } };
     if (url.pathname === "/user/installations") {
       return { body: { installations: Object.entries(installations).map(([id, { suspended }]) => ({ id: Number(id), suspended_at: suspended ? "2026-12-01T00:00:00Z" : null })) } };
@@ -731,7 +737,13 @@ function personsGithub(installations: Installations, overrides: (call: Call) => 
   });
 }
 
-test("the person's account says who they are and what they can connect, and its token is given back", async () => {
+async function confirmed(github: { fetch: typeof globalThis.fetch }) {
+  const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch });
+  assert.ok(!("problem" in account), JSON.stringify(account));
+  return account;
+}
+
+test("the person's account says who they are and what they can connect", async () => {
   const many = Array.from({ length: 150 }, (_, index) => ({ id: 2000 + index, full_name: `acme/repo-${String(index).padStart(3, "0")}`, private: true }));
   const github = personsGithub({
     "501": { repositories: many },
@@ -740,8 +752,7 @@ test("the person's account says who they are and what they can connect, and its 
     // An organization behind its own single sign-on.
     "504": { status: 403, repositories: [] },
   });
-  const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch });
-  assert.ok(account);
+  const account = await confirmed(github);
   assert.equal(account.username, "mona");
   assert.equal(account.installed, true);
   assert.equal(account.truncated, false);
@@ -761,17 +772,40 @@ test("the person's account says who they are and what they can connect, and its 
     redirect_uri: "https://app.example.test/api/github/callback",
     code_verifier: "v-1",
   });
-  const last = github.calls.at(-1)!;
+  assert.ok(github.calls.every((call) => call.cache === "no-store"));
+});
+
+test("a token that ends by itself keeps the person's authorization, and one that wouldn't is given back (#863)", async (t) => {
+  // Revoking the last token ends the authorization too, and GitHub would ask for it on every trip.
+  const expiring = personsGithub({ "501": { repositories: [] } });
+  await confirmed(expiring);
+  assert.deepEqual(expiring.to("/applications/Iv23liTestClient/token"), []);
+
+  const giveEndless = (call: Call) => (call.url.endsWith("/access_token") ? { body: ENDLESS_TOKEN } : undefined);
+  const endless = personsGithub({ "501": { repositories: [] } }, giveEndless);
+  await confirmed(endless);
+  const last = endless.calls.at(-1)!;
   assert.equal(`${last.method} ${last.url}`, "DELETE https://api.github.com/applications/Iv23liTestClient/token");
   assert.equal(last.headers.get("authorization"), `Basic ${Buffer.from("Iv23liTestClient:test-client-secret").toString("base64")}`);
   assert.deepEqual(JSON.parse(last.body), { access_token: "ghu_person" });
-  assert.ok(github.calls.every((call) => call.cache === "no-store"));
+
+  // It goes back even when GitHub stops answering halfway, and failing to give it back changes nothing for the person.
+  const log = watchLog(t);
+  const broken = personsGithub({ "501": { status: 502, repositories: [] } }, giveEndless);
+  assert.deepEqual(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: broken.fetch }), { problem: "unavailable" });
+  assert.equal(broken.calls.at(-1)?.method, "DELETE");
+  const kept = personsGithub({}, (call) => (call.method === "DELETE" ? { status: 500 } : giveEndless(call)));
+  assert.equal((await confirmed(kept)).username, "mona");
+  assert.deepEqual(log(), [
+    ["github_app_request_failed", { step: "person-read", status: 502 }],
+    ["github_app_request_failed", { step: "person-token-revoke", status: 500 }],
+  ]);
 });
 
 test("an account the app isn't installed for has nothing to connect yet", async () => {
   const nowhere: Installations[] = [{}, { "503": { suspended: true, repositories: [{ id: 3, full_name: "old/suspended" }] } }];
   for (const installations of nowhere) {
-    const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: personsGithub(installations).fetch });
+    const account = await confirmed(personsGithub(installations));
     assert.deepEqual(account, { username: "mona", installed: false, repositories: [], truncated: false });
   }
 });
@@ -779,36 +813,38 @@ test("an account the app isn't installed for has nothing to connect yet", async 
 test("the picker's list stops at a thousand repositories, and says so", async () => {
   const repositories = Array.from({ length: 1234 }, (_, index) => ({ id: index + 1, full_name: `big/repo-${index}` }));
   const github = personsGithub({ "501": { repositories } });
-  const account = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch });
-  assert.equal(account?.repositories.length, 1000);
-  assert.equal(account?.truncated, true);
+  const account = await confirmed(github);
+  assert.equal(account.repositories.length, 1000);
+  assert.equal(account.truncated, true);
   assert.equal(github.to("/user/installations/501/repositories").length, 10);
 
-  const exactly = await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: personsGithub({ "501": { repositories: repositories.slice(0, 1000) } }).fetch });
-  assert.equal(exactly?.repositories.length, 1000);
-  assert.equal(exactly?.truncated, false);
+  const exactly = await confirmed(personsGithub({ "501": { repositories: repositories.slice(0, 1000) } }));
+  assert.equal(exactly.repositories.length, 1000);
+  assert.equal(exactly.truncated, false);
 });
 
-test("a refused code or a silent GitHub confirms nobody, and a token still goes back", async (t) => {
+test("when GitHub confirms nobody, its reason says what the person can do and the log names it", async (t) => {
   const log = watchLog(t);
-  // GitHub refuses a code with a 200 and an error.
-  const refused = personsGithub({}, (call) => (call.url.endsWith("/access_token") ? { body: { error: "bad_verification_code" } } : undefined));
-  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: refused.fetch }), null);
-  assert.equal(refused.calls.length, 1);
-
-  const broken = personsGithub({ "501": { status: 502, repositories: [] } });
-  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: broken.fetch }), null);
-  assert.equal(broken.calls.at(-1)?.method, "DELETE");
-
-  // Failing to give it back changes nothing for the person: GitHub ends it within hours.
-  const kept = personsGithub({}, (call) => (call.method === "DELETE" ? { status: 500 } : undefined));
-  assert.equal((await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: kept.fetch }))?.username, "mona");
-
-  assert.equal(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: async () => Promise.reject(new TypeError("fetch failed")) }), null);
+  // GitHub refuses a code with a 200 and one of these errors.
+  const refusals: [answer: Answer, problem: GithubAccountProblem, error?: string][] = [
+    [{ body: { error: "bad_verification_code" } }, "stale-code", "bad_verification_code"],
+    [{ body: { error: "unverified_user_email" } }, "unverified", "unverified_user_email"],
+    [{ body: { error: "incorrect_client_credentials" } }, "settings", "incorrect_client_credentials"],
+    [{ body: { error: "redirect_uri_mismatch" } }, "settings", "redirect_uri_mismatch"],
+    [{ body: { error: "something_new" } }, "failed", "something_new"],
+    // Whatever else an answer holds stays out of the log.
+    [{ body: { error: "The code the-code was refused" } }, "failed"],
+    [{ status: 404 }, "failed"],
+    [{ status: 503 }, "unavailable"],
+  ];
+  for (const [answer, problem] of refusals) {
+    const github = personsGithub({}, (call) => (call.url.endsWith("/access_token") ? answer : undefined));
+    assert.deepEqual(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: github.fetch }), { problem }, JSON.stringify(answer));
+    assert.equal(github.calls.length, 1);
+  }
+  assert.deepEqual(await confirmGithubAccount(SETTINGS, EXCHANGE, { fetch: async () => Promise.reject(new TypeError("fetch failed")) }), { problem: "unavailable" });
   assert.deepEqual(log(), [
-    ["github_app_request_failed", { step: "person-token", status: 200 }],
-    ["github_app_request_failed", { step: "person-read", status: 502 }],
-    ["github_app_request_failed", { step: "person-token-revoke", status: 500 }],
+    ...refusals.map(([{ status = 200 }, , error]) => ["github_app_request_failed", { step: "person-token", status, ...(error && { error }) }]),
     ["github_app_request_failed", { step: "person", error: "TypeError" }],
   ]);
 });
