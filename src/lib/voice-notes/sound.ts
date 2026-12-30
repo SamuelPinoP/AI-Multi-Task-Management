@@ -23,6 +23,8 @@ const PIECE_MS = 1_000;
 const PIECE_INDEX_BYTES = 32;
 /** A recording can be as big as any other file, with its index. It stops a little before. */
 const MOST_BYTES = STANDARD_FILE_SIZE_LIMIT - 64 * 1024;
+/** What a browser writes before any sound is smaller than this: up to 1.2 KB in the ones tried. */
+const EMPTY_BYTES = 2_048;
 
 export type Sound = { file: Blob; extension: string; seconds: number };
 
@@ -49,6 +51,17 @@ const typeHere = () => TYPES.find(({ records }) => MediaRecorder.isTypeSupported
 
 export function canRecordSound() {
   return typeof MediaRecorder !== "undefined" && "mediaDevices" in navigator && Boolean(typeHere());
+}
+
+/** The file with its length and an index. Null for an MP4, which has both, and when this can't make out what the browser wrote. */
+async function finish(file: Blob) {
+  if (file.type !== "audio/webm") return null;
+  try {
+    return finishWebm(new Uint8Array(await file.arrayBuffer()));
+  } catch (error) {
+    console.error("A recording's file couldn't be finished:", error);
+    return null;
+  }
 }
 
 /** Starts to record, once the person lets it. Rejects as `getUserMedia` does. */
@@ -132,9 +145,11 @@ function recordFrom(microphone: MediaStream, letGo: () => void, { onLevel, onTak
     async stop() {
       await end();
       const file = new Blob(pieces, { type });
-      if (type !== "audio/webm") return file.size ? { file, extension, seconds: Math.floor(clock.elapsed() / 1000) } : null;
-      const finished = finishWebm(new Uint8Array(await file.arrayBuffer()));
-      return finished && { file: new Blob([finished.bytes], { type }), extension, seconds: Math.floor(finished.seconds) };
+      const finished = await finish(file);
+      if (finished) return { file: new Blob([finished.bytes], { type }), extension, seconds: Math.floor(finished.seconds) };
+      // It's kept as the browser wrote it, unless it's too short to have any sound: better without a length than lost.
+      const seconds = Math.floor(clock.elapsed() / 1000);
+      return seconds > 0 && file.size > EMPTY_BYTES ? { file, extension, seconds } : null;
     },
     cancel: () => void end(),
   };

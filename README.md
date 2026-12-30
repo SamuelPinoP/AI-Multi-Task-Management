@@ -704,7 +704,8 @@ can't make one, and it can be 10 MB, which is about 40 minutes.
 **The file** is WebM with Opus sound wherever the browser records that. Only Safari
 before 18.4 doesn't, and makes an MP4. A browser writes a WebM as it goes, without its
 length and without an index, so some players can't show how long it is or move through
-it. `src/lib/voice-notes/webm.ts` adds both before the file is kept.
+it. `src/lib/voice-notes/webm.ts` adds both before the file is kept. A file that it can't
+make out is kept as the browser wrote it.
 
 ## Project chat attachment storage
 

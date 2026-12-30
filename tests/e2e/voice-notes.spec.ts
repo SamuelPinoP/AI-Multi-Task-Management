@@ -519,6 +519,42 @@ test("a recording ends by itself when it's as big as a file can be, or the micro
   await expect.poll(() => player(page, /^Recording 2 · /).locator("audio").evaluate((audio) => (audio as HTMLAudioElement).currentTime)).toBeGreaterThan(0.2);
 });
 
+test("a file that can't be given its length is kept as the browser wrote it", async ({ page }) => {
+  test.setTimeout(90_000);
+  await fakeMicrophone(page);
+  await withoutSpeech(page);
+  await page.addInitScript(() => {
+    // The page can't make out what the recorder wrote, the first time it looks.
+    const { arrayBuffer } = Blob.prototype;
+    let hasLooked = false;
+    Blob.prototype.arrayBuffer = function (this: Blob) {
+      if (hasLooked || this.type !== "audio/webm") return arrayBuffer.call(this);
+      hasLooked = true;
+      return Promise.resolve(new ArrayBuffer(this.size));
+    };
+  });
+  await signUpAndLogIn(page, "Voice note");
+  const id = await addNote(page, { title: "On the tram" });
+  await record(page, id, false, 2);
+  const [first] = (await saved(page, id, 1)).attachments;
+  expect(first.recordingSeconds).toBeGreaterThanOrEqual(2);
+  await expect(player(page)).toContainText(`0:0${first.recordingSeconds}`);
+  await player(page).getByRole("button", { name: "Play the recording" }).click();
+  await expect.poll(() => position(page)).toBeGreaterThan(0.2);
+
+  // Safari before version 18.4 only makes MP4 files, which say how long they are.
+  await page.addInitScript(() => {
+    const { isTypeSupported } = MediaRecorder;
+    MediaRecorder.isTypeSupported = (type) => type.startsWith("audio/mp4") && isTypeSupported.call(MediaRecorder, type);
+  });
+  await record(page, id, false, 2);
+  const [, second] = (await saved(page, id, 2)).attachments;
+  expect([second.name, second.type]).toEqual(["Recording 2.m4a", "audio/mp4"]);
+  expect(second.recordingSeconds).toBeGreaterThanOrEqual(2);
+  await player(page, /^Recording 2 · /).getByRole("button", { name: "Play the recording" }).click();
+  await expect.poll(() => player(page, /^Recording 2 · /).locator("audio").evaluate((audio) => (audio as HTMLAudioElement).currentTime)).toBeGreaterThan(0.2);
+});
+
 test("a refused microphone says how to allow it, and one that a call takes comes back", async ({ page }) => {
   test.setTimeout(90_000);
   const microphone = await fakeMicrophone(page);
