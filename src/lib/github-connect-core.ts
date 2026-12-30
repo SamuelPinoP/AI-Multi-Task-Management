@@ -27,6 +27,22 @@ export function readGithubChoices(value: unknown): GithubRepositoryChoice[] {
   });
 }
 
+/** A name without what repositories and projects write differently: "Garden Plans" and "garden-plans" are one. */
+const plainName = (name = "") => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The picker's order: the repository the project has now, which Reconnect usually picks again, then one with the project's
+ * own name, then the rest as they came.
+ */
+export function orderGithubChoices<Choice extends { name: string }>(choices: Choice[], { current, projectName }: { current: string | null; projectName: string }): Choice[] {
+  const wanted = plainName(projectName);
+  const rank = ({ name }: Choice) => {
+    if (name.toLowerCase() === current?.toLowerCase()) return 0;
+    return wanted && plainName(name.split("/")[1]) === wanted ? 1 : 2;
+  };
+  return [...choices].sort((a, b) => rank(a) - rank(b));
+}
+
 /** The repository a project is connected to through the AI Multi app, as pages know it: its name, "owner/name", and whether its new issues become tasks (#488). */
 export type ConnectedRepository = { repo: string; syncIssues: boolean };
 
@@ -56,6 +72,8 @@ export type GithubTrip = {
   userId: string;
   /** Whether this trip already went by the install page, so finding nothing installed ends it instead of starting over. */
   installed: boolean;
+  /** Set on a second try, after GitHub refused the first one's code: there's no third. */
+  again?: boolean;
 };
 
 export function readGithubTrip(cookie: string | undefined): GithubTrip | null {
@@ -63,7 +81,8 @@ export function readGithubTrip(cookie: string | undefined): GithubTrip | null {
   try {
     const trip = JSON.parse(cookie) as Partial<GithubTrip>;
     const texts = [trip.state, trip.codeVerifier, trip.projectId, trip.userId];
-    if ((trip.step === "account" || trip.step === "install") && typeof trip.installed === "boolean" && texts.every((text) => typeof text === "string" && text)) {
+    const flags = [trip.installed, trip.again ?? false];
+    if ((trip.step === "account" || trip.step === "install") && flags.every((flag) => typeof flag === "boolean") && texts.every((text) => typeof text === "string" && text)) {
       return trip as GithubTrip;
     }
   } catch {
@@ -79,6 +98,13 @@ const ARRIVALS = {
   cancelled: "You cancelled on GitHub, so nothing was connected.",
   requested: "GitHub asked the organization's owners to approve AI Multi. Connect again once they have.",
   busy: "That's a lot of tries in a short time. Wait a few minutes, then connect again.",
+  /** GitHub gives apps nothing about someone until they confirm their email address there. */
+  unverified: "GitHub wants you to confirm your email address first. Do that in your GitHub settings, under Emails, then connect again.",
+  unavailable: "GitHub couldn't be reached. Try again.",
+  /** GitHub refused the app's ID, secret or addresses, which only whoever runs this site can correct. */
+  settings: "GitHub refused AI Multi's own settings. That's ours to fix, so trying again won't help for now.",
+  /** Nothing here remembers the trip, not even its project. */
+  expired: "That took more than an hour, or it began in another browser. Open the project and connect again.",
   failed: "Connecting to GitHub didn't work. Try again.",
   /** Not from a project here: the app was installed, or its repositories changed, on GitHub's own pages. */
   installed: "GitHub saved the repositories AI Multi can open. To use one, open a project and connect it.",

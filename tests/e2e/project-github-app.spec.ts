@@ -34,7 +34,7 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   // Nothing the browser gets from the app holds one of GitHub's tokens.
   const leaks: string[] = [];
   page.on("response", async (response) => {
-    if (response.url().includes("/api/") && /gh[su]_\w{20}/.test(await response.text().catch(() => ""))) leaks.push(response.url());
+    if (response.url().includes("/api/") && /gh[sur]_\w{20}/.test(await response.text().catch(() => ""))) leaks.push(response.url());
   });
 
   await page.goto(`/projects/${projectId}`);
@@ -57,21 +57,24 @@ test("an owner connects a private repository they choose on GitHub, everyone see
   await expect(panel(page).getByRole("link", { name: "#21 Draft the launch plan" })).toBeVisible();
   await expect(panel(page).getByRole("link", { name: "#1 Pick a date" })).toBeVisible();
   await expectAccessible(page, "a connected repository");
+  // The project's new data is in by now, and the page is still at its GitHub section.
+  await expect(panel(page).getByRole("heading", { name: "GitHub" })).toBeInViewport();
 
   // The rest of the project sees it, without the buttons that change it.
   await editor.goto(`/projects/${projectId}`);
   await expect(panel(editor).getByRole("link", { name: "#1 Pick a date" })).toBeVisible();
   await expect(actions(editor)).toHaveText(["Sync now"]);
 
-  // The account keeps the GitHub username. The person's token went back to GitHub, and the app's tokens open this one
-  // repository, for reading: its issues and pull requests, or its workflow runs (#491).
+  // The account keeps the GitHub username. GitHub asked them to authorize the app once, though the trip went by their
+  // account twice, and the app's tokens open this one repository, for reading: its issues and pull requests, or its
+  // workflow runs (#491).
   const { rows } = await queryDatabase(
     `SELECT "githubUsername", (SELECT count(*)::int FROM "GithubRepositoryList" WHERE "userId" = "User".id) AS lists FROM "User" WHERE id = $1`,
     [await sessionUserId(context)],
   );
   expect(rows).toEqual([{ githubUsername: github.login, lists: 0 }]);
-  const { personTokens, installationTokens, installation, repositories } = await github.state();
-  expect(personTokens).toEqual([]);
+  const { timesAsked, codesTried, installationTokens, installation, repositories } = await github.state();
+  expect({ timesAsked, codesTried }).toEqual({ timesAsked: 1, codesTried: 2 });
   expect(installationTokens.length).toBeGreaterThan(0);
   for (const { repository_ids, permissions } of installationTokens) {
     expect(repository_ids).toEqual([repositories[0].id]);
@@ -224,6 +227,42 @@ test("coming back from GitHub without a repository says why", async ({ page, con
   await expect(page.getByText("GitHub saved the repositories AI Multi can open.")).toBeVisible();
 });
 
+test("GitHub's answer opened twice still ends in the picker (#863)", async ({ page, context, playwright }) => {
+  await signUpAndLogIn(page, "GitHub app twice");
+  const projectId = await newProject(page);
+  const github = await loginToGithub(context, { authorized: true, installed: ["plans"], repositories: [{ name: "plans" }] });
+  const next = async (address: string) => (await page.request.get(address, { maxRedirects: 0 })).headers().location;
+  /** GitHub's answer to a new trip. */
+  const setOff = async () => {
+    const response = await page.request.post(`/api/projects/${projectId}/github/connect`, { data: {} });
+    return next(((await response.json()) as { url: string }).url);
+  };
+  /** Opens an address as this browser would, which never sees the answer: the first of two requests. */
+  const openFirst = async (address: string) => {
+    const twin = await playwright.request.newContext({ storageState: await context.storageState() });
+    expect((await twin.get(address, { maxRedirects: 0 })).status()).toBe(303);
+    await twin.dispose();
+  };
+
+  // A reload while GitHub's answer loads. The first request took the code, so the trip starts over by itself.
+  const answer = await setOff();
+  await openFirst(answer);
+  await page.goto(answer);
+  await expect(picker(page).getByRole("option")).toHaveText([`${github.full("plans")}Public`]);
+  expect((await github.state()).codesTried).toBe(3);
+
+  // A browser that opens every address twice. The second trip ends with the list that its first request got.
+  const first = await setOff();
+  await openFirst(first);
+  const second = await next(await next(first));
+  await openFirst(second);
+  await page.goto(second);
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}$`));
+  await picker(page).getByRole("option", { name: github.full("plans") }).click();
+  await expect(panel(page).getByRole("link", { name: github.full("plans") })).toBeVisible();
+  expect((await github.state()).timesAsked).toBe(0);
+});
+
 test("nobody connects a repository, or a GitHub account, that isn't theirs", async ({ page, context, browser }) => {
   await signUpAndLogIn(page, "GitHub app victim");
   const projectId = await newProject(page);
@@ -249,10 +288,13 @@ test("nobody connects a repository, or a GitHub account, that isn't theirs", asy
   const { url } = (await (await other.request.post(`/api/projects/${otherProject}/github/connect`, { data: {} })).json()) as { url: string };
   const back = (await other.request.get(url, { maxRedirects: 0 })).headers().location;
   expect(back).toContain("/api/github/callback?code=");
-  await context.clearCookies({ name: "ai_multi_task_github_trip" });
+  // On a trip of their own, or on none.
+  await page.request.post(`/api/projects/${projectId}/github/connect`, { data: {} });
   await page.goto(back);
-  await expect(page).toHaveURL(/\/projects\?github=failed$/);
-  await expect(page.getByText("Connecting to GitHub didn't work. Try again.")).toBeVisible();
+  await expect(panel(page).getByRole("alert")).toHaveText("Connecting to GitHub didn't work. Try again.");
+  await page.goto(back);
+  await expect(page).toHaveURL(/\/projects\?github=expired$/);
+  await expect(page.getByText("That took more than an hour, or it began in another browser. Open the project and connect again.")).toBeVisible();
   const { rows } = await queryDatabase(`SELECT "githubUsername" FROM "User" WHERE id = $1`, [await sessionUserId(context)]);
   expect(rows[0].githubUsername).not.toBe(theirs.login);
   await otherContext.close();

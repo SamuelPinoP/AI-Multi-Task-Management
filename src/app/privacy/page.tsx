@@ -546,8 +546,8 @@ export default function PrivacyPage() {
           <li>
             <strong>What AI Multi reads when you connect:</strong> your GitHub username, and the names of the repositories
             that both you and the app can open, with whether each is private, so you can choose one. GitHub asks you to
-            confirm your account the first time, and gives AI Multi a token for it, which AI Multi uses only for this, gives
-            back at once and never stores. It never sees your GitHub password.
+            confirm your account the first time, and gives AI Multi a token for it each time you connect. AI Multi uses it only
+            for this and never stores it, and it stops working after 8 hours at most. AI Multi never sees your GitHub password.
           </li>
           <li>
             <strong>What it reads after that:</strong> when someone opens the project&apos;s page, the repository&apos;s
@@ -605,7 +605,8 @@ export default function PrivacyPage() {
             repository, and deletes its name and its checks&apos; last failures from the project, and its pull requests and
             issues from the project&apos;s tasks. Tasks made from its issues or its failing checks, or sent there, stay in the
             project and no longer follow an issue, and the issues stay on GitHub. The app stays installed on GitHub until you
-            uninstall it there, in your settings under Applications, which ends its access to every repository at once.
+            uninstall it there, in your settings under Applications, which ends its access to every repository at once. You can
+            take back the confirmation of your account there too, under Authorized GitHub Apps.
           </li>
         </ul>
       </LegalSection>

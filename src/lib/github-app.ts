@@ -1,7 +1,7 @@
 // The "AI Multi" GitHub App (#487): its settings, the JWT it signs, the installation tokens it gets in exchange, and the
 // two trips to GitHub that connect a repository. fetch, the clock and the wait are passed in, so unit tests use a fake
-// GitHub (github-app.test.ts); src/lib/github-connect.ts makes what the server uses. Logs name the step and GitHub's
-// status, never a token, a code or the key.
+// GitHub (github-app.test.ts); src/lib/github-connect.ts makes what the server uses. Logs name the step, GitHub's status
+// and its name for the error, never a token, a code or the key.
 import { createPrivateKey, sign } from "node:crypto";
 import { readCheckRun, readWorkflowNames, type CheckRun } from "@/lib/github-checks-core";
 import { MAX_GITHUB_CHOICES, type GithubRepositoryChoice } from "@/lib/github-connect-core";
@@ -26,7 +26,7 @@ import { labelNameKey } from "@/lib/labels";
 const TIMEOUT_MS = 8_000;
 /** GitHub gives up on a request after 10 seconds and says so. A new issue waits for that, or nobody would know whether it's there. */
 const WRITE_TIMEOUT_MS = 12_000;
-/** Giving a person's token back is a courtesy, so it waits less: GitHub ends the token by itself within hours. */
+/** Someone waits while a person's token is revoked, and nothing depends on it. */
 const REVOKE_TIMEOUT_MS = 3_000;
 
 export type GithubAppSettings = {
@@ -80,8 +80,8 @@ async function isRateLimited(response: Response) {
   return typeof said?.message === "string" && /rate limit/i.test(said.message);
 }
 
-function logFailure(step: string, status: number) {
-  console.error("github_app_request_failed", { step, status });
+function logFailure(step: string, status: number, error?: string) {
+  console.error("github_app_request_failed", { step, status, ...(error && { error }) });
 }
 
 // ---- A connected repository, as the App -----------------------------------------------------------------------------
@@ -492,10 +492,29 @@ const PAGE_SIZE = 100;
 type ApiInstallation = { id?: unknown; suspended_at?: unknown };
 type ApiRepository = { id?: unknown; full_name?: unknown; private?: unknown };
 
+/**
+ * Why nobody was confirmed. All but the first are ways a trip can end (`GithubArrival`); that one, a code that was used
+ * already or is over ten minutes old, is worth another trip, which gets a code of its own.
+ */
+export type GithubAccountProblem = "stale-code" | "unverified" | "settings" | "unavailable" | "failed";
+
+/** GitHub's names for its reasons to give no token, and what they come down to. */
+const TOKEN_ERRORS = new Map<string | undefined, GithubAccountProblem>([
+  ["bad_verification_code", "stale-code"],
+  ["unverified_user_email", "unverified"],
+  ["incorrect_client_credentials", "settings"],
+  ["redirect_uri_mismatch", "settings"],
+]);
+
+/** GitHub's name for an error, such as "bad_verification_code", or undefined when it's anything else, which the log doesn't take. */
+export const githubErrorName = (error: unknown) => (typeof error === "string" && /^[a-z_]{1,60}$/.test(error) ? error : undefined);
+
 class GithubError extends Error {
   constructor(
     readonly step: string,
     readonly status: number,
+    /** GitHub's name for it, when it gives one. */
+    readonly error?: string,
   ) {
     super(`GitHub answered ${status} to ${step}`);
     this.name = "GithubError";
@@ -505,15 +524,14 @@ class GithubError extends Error {
 /**
  * Trades the code GitHub sent back for the person's token, and asks GitHub with it who they are and which repositories
  * both they and the App can open. GitHub's word is all that counts: the installation named in the address after installing
- * can be forged, so nothing reads it. The token never leaves this function, which revokes it. Null when GitHub refuses the
- * code or doesn't answer.
+ * can be forged, so nothing reads it. The token never leaves this function.
  */
 export async function confirmGithubAccount(
   settings: GithubAppSettings,
   { code, redirectUri, codeVerifier }: { code: string; redirectUri: string; codeVerifier: string },
   { fetch = globalThis.fetch }: { fetch?: typeof globalThis.fetch } = {},
-): Promise<ConfirmedGithubAccount | null> {
-  let token: string | null = null;
+): Promise<ConfirmedGithubAccount | { problem: GithubAccountProblem }> {
+  let endless: string | null = null;
   try {
     const response = await fetch(`${settings.webUrl}/login/oauth/access_token`, {
       method: "POST",
@@ -528,17 +546,25 @@ export async function confirmGithubAccount(
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    const body = (await response.json().catch(() => null)) as { access_token?: unknown } | null;
+    const body = (await response.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown; error?: unknown } | null;
     // GitHub refuses a code with a 200 and an `error`, so only a token counts.
-    if (typeof body?.access_token !== "string" || !body.access_token) throw new GithubError("person-token", response.status);
-    token = body.access_token;
-    return await readAccount(settings, token, fetch);
+    if (typeof body?.access_token !== "string" || !body.access_token) {
+      throw new GithubError("person-token", response.status, githubErrorName(body?.error));
+    }
+    // Revoking someone's last token also ends their authorization, so GitHub would ask for it again on every trip, and twice
+    // on the first. A token that ends by itself, after eight hours, is only forgotten. They all do, unless the App's settings
+    // on GitHub say otherwise.
+    if (typeof body.expires_in !== "number") endless = body.access_token;
+    return await readAccount(settings, body.access_token, fetch);
   } catch (error) {
-    if (error instanceof GithubError) logFailure(error.step, error.status);
-    else console.error("github_app_request_failed", { step: "person", error: error instanceof Error ? error.name : "UnknownError" });
-    return null;
+    if (!(error instanceof GithubError)) {
+      console.error("github_app_request_failed", { step: "person", error: error instanceof Error ? error.name : "UnknownError" });
+      return { problem: "unavailable" };
+    }
+    logFailure(error.step, error.status, error.error);
+    return { problem: TOKEN_ERRORS.get(error.error) ?? (error.status >= 500 ? "unavailable" : "failed") };
   } finally {
-    if (token) await revokePersonToken(settings, token, fetch);
+    if (endless) await revokePersonToken(settings, endless, fetch);
   }
 }
 
@@ -590,7 +616,7 @@ async function readAccount(settings: GithubAppSettings, token: string, fetch: ty
   };
 }
 
-/** Ends the person's token now that it has done its one job. Their authorization stays, so GitHub doesn't ask them again. */
+/** Ends a person's token that wouldn't end by itself. */
 async function revokePersonToken(settings: GithubAppSettings, token: string, fetch: typeof globalThis.fetch) {
   try {
     const response = await fetch(`${settings.apiUrl}/applications/${encodeURIComponent(settings.clientId)}/token`, {

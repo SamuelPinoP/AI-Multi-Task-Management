@@ -240,6 +240,7 @@ export default async function ProjectDetailPage({
 
         <GithubPanel
           projectId={project.id}
+          projectName={project.name}
           repo={project.githubRepo}
           connected={githubConnected}
           rules={{ syncIssues: project.githubIssuesSince !== null, startOnOpen: project.githubStartOnOpen, finishOnMerge: project.githubFinishOnMerge }}

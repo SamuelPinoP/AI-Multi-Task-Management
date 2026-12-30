@@ -7,6 +7,7 @@ import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/cn";
+import { orderGithubChoices } from "@/lib/github-connect-core";
 import { matchPickerOption } from "@/lib/picker-match";
 
 type Choice = { id: string; name: string; private: boolean };
@@ -20,6 +21,7 @@ export function GithubRepositoryPicker({
   open,
   onOpenChange,
   endpoint,
+  projectName,
   current,
   opening,
   onGoToGithub,
@@ -29,7 +31,9 @@ export function GithubRepositoryPicker({
   onOpenChange: (open: boolean) => void;
   /** The project's GitHub route. */
   endpoint: string;
-  /** The repository the project has now, which comes first: Reconnect usually picks it again. */
+  /** A repository of the same name comes first. */
+  projectName: string;
+  /** The repository the project has now, which comes before any other: Reconnect usually picks it again. */
   current: string | null;
   /** GitHub is on its way. */
   opening: boolean;
@@ -69,8 +73,7 @@ export function GithubRepositoryPicker({
   }
 
   const list = choices && typeof choices === "object" ? choices : null;
-  const isCurrent = (choice: Choice) => choice.name.toLowerCase() === current?.toLowerCase();
-  const repositories = list ? [...list.repositories.filter(isCurrent), ...list.repositories.filter((choice) => !isCurrent(choice))] : [];
+  const repositories = orderGithubChoices(list?.repositories ?? [], { current, projectName });
   const empty = list?.repositories.length === 0;
 
   return (

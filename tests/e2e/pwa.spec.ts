@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { loginToGithub } from "./github-app-stub";
+import { googleStubUrl } from "./google-stub";
 import { accountMenuItem, expectHome, openAccountMenu, openSection, signUpAndLogIn, uniqueName } from "./helpers";
 
 // SMART-10: the installable app and offline reading.
@@ -182,5 +184,49 @@ test.describe("offline reading", () => {
     await photo.click();
     const picture = page.getByRole("dialog", { name: "sample-photo.png" }).getByRole("img", { name: "sample-photo.png" });
     await expect.poll(() => picture.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(240);
+  });
+});
+
+test.describe("addresses that work once (#863)", () => {
+  test.use({ serviceWorkers: "allow" });
+  test.skip(process.env.E2E_SERVER_MODE !== "start", "The service worker registers in production builds only.");
+
+  /** Waits until the worker answers for this site, as on every visit after the first. */
+  async function workerInCharge(page: Page) {
+    const inCharge = () =>
+      page.evaluate(async () => {
+        const { navigationPreload } = await navigator.serviceWorker.ready;
+        return navigator.serviceWorker.controller !== null && (await navigationPreload.getState()).enabled;
+      });
+    await expect.poll(inCharge).toBe(true);
+  }
+
+  test("GitHub's way back is opened once, so the repository connects", async ({ page, context }) => {
+    await signUpAndLogIn(page, "Worker GitHub");
+    const created = await page.request.post("/api/projects", { data: { name: uniqueName("Connected") } });
+    const github = await loginToGithub(context, { repositories: [{ name: "plans" }] });
+    await page.goto(`/projects/${((await created.json()) as { id: string }).id}`);
+    await workerInCharge(page);
+
+    await page.getByRole("region", { name: "GitHub" }).getByRole("button", { name: "Connect GitHub" }).click();
+    await page.getByRole("button", { name: "Authorize AI Multi" }).click();
+    await page.getByLabel(github.full("plans")).check();
+    await page.getByRole("button", { name: "Install" }).click();
+    await page.getByRole("dialog", { name: "Choose a repository" }).getByRole("option", { name: github.full("plans") }).click();
+    await expect(page.getByText("Repository connected")).toBeVisible();
+    // Once before installing the app and once after. A second request with the same code would fail.
+    expect((await github.state()).codesTried).toBe(2);
+  });
+
+  test("Google's way back is opened once, so nobody has to log in again", async ({ page, context }) => {
+    const sub = `1${Date.now()}`;
+    const account = { sub, email: `e2e.worker.${sub}@gmail.com`, name: "Worker Google" };
+    await context.addCookies([{ name: "stub_account", value: encodeURIComponent(JSON.stringify(account)), url: googleStubUrl() }]);
+    await page.goto("/signup");
+    await workerInCharge(page);
+
+    await page.getByRole("button", { name: "Continue with Google" }).click();
+    await expectHome(page);
+    expect(await (await page.request.get(`${googleStubUrl()}/test/tries?sub=${sub}`)).json()).toEqual({ tries: 1 });
   });
 });

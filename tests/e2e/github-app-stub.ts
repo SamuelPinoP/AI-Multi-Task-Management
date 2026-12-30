@@ -71,7 +71,7 @@ type IssueRefusal = "off" | "archived" | "limit" | "lost";
 type Refusal = IssueRefusal | "runs";
 type Account = {
   login: string;
-  /** Clicked Authorize once; GitHub doesn't ask again. */
+  /** Clicked Authorize; GitHub doesn't ask again while the app has a token of theirs. */
   authorized: boolean;
   /** An organization's member, who can only ask its owners to install an app. */
   needsApproval: boolean;
@@ -79,6 +79,10 @@ type Account = {
   installation: { id: number; repositories: number[]; suspended: boolean } | null;
   /** The person's tokens that still work. */
   personTokens: string[];
+  /** How often GitHub showed the page with Authorize on it. */
+  timesAsked: number;
+  /** How often the app tried one of the person's codes, which each work once. */
+  codesTried: number;
   /** What each installation token was asked for. */
   installationTokens: { repository_ids: number[]; permissions: Record<string, string> }[];
   /** What the app asked for with those tokens, and the answers' statuses. */
@@ -92,7 +96,7 @@ type AccountOptions = {
   authorized?: boolean;
   needsApproval?: boolean;
 };
-type Grant = { login: string; redirectUri: string; challenge: string };
+type Grant = { login: string; redirectUri: string; challenge: string; used: boolean };
 
 const root = process.cwd();
 const manifest = JSON.parse(readFileSync(path.join(root, "scripts/github-app/manifest.json"), "utf8")) as {
@@ -327,6 +331,8 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
           ? { id: (lastId += 1), repositories: made.filter(({ name }) => installed.includes(name)).map(({ id }) => id), suspended: false }
           : null,
         personTokens: [],
+        timesAsked: 0,
+        codesTried: 0,
         installationTokens: [],
         requests: [],
         refusal: null,
@@ -369,9 +375,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     }
     if (new URLSearchParams(body).has("cancel")) return redirect(redirectUri, { error: "access_denied", state });
     if (request.method === "POST") visitor.authorized = true;
-    if (!visitor.authorized) return page("Authorize AI Multi", `<button>Authorize AI Multi</button> <button name="cancel">Cancel</button>`);
+    if (!visitor.authorized) {
+      visitor.timesAsked += 1;
+      return page("Authorize AI Multi", `<button>Authorize AI Multi</button> <button name="cancel">Cancel</button>`);
+    }
     const code = secret("code");
-    codes.set(code, { login: visitor.login, redirectUri, challenge });
+    codes.set(code, { login: visitor.login, redirectUri, challenge, used: false });
     return redirect(redirectUri, { code, state });
   }
 
@@ -393,20 +402,22 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
 
   if (route === "POST /login/oauth/access_token") {
     const form = new URLSearchParams(body);
-    const code = form.get("code") ?? "";
-    const grant = codes.get(code);
-    codes.delete(code);
+    const grant = codes.get(form.get("code") ?? "");
+    const owner = grant && accounts.get(grant.login);
+    if (!grant || !owner) return json(200, { error: "bad_verification_code" });
+    owner.codesTried += 1;
     const valid =
-      grant &&
+      !grant.used &&
       form.get("client_id") === E2E_GITHUB_APP.clientId &&
       form.get("client_secret") === E2E_GITHUB_APP.clientSecret &&
       form.get("redirect_uri") === grant.redirectUri &&
       createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === grant.challenge;
+    grant.used = true;
     // GitHub refuses with a 200.
     if (!valid) return json(200, { error: "bad_verification_code" });
     const token = secret("ghu");
-    accounts.get(grant.login)?.personTokens.push(token);
-    return json(200, { access_token: token, token_type: "bearer", scope: "" });
+    owner.personTokens.push(token);
+    return json(200, { access_token: token, token_type: "bearer", scope: "", expires_in: 28_800, refresh_token: secret("ghr"), refresh_token_expires_in: 15_897_600 });
   }
 
   // ---- The API, as the person ----------------------------------------------------------------------------------------
@@ -428,7 +439,12 @@ export async function answerGithubApp(request: http.IncomingMessage, response: h
     const basic = `Basic ${Buffer.from(`${E2E_GITHUB_APP.clientId}:${E2E_GITHUB_APP.clientSecret}`).toString("base64")}`;
     if (request.headers.authorization !== basic) return json(401, { message: "Bad credentials" });
     const { access_token: token } = JSON.parse(body) as { access_token: string };
-    for (const account of accounts.values()) account.personTokens = account.personTokens.filter((kept) => kept !== token);
+    for (const account of accounts.values()) {
+      if (!account.personTokens.includes(token)) continue;
+      account.personTokens = account.personTokens.filter((kept) => kept !== token);
+      // Their last token takes their authorization along, so GitHub asks again next time.
+      if (!account.personTokens.length) account.authorized = false;
+    }
     response.writeHead(204).end();
     return true;
   }

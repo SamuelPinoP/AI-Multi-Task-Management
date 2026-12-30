@@ -121,6 +121,7 @@ function RuleSwitch({ name, effect, help, on, onChange }: { name: string; effect
  */
 export function GithubPanel({
   projectId,
+  projectName,
   repo: initialRepo,
   connected: initialConnected,
   rules: initialRules,
@@ -133,6 +134,7 @@ export function GithubPanel({
   arrival,
 }: {
   projectId: string;
+  projectName: string;
   repo: string | null;
   connected: boolean;
   rules: Rules;
@@ -214,14 +216,15 @@ export function GithubPanel({
     return () => controller.abort();
   }, [endpoint, linked]);
 
-  // Back from GitHub: the panel is far down the page, and the address shouldn't say so again on a reload.
+  // Back from GitHub: the panel is far down the page, and the address shouldn't say so again on a reload. The router changes
+  // it, not `history`: the next refresh, as after connecting, would otherwise open the page as another one, from its top.
   useEffect(() => {
     if (!arrival) return;
     section.current?.scrollIntoView({ block: "center" });
     const url = new URL(window.location.href);
     url.searchParams.delete("github");
-    window.history.replaceState(null, "", url);
-  }, [arrival]);
+    router.replace(url.pathname + url.search, { scroll: false });
+  }, [arrival, router]);
 
   // Back from GitHub with the browser's Back button, which can show this page as it was left.
   useEffect(() => {
@@ -525,6 +528,7 @@ export function GithubPanel({
             open={choosing}
             onOpenChange={setChoosing}
             endpoint={endpoint}
+            projectName={projectName}
             current={repo}
             opening={opening}
             onGoToGithub={(step) => void goToGithub(step)}

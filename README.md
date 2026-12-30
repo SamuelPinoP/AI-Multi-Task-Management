@@ -970,7 +970,9 @@ shows those when they're newer than its own. A list of tasks loads only the
 start of each description, or none of it (#768), so a search offline doesn't
 look through the rest. Saving, signing in, uploads and downloads of chat
 attachments always go to the network; files on notes and tasks open offline
-too, from the browser's own copies (see "Attachments" above). Saved
+too, from the browser's own copies (see "Attachments" above). The worker hands
+over every answer that a tab gets, also those it keeps nothing of, or the
+browser would ask the server twice (#863). Saved
 pages are deleted when you log out or open a signed-out page. Icons are drawn
 from `src/lib/brand.ts` by `node scripts/generate-app-icons.mjs`. Playwright
 blocks the service worker except in `tests/e2e/pwa.spec.ts`, which runs against
@@ -1007,14 +1009,26 @@ GitHub asks the person which account is theirs, once, and the server asks
 GitHub, with that account's token, which repositories both the person and the
 app can open. If the app isn't installed anywhere they can reach, the trip goes
 on to install it, on the repositories they choose. Then the project's page
-opens a picker with those repositories. The account comes first because
+opens a picker with those repositories, starting with the one that has the
+project's name. The account comes first because
 GitHub's install page never sends back someone whose organization already has
 the app, and the installation GitHub names in the address after installing can
 be forged, so the server never reads it. Connecting takes only a repository
 from the person's own list, which lasts an hour, and imports nothing.
 
-The person's token is used for those questions and given back to GitHub at
-once. What's stored is their GitHub username, on their account, and the
+GitHub sends people back with a code that works once. When it was used already,
+as by a reload, or came too late, the trip starts over by itself, once (#863).
+Whatever else goes wrong, the project's page says what to do, and the server's
+log has a line `github_app_request_failed` with the step, GitHub's status and
+GitHub's name for the error. `incorrect_client_credentials` there means that the
+client secret in Vercel isn't the app's.
+
+The person's token is used for those questions, then forgotten. It's never
+stored, and it ends by itself after eight hours. The app doesn't revoke it:
+GitHub ends someone's authorization with their last token, and would ask for it
+again on every trip.
+
+What's stored is the person's GitHub username, on their account, and the
 installation and repository, on the project, whose answers leave the two IDs
 out. From then on `src/lib/github-app.ts` reads the repository as the app: it
 signs a short JWT with the app's key and gets an installation token, good for
@@ -1211,6 +1225,11 @@ click on GitHub, on a computer with this repository:
 4. Redeploy. The deploy check wants all five settings or none, and a key it can
    read. A project's page now shows **Connect GitHub**.
 
+On the app's page on GitHub, leave **User-to-server token expiration** on, as it
+is from the start (under **Optional features**). Without it, people's tokens
+never end, so the app revokes them, and GitHub asks to authorize it on every
+trip.
+
 GitHub only sends people back to the addresses in the manifest, so connecting
 stays off on previews, whose addresses change. To try it on your own computer,
 `npm run github-app:create -- --url http://localhost:3000` creates an app of
@@ -1221,10 +1240,10 @@ connected repositories then show only if they're public.
 
 In tests, `tests/e2e/github-stub.ts` stands in for GitHub (Playwright's global
 setup, on the E2E port + 1000), and `tests/e2e/github-app-stub.ts` for the
-app's part of it, with the pages a person clicks through, pull requests and
-issues that a test opens, changes and closes, the issues that tasks were sent as,
-and workflows whose runs pass or fail as a test says. `GITHUB_API_URL` points the
-app at them; it's refused in production.
+app's part of it, with the pages a person clicks through, codes that work once,
+pull requests and issues that a test opens, changes and closes, the issues that
+tasks were sent as, and workflows whose runs pass or fail as a test says.
+`GITHUB_API_URL` points the app at them; it's refused in production.
 
 ## Database backups
 
