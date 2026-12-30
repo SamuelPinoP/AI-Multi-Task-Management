@@ -6,7 +6,7 @@ import http from "node:http";
  * the Google tests never depend on accounts.google.com. The app reaches it
  * through GOOGLE_OAUTH_URL, which scripts/run-playwright-e2e.mjs and
  * playwright.config.ts set to http://127.0.0.1:<E2E port + 1001>, with the
- * client below. It keeps no state: the code it hands out carries the request.
+ * client below. The code it hands out carries the request, and works once.
  *
  * - /o/oauth2/v2/auth stands in for Google's account chooser. The account
  *   "picked" is the JSON claims in the `stub_account` cookie that a test sets
@@ -18,6 +18,7 @@ import http from "node:http";
  * - /oauth2/v3/certs serves the public half of a key made for this run, as
  *   Google serves its keys, and every ID token is signed with it (RS256), so
  *   the Android app's Google sign-in (#725) checks real signatures.
+ * - GET /test/tries?sub=<id> says how often the app tried a code of that account.
  * - POST /test/id-token stands in for Android's account sheet: it signs an ID
  *   token as Google gives the app, for the server's client with the app's
  *   Android client as `azp`, with the JSON body's `claims` overriding any.
@@ -54,6 +55,11 @@ function cookie(request: http.IncomingMessage, name: string) {
   return null;
 }
 
+/** The codes already traded: Google takes each one once. */
+const usedCodes = new Set<string>();
+/** How often the app tried a code of each account, by its Google ID. */
+const tries = new Map<unknown, number>();
+
 type Grant = { account: Record<string, unknown>; clientId: string | null; redirectUri: string; nonce: string | null; challenge: string | null; method: string | null };
 
 function authorize(request: http.IncomingMessage, url: URL, response: http.ServerResponse) {
@@ -85,15 +91,18 @@ function token(body: string, response: http.ServerResponse, signIdToken: Signer)
   const form = new URLSearchParams(body);
   const json = (status: number, value: unknown) =>
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+  const code = form.get("code") ?? "";
   let grant: Grant;
   try {
-    grant = JSON.parse(Buffer.from(form.get("code") ?? "", "base64url").toString("utf8")) as Grant;
+    grant = JSON.parse(Buffer.from(code, "base64url").toString("utf8")) as Grant;
   } catch {
     json(400, { error: "invalid_grant" });
     return;
   }
+  tries.set(grant.account.sub, (tries.get(grant.account.sub) ?? 0) + 1);
   const verifier = form.get("code_verifier") ?? "";
   const valid =
+    !usedCodes.has(code) &&
     form.get("grant_type") === "authorization_code" &&
     form.get("client_id") === GOOGLE_STUB_CLIENT_ID &&
     form.get("client_secret") === GOOGLE_STUB_CLIENT_SECRET &&
@@ -105,6 +114,7 @@ function token(body: string, response: http.ServerResponse, signIdToken: Signer)
     json(400, { error: "invalid_grant" });
     return;
   }
+  usedCodes.add(code);
   const now = Math.floor(Date.now() / 1000);
   const claims = {
     iss: "https://accounts.google.com",
@@ -157,6 +167,10 @@ export default async function globalSetup() {
     const url = new URL(request.url ?? "/", "http://stub");
     if (request.method === "GET" && url.pathname === "/o/oauth2/v2/auth") {
       authorize(request, url, response);
+      return;
+    }
+    if (request.method === "GET" && url.pathname === "/test/tries") {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ tries: tries.get(url.searchParams.get("sub")) ?? 0 }));
       return;
     }
     if (request.method === "GET" && url.pathname === "/oauth2/v3/certs") {

@@ -10,7 +10,7 @@
 //   page brings itself is kept as that API's answer (src/lib/offline-copies.ts).
 // - Build assets under /_next/static: cache first (their names change on deploy).
 // - Everything else (sign-in, saving, uploads, downloads, files opened from
-//   /api or /uploads) goes straight to the network.
+//   /api or /uploads) goes straight to the network, and nothing of it is kept.
 //
 // - Push: shows what src/lib/notifications.ts sends ({ title, body, url, tag })
 //   and opens its page when clicked, in an open AI Multi tab if there is one.
@@ -74,9 +74,9 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
-    // Files opened in a tab (attachments, uploads) aren't pages.
-    if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/uploads/")) return;
-    event.respondWith(networkFirst(event, PAGE_CACHE, MAX_PAGES, offlinePage));
+    // Files opened in a tab (attachments, uploads) aren't pages, and neither is the way back from GitHub or Google.
+    const isPage = !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/uploads/");
+    event.respondWith(isPage ? networkFirst(event, PAGE_CACHE, MAX_PAGES, offlinePage) : passOn(event));
   } else if (isStaticAsset(url)) {
     event.respondWith(cacheFirst(event));
   } else if (isReadableApi(url)) {
@@ -225,6 +225,20 @@ async function networkFirst(event, cacheName, maxEntries, fallback) {
       (await caches.match(request, { cacheName, ignoreVary: true })) ||
       (request.mode === "navigate" ? await caches.match(request, { cacheName, ignoreSearch: true, ignoreVary: true }) : undefined);
     return saved || fallback();
+  }
+}
+
+/**
+ * Hands over the server's answer and keeps nothing. Navigation preload has sent the request by the time this worker hears of
+ * it, and a browser that gets no answer here throws that one away and sends the request again. So every navigation is
+ * answered, or it happens twice: GitHub and Google send people back with a code that works once, and the second request was
+ * refused (#863).
+ */
+async function passOn(event) {
+  try {
+    return (await event.preloadResponse) || (await fetch(event.request));
+  } catch {
+    return offlinePage();
   }
 }
 
