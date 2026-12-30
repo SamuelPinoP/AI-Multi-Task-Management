@@ -228,9 +228,19 @@ test("a player plays, moves, changes its speed, and saves, shares and deletes th
   expect(await line.getAttribute("aria-valuetext")).toMatch(/^1 second of \d seconds$/);
   await line.press("ArrowLeft");
   await expect.poll(() => position(page)).toBeLessThan(half - 0.8);
+  // There, away and there again before the sound has followed, on a page that's busy: Chrome's player stands still after that.
+  await line.evaluate(async (input) => {
+    for (const key of ["ArrowRight", "ArrowLeft", "ArrowRight"]) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      // The next one starts from where this one put the line.
+      await Promise.resolve();
+      const since = performance.now();
+      while (performance.now() - since < 12);
+    }
+  });
+  await expect.poll(async () => Math.abs((await position(page)) - half)).toBeLessThan(0.2);
 
   // At the end it goes back to the start.
-  await line.press("ArrowRight");
   await player(page).getByRole("button", { name: "Speed, 1×" }).click();
   await player(page).getByRole("button", { name: "Speed, 1.5×" }).click();
   await player(page).getByRole("button", { name: "Play the recording" }).click();

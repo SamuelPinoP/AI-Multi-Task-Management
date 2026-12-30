@@ -166,6 +166,8 @@ function Player({ name, seconds, url, away, onGet, fileName, onDelete }: {
 }) {
   const audio = useRef<HTMLAudioElement>(null);
   const line = useRef<HTMLInputElement>(null);
+  /** Where the sound goes after the jump it's making. */
+  const nextPlace = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   /** Where the line is dragged to. The sound goes there once it's let go. */
@@ -177,15 +179,23 @@ function Player({ name, seconds, url, away, onGet, fileName, onDelete }: {
 
   useEffect(() => {
     if (!isPlaying) return;
-    const timer = window.setInterval(() => audio.current && setPosition(audio.current.currentTime), FOLLOW_MS);
+    const timer = window.setInterval(() => audio.current && setPosition(nextPlace.current ?? audio.current.currentTime), FOLLOW_MS);
     return () => window.clearInterval(timer);
   }, [isPlaying]);
 
+  /** One jump at a time: Chrome's player stands still after it's sent to a place, away and there again before the first is over. */
   function seek(to: number) {
     const place = Math.min(Math.max(0, to), length);
     setDragged(null);
     setPosition(place);
-    if (audio.current) audio.current.currentTime = place;
+    if (audio.current?.seeking) nextPlace.current = place;
+    else if (audio.current) audio.current.currentTime = place;
+  }
+
+  function goOn(sound: HTMLAudioElement) {
+    if (sound.seeking || nextPlace.current === null) return;
+    sound.currentTime = nextPlace.current;
+    nextPlace.current = null;
   }
 
   // React's onChange comes with every move of the line. The browser's own comes when it's let go.
@@ -227,8 +237,9 @@ function Player({ name, seconds, url, away, onGet, fileName, onDelete }: {
           }}
           onPause={(event) => {
             setIsPlaying(false);
-            setPosition(event.currentTarget.currentTime);
+            setPosition(nextPlace.current ?? event.currentTarget.currentTime);
           }}
+          onSeeked={(event) => goOn(event.currentTarget)}
           onEnded={() => {
             setIsPlaying(false);
             seek(0);
