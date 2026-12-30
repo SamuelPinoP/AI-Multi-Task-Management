@@ -151,6 +151,10 @@ function recordFrom(microphone: MediaStream, letGo: () => void, { onLevel, onTak
       const seconds = Math.floor(clock.elapsed() / 1000);
       return seconds > 0 && file.size > EMPTY_BYTES ? { file, extension, seconds } : null;
     },
-    cancel: () => void end(),
+    cancel() {
+      void end();
+      // The browser may take a moment to write the last of it, and nothing of it is kept.
+      letGo();
+    },
   };
 }

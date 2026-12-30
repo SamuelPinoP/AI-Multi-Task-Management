@@ -364,6 +364,15 @@ test("a recording is discarded at once while it's short, and with words not with
   test.setTimeout(90_000);
   const microphone = await fakeMicrophone(page);
   const speech = await fakeSpeech(page);
+  // The browser takes a second to write the last of what it recorded.
+  await page.addInitScript(() => {
+    const { set } = Object.getOwnPropertyDescriptor(MediaRecorder.prototype, "onstop")!;
+    Object.defineProperty(MediaRecorder.prototype, "onstop", {
+      set(this: MediaRecorder, onStop: () => void) {
+        set!.call(this, () => window.setTimeout(onStop, 1_000));
+      },
+    });
+  });
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the bus" });
   await openRecorder(page, id);
@@ -371,7 +380,7 @@ test("a recording is discarded at once while it's short, and with words not with
   await untilItShows(page, 1);
   await press(page, "Discard");
   await expect(recorder(page)).toHaveCount(0);
-  expect(await microphone.isOn()).toBe(false);
+  expect(await microphone.isOn(), "the microphone is let go at once").toBe(false);
   await expect(openNote(page)).toBeVisible();
   await expect(player(page)).toHaveCount(0);
 
