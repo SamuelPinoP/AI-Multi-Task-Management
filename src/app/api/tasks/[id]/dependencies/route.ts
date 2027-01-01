@@ -39,7 +39,7 @@ export const POST = openToApp("tasks/[id]/dependencies", async (req: Request, co
       create: { taskId: id, blockedById },
       update: {},
     });
-    notifyLive({ projectIds: [found.task.projectId] });
+    notifyLive({ userIds: [found.task.userId], projectIds: [found.task.projectId] });
     return NextResponse.json({ blockedBy: blocker }, { status: 201 });
   } catch (error) {
     console.error("POST /api/tasks/[id]/dependencies error:", error);

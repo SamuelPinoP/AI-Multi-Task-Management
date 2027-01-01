@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
+import { notifyLive } from "@/lib/realtime-server";
 import { weekStart } from "@/lib/weekly-review";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -49,6 +50,8 @@ export const DELETE = openToApp("goals/[id]", async (_req: Request, context: Rou
     const { id } = await context.params;
     const deleted = await prisma.weeklyGoal.deleteMany({ where: { id, userId: user.id } });
     if (deleted.count === 0) return NextResponse.json({ error: "Goal not found" }, { status: 404 });
+    // The person's phones show its tasks without it (#787).
+    notifyLive({ userIds: [user.id] });
     return NextResponse.json({ message: "Goal deleted" });
   } catch (error) {
     console.error("DELETE /api/goals/[id] error:", error);

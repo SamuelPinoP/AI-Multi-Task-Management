@@ -18,7 +18,7 @@ export const DELETE = openToApp("tasks/[id]/dependencies/[blockedById]", async (
     if (found.response) return found.response;
 
     await prisma.taskDependency.deleteMany({ where: { taskId: id, blockedById } });
-    notifyLive({ projectIds: [found.task.projectId] });
+    notifyLive({ userIds: [found.task.userId], projectIds: [found.task.projectId] });
     return NextResponse.json({ message: "Dependency removed" }, { status: 200 });
   } catch (error) {
     console.error("DELETE /api/tasks/[id]/dependencies/[blockedById] error:", error);

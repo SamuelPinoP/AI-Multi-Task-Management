@@ -77,7 +77,6 @@ test("someone's tabs connect when they share a project with anyone, or have the 
 const NO_LIVE_HINTS: Record<string, string> = {
   "account/route.ts": "changes only the person's own account",
   "attachments/[id]/file/route.ts": "stands in for the bucket in development; the check-in that follows sends the hint",
-  "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from someone's own goal",
   "mobile/chats/[projectId]/uploads/route.ts": "only reserves uploads; the message that uses them sends the hint",
   "projects/[id]/attachments/uploads/route.ts": "only reserves an upload; the message that uses it sends the hint",
 };

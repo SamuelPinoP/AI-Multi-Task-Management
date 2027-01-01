@@ -14,6 +14,7 @@ import {
   changedWithIt,
   changesOwnerFields,
   checkParent,
+  circularBlockers,
   createdAtFrom,
   decodeCursor,
   encodeCursor,
@@ -35,12 +36,16 @@ import {
   projectFields,
   projectValues,
   savedDifferently,
+  sentBlockers,
+  sentId,
   sentParent,
   startCursor,
   syncItem,
   taskAssignee,
+  taskDetailValues,
   taskFields,
   taskLabelIds,
+  taskNote,
   taskValues,
   trashedAt,
   versionOf,
@@ -61,6 +66,8 @@ const KNOWS_BOTH: Knows = { ...KNOWS_NOTHING, subtasks: true, assignees: true };
 /** The same with files (#748), and then with recordings too (#783). */
 const KNOWS_FILES: Knows = { ...KNOWS_BOTH, attachments: true };
 const KNOWS_RECORDINGS: Knows = { ...KNOWS_FILES, recordings: true };
+/** And then with the rest of a task (#787). */
+const KNOWS_DETAILS: Knows = { ...KNOWS_RECORDINGS, taskDetails: true };
 
 // ---- The request
 
@@ -150,6 +157,7 @@ test("an app says what it knows, one thing at a time, and AI Multi passes over w
   assert.deepEqual(knows(["assignees", "sections"]), { ...KNOWS_NOTHING, assignees: true });
   assert.deepEqual(knows(["attachments"]), { ...KNOWS_NOTHING, attachments: true });
   assert.deepEqual(knows(["subtasks", "assignees", "attachments", "recordings"]), KNOWS_RECORDINGS);
+  assert.deepEqual(knows(["subtasks", "assignees", "attachments", "startTimes", "recordings", "taskDetails"]), KNOWS_DETAILS);
 });
 
 test("the answer names what AI Multi knows too, and says nothing of it to an app that named nothing (#754)", () => {
@@ -158,6 +166,7 @@ test("the answer names what AI Multi knows too, and says nothing of it to an app
   assert.deepEqual(knowsToo({ ...KNOWS_NOTHING, assignees: true }), { knows: ["assignees"] });
   assert.deepEqual(knowsToo(KNOWS_FILES), { knows: ["subtasks", "assignees", "attachments"] });
   assert.deepEqual(knowsToo(KNOWS_RECORDINGS), { knows: ["subtasks", "assignees", "attachments", "recordings"] });
+  assert.deepEqual(knowsToo(KNOWS_DETAILS), { knows: ["subtasks", "assignees", "attachments", "recordings", "taskDetails"] });
   const answer = { account: "u1", push: false };
   assert.equal(JSON.stringify({ ...answer, ...knowsToo(KNOWS_NOTHING) }), JSON.stringify(answer));
 });
@@ -182,7 +191,7 @@ test("a cursor comes back as it went out, and anything else is no cursor", () =>
 });
 
 test("a cursor goes on only for an app that knows the same: one updated since reads everything again (#742)", () => {
-  const known: Knows[] = [KNOWS_NOTHING, { ...KNOWS_NOTHING, subtasks: true }, { ...KNOWS_NOTHING, assignees: true }, KNOWS_BOTH, KNOWS_FILES, KNOWS_RECORDINGS];
+  const known: Knows[] = [KNOWS_NOTHING, { ...KNOWS_NOTHING, subtasks: true }, { ...KNOWS_NOTHING, assignees: true }, KNOWS_BOTH, KNOWS_FILES, KNOWS_RECORDINGS, KNOWS_DETAILS];
   for (const [from, had] of known.entries()) {
     for (const [to, has] of known.entries()) {
       assert.deepEqual(decodeCursor(encodeCursor(cursor(), had), has), from === to ? cursor() : null, `${JSON.stringify(had)} to ${JSON.stringify(has)}`);
@@ -497,6 +506,44 @@ test("an app from before recordings gets one as a file, and to the letter what i
   assert.deepEqual(noteFields(VOICE_NOTE, KNOWS_BOTH), noteFields(WRITTEN_NOTE));
 });
 
+/** The rest of a task (#787), as the database has it, with what blocks it as the person sees it. */
+const DETAILED_TASK = { ...TASK, number: 142, recurrence: "WEEKLY", sectionId: "s1", blockedBy: ["t9", "t2"], goalId: "g1", noteId: "n1" };
+
+test("an app that knows the rest of a task gets its number, repeat, section, blockers, goal and note (#787)", () => {
+  const before = taskFields(TASK, ["l1"], KNOWS_RECORDINGS);
+  const details = { number: 142, recurrence: "WEEKLY", sectionId: "s1", blockedBy: ["t2", "t9"], goalId: "g1", noteId: "n1" };
+  assert.deepEqual(taskFields(DETAILED_TASK, ["l1"], KNOWS_DETAILS), { ...before, ...details });
+  assert.deepEqual(taskFields(DETAILED_TASK, ["l1"], { ...KNOWS_NOTHING, taskDetails: true }), { ...taskFields(TASK, ["l1"]), ...details });
+  // When it was made and finished went to every version already.
+  assert.deepEqual([before.createdAt, before.completedAt], ["2026-11-01T09:30:00.000Z", "2026-12-01T10:00:00.000Z"]);
+  const plain = { ...TASK, number: 7, recurrence: "NONE", sectionId: null, blockedBy: [], goalId: null, noteId: null };
+  assert.deepEqual(taskFields(plain, [], KNOWS_DETAILS), { ...taskFields(TASK, [], KNOWS_RECORDINGS), number: 7, recurrence: "NONE", sectionId: null, blockedBy: [], goalId: null, noteId: null });
+
+  // Each is part of the version, so a change to one on the web reaches the phone. The order of the blockers isn't.
+  const version = (task: Partial<typeof DETAILED_TASK> = {}) => versionOf(taskFields({ ...DETAILED_TASK, ...task }, ["l1"], KNOWS_DETAILS), null);
+  for (const change of [{ recurrence: "DAILY" }, { sectionId: "s2" }, { blockedBy: ["t2"] }, { goalId: "g2" }, { noteId: "n2" }]) assert.notEqual(version(change), version(), JSON.stringify(change));
+  assert.equal(version({ blockedBy: ["t2", "t9"] }), version());
+});
+
+test("an app from before the rest of a task gets to the letter what it got before (#787)", () => {
+  // Written down from the code as it was then. None of this shows there, so no change to it makes the phone's copy old.
+  for (const task of [DETAILED_TASK, { ...DETAILED_TASK, recurrence: "NONE", sectionId: null, blockedBy: [], goalId: null, noteId: null }]) {
+    assert.equal(
+      JSON.stringify(syncItem("task", "t1", taskFields(task, ["l2", "l1"], KNOWS_RECORDINGS), NOW, null)),
+      '{"kind":"task","id":"t1","version":"U73jH8Saw3Y6SKCsSYcx1V","updatedAt":"2026-12-20T12:00:00.000Z","deletedAt":null,"fields":{"title":"Ship it","description":null,' +
+        '"status":"DONE","completedAt":"2026-12-01T10:00:00.000Z","priority":"NONE","dueDate":"2026-12-24","projectId":"p1","labelIds":["l1","l2"],"createdAt":"2026-11-01T09:30:00.000Z",' +
+        '"parentId":"t0","assigneeId":"m1","attachments":[]}}',
+    );
+    assert.equal(versionOf(taskFields(task, ["l2", "l1"]), null), "JQx1RwwA7N7QRBrhWBTRM-", "the first versions too");
+  }
+  const before = "2.WzE3OTc3Njc5NDAwMDAsMiwidGFzay1hIiwxNzk3NjgxNjAwMDAwLDEsbnVsbCxbInN1YnRhc2tzIiwiYXNzaWduZWVzIiwiYXR0YWNobWVudHMiLCJyZWNvcmRpbmdzIl1d";
+  assert.equal(encodeCursor(cursor(), KNOWS_RECORDINGS), before);
+  assert.deepEqual(decodeCursor(before, KNOWS_RECORDINGS), cursor());
+  // Once it's updated, it reads everything once more, and then goes on from where that ended.
+  assert.equal(decodeCursor(before, KNOWS_DETAILS), null);
+  assert.deepEqual(decodeCursor(encodeCursor(cursor(), KNOWS_DETAILS), KNOWS_DETAILS), cursor());
+});
+
 test("a member's name never has an email address in it", () => {
   for (const [name, shown] of [
     ["Ana Torres", "Ana Torres"],
@@ -643,6 +690,122 @@ test("a task's assignee is someone in the project it's in, and stays behind when
   assert.deepEqual(taskAssignee({ projectId: "closed", assigneeId: "x1" }, current, "p1", members), { assigneeId: "m1" });
   assert.deepEqual(taskAssignee({ projectId: "closed", assigneeId: "x1" }, null, null, members), { assigneeId: null });
   assert.deepEqual(taskAssignee({ projectId: "p1", assigneeId: "m2" }, null, "p1", members), { assigneeId: "m2" });
+});
+
+test("a task's repeat, section and goal are ones it can have on the web; anything else stays as it was (#787)", () => {
+  const named = { sections: new Map([["s1", "p1"], ["s2", "p1"], ["far", "p2"]]), goals: new Set(["mine", "next"]) };
+  const current = { recurrence: "WEEKLY" as const, sectionId: "s1", goalId: "mine", projectId: "p1", isOwnGoal: true };
+  const kept = { recurrence: "WEEKLY", sectionId: "s1", goalId: "mine" };
+  const after = (fields: Record<string, unknown>, projectId: string | null = "p1", now: Parameters<typeof taskDetailValues>[1] = current) => taskDetailValues(fields, now, projectId, named);
+
+  assert.deepEqual(after({ title: "x" }), kept, "left out, it keeps its own");
+  assert.deepEqual(after({ recurrence: "MONTHLY", sectionId: "s2", goalId: "next" }), { recurrence: "MONTHLY", sectionId: "s2", goalId: "next" });
+  for (const none of [null, ""]) assert.deepEqual(after({ recurrence: "NONE", sectionId: none, goalId: none }), { recurrence: "NONE", sectionId: null, goalId: null });
+  // A repeat this AI Multi doesn't have, another project's section, one that was deleted since, and someone else's goal.
+  for (const fields of [{ recurrence: "YEARLY", sectionId: "far", goalId: "theirs" }, { recurrence: null, sectionId: "gone", goalId: 7 }]) assert.deepEqual(after(fields), kept);
+
+  // A task that moves leaves its section behind, unless it goes straight into one of the new project's.
+  assert.deepEqual(after({ projectId: "p2" }, "p2"), { ...kept, sectionId: null });
+  assert.deepEqual(after({ projectId: "p2", sectionId: "far" }, "p2"), { ...kept, sectionId: "far" });
+  assert.deepEqual(after({ projectId: "p2", sectionId: "s2" }, "p2"), { ...kept, sectionId: null });
+  assert.deepEqual(after({ projectId: null, sectionId: "s2" }, null), { ...kept, sectionId: null }, "only a project has sections");
+  // The phone put it in a section of a project the person can't use: it stays in its own.
+  assert.deepEqual(after({ projectId: "closed", sectionId: "behind" }), kept);
+
+  // Someone else's goal doesn't show on the phone, so "none" there doesn't take it off. One of the person's own takes its place.
+  const theirs = { ...current, goalId: "theirs", isOwnGoal: false };
+  assert.equal(after({ goalId: null }, "p1", theirs).goalId, "theirs");
+  assert.equal(after({ goalId: "mine" }, "p1", theirs).goalId, "mine");
+
+  const started = { recurrence: "NONE", sectionId: null, goalId: null };
+  assert.deepEqual(after({}, "p1", null), started);
+  assert.deepEqual(after({ recurrence: "DAILY", sectionId: "s1", goalId: "mine" }, "p1", null), { recurrence: "DAILY", sectionId: "s1", goalId: "mine" });
+  assert.deepEqual(after({ recurrence: "often", sectionId: "far", goalId: null }, "p1", null), started);
+});
+
+test("a new task made from a note says so, and goes in the note's project unless another was picked (#787)", () => {
+  const notes = new Map<string, string | null>([["n1", "p1"], ["own", null], ["left", "closed"]]);
+  const projects = new Set(["p1", "p2"]);
+  assert.deepEqual(taskNote({ noteId: "n1" }, null, notes, projects), { noteId: "n1", projectId: "p1" });
+  assert.deepEqual(taskNote({ noteId: "n1" }, "p2", notes, projects), { noteId: "n1", projectId: "p2" });
+  assert.deepEqual(taskNote({ noteId: "own" }, null, notes, projects), { noteId: "own", projectId: null });
+  assert.deepEqual(taskNote({ noteId: "left" }, null, notes, projects), { noteId: "left", projectId: null }, "a project the person left");
+  // One they can't see, or that AI Multi doesn't have, and a task that wasn't made from any.
+  for (const noteId of ["other", null, undefined, 7]) assert.deepEqual(taskNote({ noteId }, "p1", notes, projects), { noteId: null, projectId: "p1" });
+});
+
+test("an ID the phone names is one AI Multi could have, and so is each of a task's blockers (#787)", () => {
+  assert.equal(sentId({ goalId: "g1" }, "goalId"), "g1");
+  for (const goalId of [undefined, null, "", 7, "a b", "\u0000", "x".repeat(101)]) assert.equal(sentId({ goalId }, "goalId"), null, String(goalId));
+  assert.deepEqual(sentBlockers({ blockedBy: ["t2", "t1", "t2", "not an id", 7] }), ["t2", "t1"]);
+  assert.deepEqual(sentBlockers({ blockedBy: [] }), []);
+  for (const blockedBy of [undefined, null, "t1"]) assert.equal(sentBlockers({ blockedBy }), null);
+});
+
+test("tasks never end up waiting for each other, whatever one request changes (#787)", () => {
+  // As on the web (createsDependencyCycle): c waits for b, and b for a.
+  const edges = new Map([["c", ["b"]], ["b", ["a"]], ["a", []]]);
+  const refused = (...changes: [id: string, before: string[], after: string[]][]) => [...circularBlockers(edges, changes.map(([id, before, after]) => ({ id, before, after })))];
+  assert.deepEqual(refused(["a", [], ["a"]]), ["a"], "itself");
+  assert.deepEqual(refused(["b", ["a"], ["a", "c"]]), ["b"]);
+  assert.deepEqual(refused(["a", [], ["c"]]), ["a"], "through b");
+  assert.deepEqual(refused(["c", ["b"], ["b", "a"]], ["d", [], ["c"]]), [], "a shortcut, and a task nobody waits for");
+
+  // Two that are new to each other: the first is saved, and the one that would close the circle isn't.
+  assert.deepEqual(refused(["x", [], ["y"]], ["y", [], ["x"]]), ["y"]);
+  assert.deepEqual(refused(["x", [], ["y"]], ["y", [], ["z"]], ["z", [], ["x"]]), ["z"]);
+  // Who waits for whom can turn round in one request, in either order.
+  assert.deepEqual(refused(["b", ["a"], []], ["a", [], ["b"]]), []);
+  assert.deepEqual(refused(["a", [], ["b"]], ["b", ["a"], []]), []);
+  // But not by a change that is refused itself: b still waits for a then.
+  assert.deepEqual(refused(["a", [], ["b"]], ["b", ["a"], ["b"]]).sort(), ["a", "b"]);
+
+  // A circle that is there already, from two changes made at the same moment, holds up nothing else.
+  const circle = new Map([["x", ["y"]], ["y", ["x"]]]);
+  assert.deepEqual([...circularBlockers(circle, [{ id: "z", before: [], after: ["x"] }, { id: "x", before: ["y"], after: ["y", "w"] }, { id: "y", before: ["x"], after: [] }])], []);
+});
+
+test("a repeating task finished on the phone is done once, at the phone's time, and keeps its repeat, as on the web (#787)", () => {
+  const projects = new Set(["p1"]);
+  const row = { ...DETAILED_TASK, description: null, status: "IN_PROGRESS" as const, completedAt: null, priority: "NONE" as const, recurrence: "WEEKLY" as const };
+  const finish = (task: Omit<typeof row, "status" | "completedAt"> & { status: "IN_PROGRESS" | "DONE"; completedAt: Date | null }, fields: Record<string, unknown>) => {
+    const values = taskValues(fields, task, projects, NOW);
+    assert.ok(!("refused" in values));
+    return { ...task, ...values, ...taskDetailValues(fields, { ...task, isOwnGoal: true }, values.projectId, { sections: new Map(), goals: new Set() }) } as typeof task;
+  };
+  // Finished in the morning without a connection, and sent at noon.
+  const offline = { status: "DONE", completedAt: "2026-12-20T08:15:00.000Z" };
+  const done = finish(row, offline);
+  assert.deepEqual(done, { ...row, status: "DONE", completedAt: new Date("2026-12-20T08:15:00.000Z") });
+  // Sent twice, or finished on another device too: nothing changes any more, so nothing happens twice.
+  assert.deepEqual(finish(done, offline), done);
+  assert.deepEqual(finish(done, { status: "DONE", completedAt: "2026-12-20T09:00:00.000Z" }).status, "DONE");
+  const [had, has] = [row, done].map((task) => taskFields(task, [], KNOWS_DETAILS));
+  assert.deepEqual(changedWithIt(had, offline, has), {}, "it's saved as the phone has it");
+});
+
+test("two devices that change different parts of a task both keep their change (#787)", () => {
+  const named = { sections: new Map([["s2", "p1"]]), goals: new Set<string>() };
+  const save = (task: typeof DETAILED_TASK, fields: Record<string, unknown>) => ({ ...task, ...taskDetailValues(fields, { ...task, recurrence: task.recurrence as "WEEKLY", isOwnGoal: true }, task.projectId, named) }) as typeof DETAILED_TASK;
+  const fieldsOf = (task: typeof DETAILED_TASK) => taskFields(task, [], KNOWS_DETAILS);
+  const version = (task: typeof DETAILED_TASK) => versionOf(fieldsOf(task), null);
+
+  const tablet = save(DETAILED_TASK, { sectionId: "s2" });
+  // The phone's change was made to the version before, so it's answered with the task as the tablet left it, and goes again on that.
+  assert.notEqual(version(tablet), version(DETAILED_TASK));
+  const both = save(tablet, { recurrence: "MONTHLY" });
+  assert.deepEqual(both, { ...DETAILED_TASK, sectionId: "s2", recurrence: "MONTHLY" });
+  assert.deepEqual(changedWithIt(fieldsOf(tablet), { recurrence: "MONTHLY" }, fieldsOf(both)), {});
+  // What someone changes while the phone's change is being saved comes with the answer to it.
+  assert.deepEqual(changedWithIt(fieldsOf(tablet), { recurrence: "MONTHLY" }, fieldsOf({ ...both, blockedBy: ["t2"] })), { blockedBy: ["t2"] });
+});
+
+test("a task the phone made hears its number with the answer, and can't pick one (#787)", () => {
+  const sent = { title: "Call Ana", status: "TODO", priority: "NONE", recurrence: "DAILY", sectionId: null, blockedBy: ["t9", "t2"], goalId: null, noteId: null };
+  const saved = { ...sent, number: 143, blockedBy: ["t2", "t9"] };
+  assert.deepEqual(changedWithIt(null, sent, saved), { number: 143 });
+  assert.deepEqual(changedWithIt(null, { ...sent, number: 1 }, saved), { number: 143 });
+  assert.deepEqual(changedWithIt(saved, { number: 143 }, saved), {});
 });
 
 test("a note needs a title or text", () => {

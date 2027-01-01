@@ -108,13 +108,13 @@ test("Firebase's answers: an address that won't work again is forgotten; anythin
   assert.deepEqual(readSendAnswer(500, "<html>"), { outcome: "failed", code: null });
 });
 
-// Every API route that changes what a phone syncs (projects, labels, tasks and notes with their files, events and a
-// project's members) tells the people's phones: notifyLive, which names them, or the follow-ups of the shared write
-// functions and the handlers for attached files (#748), which call it. One listed here says why its change reaches no phone.
-const NO_PHONE_PUSH: Record<string, string> = {
-  "goals/[id]/tasks/[taskId]/route.ts": "only unlinks a task from a goal, which phones don't sync",
-};
-const SYNCED_WRITES = /\b(?:prisma|tx)\.(?:task|taskLabel|event|project|projectMember|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)\(/;
+// Every API route that changes what a phone syncs (projects, labels, tasks with what blocks them, notes, the files of
+// both, events and a project's members) tells the people's phones: notifyLive, which names them, or the follow-ups of the
+// shared write functions and the handlers for attached files (#748), which call it. Deleting a goal does too: its tasks
+// lose it (#787). One listed here says why its change reaches no phone.
+const NO_PHONE_PUSH: Record<string, string> = {};
+const SYNCED_WRITES =
+  /\b(?:prisma|tx)\.(?:(?:task|taskLabel|taskDependency|event|project|projectMember|note|label|attachment)\.(?:create|createMany|update|updateMany|upsert|delete|deleteMany)|weeklyGoal\.(?:delete|deleteMany))\(/;
 const SYNCED_WRITE_FUNCTIONS = /^import (?!type )[^;]*from "@\/lib\/(?:(?:task|event|note|project)-writes|attachments\/(?:api|server|mailbox))";/m;
 const TELLS_PHONES = /\b(?:notifyLive|runFollowUps|attachedFile|deletedFile|changedRecording|checkedIn)\(/;
 

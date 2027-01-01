@@ -10,7 +10,7 @@ import { visibleTaskWhere } from "@/lib/task-include";
 export async function findEditableTask(id: string, userId: string) {
   const task = await prisma.task.findFirst({
     where: { id, ...visibleTaskWhere(userId) },
-    select: { id: true, projectId: true },
+    select: { id: true, userId: true, projectId: true },
   });
   if (!task) return { response: NextResponse.json({ error: "Task not found" }, { status: 404 }) };
   if (task.projectId && !canEditProjectContent(await getProjectAccess(task.projectId, userId))) {
