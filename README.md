@@ -340,8 +340,9 @@ next week, an event the next day and a goal for the week:
 ## The Android app
 
 The Android app, [AI Multi for Android](https://github.com/SamuelPinoP/Multi), signs in with
-the same OAuth 2.1 server and consent page as AI apps (#687), and syncs through
-its own API under `/api/mobile` (#688). It has a switch of its own,
+the same OAuth 2.1 server and consent page as AI apps (#687), syncs through
+its own API under `/api/mobile` (#688), and uses the website's own API for what
+it keeps no copy of (#786). It has a switch of its own,
 `MOBILE_APP_ENABLED`, so it can be on while MCP stays off; with it off, its
 sign-in and API answer 404, the API's with no body, which the app reads as "this
 AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
@@ -353,14 +354,15 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
   app is on Google Play, and then add `.debug` to the ID.
   Sign-in treats such an app as the Android app, names it "AI Multi for Android"
   on the consent page and in Connected apps whatever name it registered with,
-  and says what it can do: see tasks, projects, labels, notes, events, project
-  chats and attached files and keep a copy on the phone, and, if the person
-  allows, change them and send messages. A registration that mixes its addresses
-  with others is refused, and each kind of app gets 404 while its own switch is
-  off.
+  and says what it can do: see the person's work, such as tasks, projects,
+  notes, events, goals, chats and attached files, and keep a copy on the phone,
+  and, if the person allows, change it, send messages, and invite and remove
+  people. A registration that mixes its addresses with others is refused, and
+  each kind of app gets 404 while its own switch is off.
 - **Tokens:** bound to `/api/mobile` (RFC 8707), signed with the same
-  `MCP_TOKEN_SECRET`. They get 401 at `/api/mcp`, and AI apps' tokens get 401
-  at `/api/mobile`.
+  `MCP_TOKEN_SECRET`. They also open the website's routes listed under "The
+  website's own API" below. They get 401 at `/api/mcp`, and AI apps' tokens get
+  401 everywhere but there.
 - **Who is signed in** (#760): the three token answers to the app (the token
   endpoint's, for a code and for a refresh token, and Google sign-in's below)
   also have `email` and `name`, so it can show whose account it is. They are
@@ -407,7 +409,7 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
 - **Connected apps:** a grant keeps the name it was made under, so a phone
   connected before SamuelPinoP/Multi#745 shows as "Multi for Android", still
   as the app.
-- **Disconnect:** every request to the app's API checks the grant
+- **Disconnect:** every request with the app's token checks the grant
   (`src/lib/mobile/access.ts`), so after Disconnect on Connected apps the phone
   gets 401 on its next request, its refresh gets `invalid_grant`, and it signs
   out.
@@ -594,6 +596,71 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     stored, as on the web.
   - A message costs the server about 10 to 20 ms of CPU, measured with the fake
     model on a local production build: the model's wait is the rest.
+- **The website's own API** (#786): with its token, the app also uses these
+  routes of the website's, where the same code answers both, so a feature that
+  the website has needs no second version for the phone. The app keeps no copy of
+  what they answer, so these features need a connection. `{id}` and the like
+  stand for an ID.
+  - **A task's comments and history:** `GET /api/tasks/{id}/activity`,
+    `POST /api/tasks/{id}/comments`,
+    `PATCH, DELETE /api/tasks/{id}/comments/{commentId}`.
+  - **What blocks a task:** `POST /api/tasks/{id}/dependencies`,
+    `DELETE /api/tasks/{id}/dependencies/{blockedById}`. `GET /api/tasks/{id}`
+    says what does, with the task's links to GitHub.
+  - **Several tasks at once:** `PATCH, DELETE /api/tasks/bulk`.
+  - **An estimate:** `POST /api/tasks/{id}/estimate`.
+  - **A project's sections:** `POST, PATCH /api/projects/{id}/sections`,
+    `PATCH, DELETE /api/projects/{id}/sections/{sectionId}`.
+  - **GitHub:** `GET, PUT, PATCH, DELETE /api/projects/{id}/github`,
+    `POST /api/projects/{id}/github/sync`,
+    `GET, POST, PATCH, DELETE /api/projects/{id}/github/import`,
+    `POST, DELETE /api/projects/{id}/github/checks/{runId}`,
+    `POST /api/tasks/{id}/github-issue`, `POST /api/tasks/{id}/links`,
+    `DELETE /api/tasks/{id}/links/{linkId}`. Connecting a repository isn't among
+    them: it leads through GitHub's own pages and back in one browser.
+  - **A project's people and invitations:**
+    `GET, POST /api/projects/{id}/invitations`,
+    `GET /api/projects/{id}/people`, `POST /api/projects/{id}/members`,
+    `PATCH, DELETE /api/projects/{id}/members/{memberId}`,
+    `GET /api/project-invitations`,
+    `PATCH /api/project-invitations/{invitationId}`.
+  - **Direct chats:** `GET, POST /api/direct-chats/{userId}/comments`,
+    `PATCH, DELETE /api/direct-chats/{userId}/comments/{commentId}`,
+    `POST /api/direct-chats/{userId}/chat-read`, and `POST /api/chats/read`,
+    which marks every chat as read.
+  - **Pinning a message in a project's chat:**
+    `PATCH /api/projects/{id}/comments/{commentId}`. For the rest of those
+    chats the app has an API of its own (#746).
+  - **Notifications:** `GET /api/notifications`, `POST /api/notifications/read`.
+  - **Goals:** `GET, POST /api/goals`, `PATCH, DELETE /api/goals/{id}`,
+    `POST /api/goals/{id}/tasks`, `DELETE /api/goals/{id}/tasks/{taskId}`,
+    `POST /api/goals/carry-forward`.
+  - **Tree pages:** `GET, POST /api/tree-pages`,
+    `PATCH, DELETE /api/tree-pages/{pageId}`,
+    `POST /api/tree-pages/{pageId}/nodes`,
+    `PATCH, DELETE /api/tree-pages/{pageId}/nodes/{nodeId}`.
+  - **The Trash:** `GET, PATCH, DELETE /api/trash`.
+  - **A new task's draft** in the assistant's proposal:
+    `PATCH /api/agent/proposals/{id}/draft`.
+  - **The account page:** the calendar link, `GET, POST, DELETE
+    /api/calendar-feed`; feedback, `POST /api/feedback`; and logging out of
+    every browser, `DELETE /api/account/sessions`.
+  - **Every other route is closed to the app,** a new one too, and answers its
+    token 401. The list is `APP_ROUTES` in
+    `src/lib/mobile/website-api-core.ts`, and `openToApp` opens a route's
+    handlers; unit tests hold both and this list together. Passwords, sign-in,
+    connected apps, billing and scheduled jobs are never on it.
+  - **The checks** are those of the app's own API: 401 for a token that's broken,
+    expired or an AI app's, or whose phone was disconnected, also when the
+    request has a cookie that works; 403, with words for the person, when the
+    token may only read and the request isn't a `GET`; and 404 without a body
+    while `MOBILE_APP_ENABLED` is off. Otherwise the answer is the website's,
+    with `Cache-Control: no-store`.
+  - **What the app changes** reaches the same open pages and phones as a change
+    from the website, and the person's own open pages too. Activity and a task's
+    history name it "via AI Multi for Android".
+  - **"Today"** is the day in the time zone saved with the account, from the
+    browser the person used last (UTC before that), as the app sends no cookie.
 
 ## Attachments
 

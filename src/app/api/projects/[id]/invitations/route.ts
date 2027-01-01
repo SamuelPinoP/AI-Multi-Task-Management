@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeAuthEmail, requireApiUser } from "@/lib/auth";
 import { accountRequiredResponse } from "@/lib/guest-limits";
+import { openToApp } from "@/lib/mobile/website-api";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import {
@@ -18,7 +19,7 @@ import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, context: RouteContext) {
+export const GET = openToApp("projects/[id]/invitations", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -40,9 +41,9 @@ export async function GET(_req: Request, context: RouteContext) {
     console.error("GET /api/projects/[id]/invitations error:", error);
     return NextResponse.json({ error: "Failed to fetch project invitations" }, { status: 500 });
   }
-}
+});
 
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("projects/[id]/invitations", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -117,4 +118,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/projects/[id]/invitations error:", error);
     return NextResponse.json({ error: "Failed to create project invitation" }, { status: 500 });
   }
-}
+});

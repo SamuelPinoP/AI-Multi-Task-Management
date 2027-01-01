@@ -3,9 +3,12 @@ import { createActivity } from "@/lib/activity";
 import { requireApiUser } from "@/lib/auth";
 import { editableTaskWhere } from "@/lib/goals";
 import { guestLimitResponse } from "@/lib/guest-limits";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { projectAccessWhere } from "@/lib/project-access";
 import { notifyLive } from "@/lib/realtime-server";
+import { recordTaskCreated } from "@/lib/task-history-server";
+import { activityText } from "@/lib/writes";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -13,7 +16,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * Links a task to the goal (SMART-04): `{ taskId }` links an existing task
  * you can edit; `{ title }` creates a new personal task for the goal.
  */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("goals/[id]/tasks", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -30,7 +33,8 @@ export async function POST(req: Request, context: RouteContext) {
       const guestLimit = await guestLimitResponse(user, "tasks");
       if (guestLimit) return guestLimit;
       const task = await prisma.task.create({ data: { title, userId: user.id, goalId: goal.id }, select: { id: true, title: true } });
-      await createActivity({ userId: user.id, action: "CREATED_TASK", message: `Created task: “${task.title}”`, entityType: "TASK", entityId: task.id });
+      await recordTaskCreated(task.id, user);
+      await createActivity({ userId: user.id, action: "CREATED_TASK", message: activityText(`Created task: “${task.title}”`, user), entityType: "TASK", entityId: task.id });
       // A personal task: nobody else sees it, but the person's phones sync it (#689).
       notifyLive({ userIds: [user.id] });
       return NextResponse.json(task, { status: 201 });
@@ -53,4 +57,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/goals/[id]/tasks error:", error);
     return NextResponse.json({ error: "Failed to link the task" }, { status: 500 });
   }
-}
+});

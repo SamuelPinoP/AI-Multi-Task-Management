@@ -100,7 +100,7 @@ test("every API route that changes what teammates see sends a live hint", () => 
     const route = file.replaceAll("\\", "/");
     if (!route.endsWith("route.ts") || route in NO_LIVE_HINTS) continue;
     const source = readFileSync(path.join(root, file), "utf8");
-    const writes = SHARED_WRITES.test(source) || (SHARED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
+    const writes = SHARED_WRITES.test(source) || (SHARED_WRITE_FUNCTIONS.test(source) && /export (?:(?:async )?function|const) (?:POST|PATCH|PUT|DELETE)\b/.test(source));
     if (writes && hintCalls(source) === 0) missing.push(route);
   }
   assert.deepEqual(missing, [], "Call notifyLive after the change (or runFollowUps with the write's follow-up), or list the route in NO_LIVE_HINTS with the reason.");

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { COMMENT_SELECT, commentJson, findVisibleTask } from "@/lib/task-comments-server";
 import { cleanComment, COMMENT_MAX } from "@/lib/task-history";
@@ -20,7 +21,7 @@ async function findOwnComment(taskId: string, commentId: string, userId: string)
 }
 
 /** Edits your own comment (#279). */
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("tasks/[id]/comments/[commentId]", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -44,10 +45,10 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/tasks/[id]/comments/[commentId] error:", error);
     return NextResponse.json({ error: "Failed to edit the comment" }, { status: 500 });
   }
-}
+});
 
 /** Deletes your own comment (#279). */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("tasks/[id]/comments/[commentId]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -63,4 +64,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/tasks/[id]/comments/[commentId] error:", error);
     return NextResponse.json({ error: "Failed to delete the comment" }, { status: 500 });
   }
-}
+});

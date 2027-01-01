@@ -21,9 +21,12 @@ export async function serverOrigin(request: APIRequestContext) {
   return new URL(metadata!).origin;
 }
 
-/** A token for the account's grant, bound to `resource`: the app's API, or another endpoint for a test that it's refused. */
-export function phoneToken({ userId, grantId, clientId, scopes, resource }: { userId: string; grantId: string; clientId: string; scopes: string[]; resource: string }) {
-  return mintAccessToken({ userId, grantId, clientId, scopes, resource }, { secret: MCP_TOKEN_SECRET });
+/**
+ * A token for the account's grant, bound to `resource`: the app's API, or another endpoint for a test that it's refused. It
+ * works for an hour from `now`.
+ */
+export function phoneToken({ now, ...claims }: { userId: string; grantId: string; clientId: string; scopes: string[]; resource: string; now?: Date }) {
+  return mintAccessToken(claims, { secret: MCP_TOKEN_SECRET, now });
 }
 
 /** A phone connected to the account signed in on `page`, as Allow on the consent page leaves it. */

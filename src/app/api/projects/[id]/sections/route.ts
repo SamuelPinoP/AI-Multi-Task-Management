@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { createSection, orderSections, restoreSection } from "@/lib/section-writes";
 import { parseDeletedSection } from "@/lib/sections";
@@ -21,7 +22,7 @@ async function readBody(req: Request) {
   return body && typeof body === "object" && !Array.isArray(body) ? body : null;
 }
 
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("projects/[id]/sections", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -46,9 +47,9 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/projects/[id]/sections error:", error);
     return NextResponse.json({ error: "Failed to save the section" }, { status: 500 });
   }
-}
+});
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("projects/[id]/sections", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -64,4 +65,4 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/projects/[id]/sections error:", error);
     return NextResponse.json({ error: "Failed to order the sections" }, { status: 500 });
   }
-}
+});

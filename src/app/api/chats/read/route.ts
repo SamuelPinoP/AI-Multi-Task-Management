@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getDirectChatIds, markDirectChatsRead } from "@/lib/direct-chats";
+import { openToApp } from "@/lib/mobile/website-api";
 import { chatProjectsWhere, markChatsRead } from "@/lib/project-chat-unread";
 
 /** "Mark all read" on the Chats page: every project and direct chat the hub lists counts as read up to now. */
-export async function POST() {
+export const POST = openToApp("chats/read", async () => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -20,4 +21,4 @@ export async function POST() {
     console.error("POST /api/chats/read error:", error);
     return NextResponse.json({ error: "Failed to mark chats as read" }, { status: 500 });
   }
-}
+});

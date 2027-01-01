@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { openToApp } from "@/lib/mobile/website-api";
 import { canManageProjectMembers, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { canChangeRole, canRemoveMember, parseAssignableRole } from "@/lib/project-roles";
 import { notifyLive } from "@/lib/realtime-server";
@@ -14,7 +15,7 @@ async function requireManager(projectId: string, userId: string) {
   return canManageProjectMembers(access) ? access : null;
 }
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("projects/[id]/members/[memberId]", async (req: Request, context: RouteContext) => {
   try {
     const { id: projectId, memberId } = await context.params;
     const user = await requireApiUser();
@@ -37,9 +38,9 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/projects/[id]/members/[memberId] error:", error);
     return NextResponse.json({ error: "Failed to update member role" }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("projects/[id]/members/[memberId]", async (_req: Request, context: RouteContext) => {
   try {
     const { id: projectId, memberId } = await context.params;
     const user = await requireApiUser();
@@ -62,4 +63,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/projects/[id]/members/[memberId] error:", error);
     return NextResponse.json({ error: "Failed to remove member" }, { status: 500 });
   }
-}
+});

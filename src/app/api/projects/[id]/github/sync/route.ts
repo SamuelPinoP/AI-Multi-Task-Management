@@ -4,6 +4,7 @@ import { getGithubApp, githubConnection } from "@/lib/github-connect";
 import { describeGithubFailure } from "@/lib/github-core";
 import { syncGithubNow } from "@/lib/github-sync";
 import { changedByGithubSync, describeGithubSync, describeGithubWait, secondsUntilGithubSync } from "@/lib/github-sync-core";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess } from "@/lib/project-access";
 
@@ -13,7 +14,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * Sync now (#283), for every member: asks GitHub what changed in the project's repository, brings its tasks up to date and
  * says what came of it. The 2 minutes between a project's syncs count here too: sooner, it only says how long to wait.
  */
-export async function POST(_req: Request, context: RouteContext) {
+export const POST = openToApp("projects/[id]/github/sync", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -40,4 +41,4 @@ export async function POST(_req: Request, context: RouteContext) {
     console.error("POST /api/projects/[id]/github/sync error:", error);
     return NextResponse.json({ error: "Failed to sync with GitHub" }, { status: 500 });
   }
-}
+});

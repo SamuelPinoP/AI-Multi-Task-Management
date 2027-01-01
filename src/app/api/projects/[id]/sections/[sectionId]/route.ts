@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { deleteSection, updateSection } from "@/lib/section-writes";
 import { runFollowUps } from "@/lib/writes";
@@ -13,7 +14,7 @@ type RouteContext = {
   params: Promise<{ id: string; sectionId: string }>;
 };
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("projects/[id]/sections/[sectionId]", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -29,9 +30,9 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/projects/[id]/sections/[sectionId] error:", error);
     return NextResponse.json({ error: "Failed to change the section" }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("projects/[id]/sections/[sectionId]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -45,4 +46,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/projects/[id]/sections/[sectionId] error:", error);
     return NextResponse.json({ error: "Failed to delete the section" }, { status: 500 });
   }
-}
+});

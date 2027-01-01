@@ -26,8 +26,8 @@ export type ConsentApp = {
 function abilities(app: ConsentApp) {
   return app.mobile
     ? {
-        read: "See your tasks, projects, labels, notes, events, project chats and attached files, and keep a copy on your phone",
-        write: "Create, change and delete them, and send messages, from your phone",
+        read: "See your work in AI Multi, such as tasks, projects, notes, events, goals, chats and attached files, and keep a copy on your phone",
+        write: "Create, change and delete your work, send messages, and invite and remove people, from your phone",
       }
     : { read: "See your tasks, projects, calendar, notes and goals", write: "Create, change and delete tasks, events and notes" };
 }

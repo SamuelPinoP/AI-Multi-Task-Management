@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { DIRECT_MESSAGE_MAX, DIRECT_MESSAGE_SELECT, directChatAccess, serializeDirectMessage } from "@/lib/direct-chats";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { notifyLive } from "@/lib/realtime-server";
 
@@ -22,11 +23,11 @@ async function getOwnMessage(personId: string, messageId: string) {
   return { message };
 }
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("direct-chats/[userId]/comments/[commentId]", async (req: Request, context: RouteContext) => {
   try {
     const { userId: personId, commentId } = await context.params;
     const result = await getOwnMessage(personId, commentId);
-    if ("error" in result) return result.error;
+    if (result.error) return result.error;
 
     const body = (await req.json().catch(() => ({}))) as { message?: unknown; pinned?: unknown };
     const hasMessage = typeof body.message === "string";
@@ -54,13 +55,13 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/direct-chats/[userId]/comments/[commentId] error:", error);
     return NextResponse.json({ error: "Failed to update the message" }, { status: 500 });
   }
-}
+});
 
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("direct-chats/[userId]/comments/[commentId]", async (_req: Request, context: RouteContext) => {
   try {
     const { userId: personId, commentId } = await context.params;
     const result = await getOwnMessage(personId, commentId);
-    if ("error" in result) return result.error;
+    if (result.error) return result.error;
     await prisma.directMessage.delete({ where: { id: result.message.id } });
     notifyLive({ userIds: [result.message.userId, personId] }, "direct", { users: [result.message.userId, personId] });
     return NextResponse.json({ ok: true });
@@ -68,4 +69,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/direct-chats/[userId]/comments/[commentId] error:", error);
     return NextResponse.json({ error: "Failed to delete the message" }, { status: 500 });
   }
-}
+});

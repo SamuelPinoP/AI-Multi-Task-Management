@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { getProjectAccess, canEditProjectContent, unauthorizedProjectResponse } from "@/lib/project-access";
 import { deleteChatMessage, editChatMessage, findOwnChatMessage, OWN_MESSAGES_ONLY } from "@/lib/project-chat-writes";
 
@@ -59,11 +60,11 @@ async function getOwnedProjectComment(projectId: string, commentId: string) {
   return { comment };
 }
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("projects/[id]/comments/[commentId]", async (req: Request, context: RouteContext) => {
   try {
     const { id: projectId, commentId } = await context.params;
     const result = await getOwnedProjectComment(projectId, commentId);
-    if ("error" in result) return result.error;
+    if (result.error) return result.error;
 
     const body = await req.json().catch(() => ({}));
     const hasMessageUpdate = typeof body.message === "string";
@@ -88,7 +89,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/projects/[id]/comments/[commentId] error:", error);
     return NextResponse.json({ error: "Failed to update project comment" }, { status: 500 });
   }
-}
+});
 
 export async function DELETE(_req: Request, context: RouteContext) {
   try {

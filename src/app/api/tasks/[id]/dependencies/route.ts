@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { findEditableTask } from "@/lib/task-access";
 import { visibleTaskWhere } from "@/lib/task-include";
@@ -9,7 +10,7 @@ import { notifyLive } from "@/lib/realtime-server";
 type RouteContext = { params: Promise<{ id: string }> };
 
 /** Marks the task as blocked by another one (SMART-02). Body: `{ blockedById }`. */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("tasks/[id]/dependencies", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -44,4 +45,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/tasks/[id]/dependencies error:", error);
     return NextResponse.json({ error: "Failed to add the dependency" }, { status: 500 });
   }
-}
+});

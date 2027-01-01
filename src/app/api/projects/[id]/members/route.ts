@@ -6,6 +6,7 @@ import { accountRequiredResponse } from "@/lib/guest-limits";
 import { canManageProjectMembers, getProjectAccess } from "@/lib/project-access";
 import { displayName } from "@/lib/direct-chats-core";
 import { sharedProjects } from "@/lib/direct-chats";
+import { openToApp } from "@/lib/mobile/website-api";
 import { checkProjectInvitation, createPendingInvitation, sendInvitationEmail } from "@/lib/project-invitations";
 import { isInProject } from "@/lib/project-people";
 import { parseAssignableRole, type AssignableRole } from "@/lib/project-roles";
@@ -49,7 +50,7 @@ async function addTeammate(projectId: string, actorId: string, personId: string,
   return NextResponse.json({ member }, { status: 201 });
 }
 
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("projects/[id]/members", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) {
@@ -120,4 +121,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/projects/[id]/members error:", error);
     return NextResponse.json({ error: "Failed to add member" }, { status: 500 });
   }
-}
+});

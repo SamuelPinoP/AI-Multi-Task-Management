@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { agentAccount } from "@/lib/ai/chat-history";
 import { parseDraftEdit } from "@/lib/ai/proposals-core";
 import { editDraft } from "@/lib/ai/proposals-server";
+import { openToApp } from "@/lib/mobile/website-api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * `{ proposal }`, or `{ error, proposal }`: a step that isn't a new task (400), someone else's or a
  * missing proposal (404), or one already applied, cancelled or expired (409).
  */
-export async function PATCH(request: Request, context: RouteContext) {
+export const PATCH = openToApp("agent/proposals/[id]/draft", async (request: Request, context: RouteContext) => {
   const { user, response } = await agentAccount();
   if (!user) return response;
   const edit = parseDraftEdit(await request.text().catch(() => ""));
@@ -32,4 +33,4 @@ export async function PATCH(request: Request, context: RouteContext) {
     });
     return NextResponse.json({ error: "Something went wrong on our side, and the draft wasn't saved. Try again in a moment." }, { status: 500 });
   }
-}
+});

@@ -1,9 +1,10 @@
-// Who a request to the Android app's API (#688, #715) comes from (#687): its bearer token, which must
-// be signed for /api/mobile, and the grant behind it, which the person can revoke on Connected apps at
-// any moment. Every request checks both, so a phone that was disconnected gets 401 on its next
-// request, trades its refresh token, gets invalid_grant and signs out. AI apps' tokens, bound to
-// /api/mcp, get 401 here, as the app's tokens do on /api/mcp. A plain function with the database and
-// the clock passed in, so tests need no server.
+// Who a request to the Android app's API (#688, #715), or to a route of the website's that is open to
+// the app (#786, website-api-core.ts), comes from (#687): its bearer token, which must be signed for
+// /api/mobile, and the grant behind it, which the person can revoke on Connected apps at any moment.
+// Every request checks both, so a phone that was disconnected gets 401 on its next request, trades its
+// refresh token, gets invalid_grant and signs out. AI apps' tokens, bound to /api/mcp, get 401 here,
+// as the app's tokens do on /api/mcp. A plain function with the database and the clock passed in, so
+// tests need no server.
 import { mcpTokenSecret, verifyAccessToken } from "@/lib/mcp/access-token";
 import { checkGrant, type GrantCheckDb } from "@/lib/mcp/grants";
 import { mobileResource, signInOrigin } from "@/lib/mcp/oauth";
@@ -20,6 +21,8 @@ export type MobileCaller = {
   /** "read", and "write" when the person let the app make changes. */
   scopes: string[];
   timeZone: string;
+  /** Never null: the app connects to no account that still has to confirm its email. */
+  emailVerifiedAt: Date;
   /** Who changes are made as: the person, via the app. */
   actor: WriteActor;
 };
@@ -56,7 +59,7 @@ function bearerToken(request: Request) {
 }
 
 /**
- * Checks a request to the app's API. 404 while MOBILE_APP_ENABLED is off, like everything of the
+ * Checks a request of the app's. 404 while MOBILE_APP_ENABLED is off, like everything of the
  * app's; 401 without a token for /api/mobile or with a grant that no longer stands. A request that
  * makes changes in one go, such as applying the assistant's proposal, asks for the `write` scope:
  * 403 when the person let the app only read.
@@ -85,5 +88,5 @@ export async function authorizeMobileRequest(
   const grant = await checkGrant(db, { userId, grantId, scopes }, now);
   if (!grant) return { ok: false, response: unauthorized("The app isn't connected any more.") };
   if (!scopes.includes(scope)) return { ok: false, response: Response.json({ error: READ_ONLY_MESSAGE }, { status: 403, headers: NO_STORE }) };
-  return { ok: true, caller: { userId, grantId, clientId, scopes, timeZone: grant.timeZone, actor: grant.actor } };
+  return { ok: true, caller: { userId, grantId, clientId, scopes, ...grant } };
 }

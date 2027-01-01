@@ -3,21 +3,22 @@ import { requireApiUser } from "@/lib/auth";
 import { accountRequiredResponse } from "@/lib/guest-limits";
 import { calendarFeedPath, newCalendarFeedToken } from "@/lib/calendar-feed";
 import { saveCalendarFeedToken } from "@/lib/calendar-feed-store";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 
 // The signed-in user's calendar subscription link (SMART-09). Replacing or
 // turning off the link deletes the old link's stored feed at once (#497).
 
 /** The current link, or null when it's off. */
-export async function GET() {
+export const GET = openToApp("calendar-feed", async () => {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   const { calendarFeedToken } = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { calendarFeedToken: true } });
   return NextResponse.json({ path: calendarFeedToken ? calendarFeedPath(calendarFeedToken) : null });
-}
+});
 
 /** Turns the link on, or replaces it: the old link stops working. */
-export async function POST() {
+export const POST = openToApp("calendar-feed", async () => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -31,10 +32,10 @@ export async function POST() {
     console.error("POST /api/calendar-feed error:", error);
     return NextResponse.json({ error: "Failed to create the calendar link" }, { status: 500 });
   }
-}
+});
 
 /** Turns the link off. */
-export async function DELETE() {
+export const DELETE = openToApp("calendar-feed", async () => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -44,4 +45,4 @@ export async function DELETE() {
     console.error("DELETE /api/calendar-feed error:", error);
     return NextResponse.json({ error: "Failed to turn off the calendar link" }, { status: 500 });
   }
-}
+});

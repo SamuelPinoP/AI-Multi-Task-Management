@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 
 function cleanTitle(value: unknown, fallback = "Untitled tree") {
@@ -7,7 +8,7 @@ function cleanTitle(value: unknown, fallback = "Untitled tree") {
   return title.slice(0, 120) || fallback;
 }
 
-export async function GET() {
+export const GET = openToApp("tree-pages", async () => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -23,9 +24,9 @@ export async function GET() {
     },
   });
   return NextResponse.json(pages);
-}
+});
 
-export async function POST(req: Request) {
+export const POST = openToApp("tree-pages", async (req: Request) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -46,4 +47,4 @@ export async function POST(req: Request) {
     },
   });
   return NextResponse.json(page, { status: 201 });
-}
+});

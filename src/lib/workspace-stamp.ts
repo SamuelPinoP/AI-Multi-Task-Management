@@ -11,7 +11,8 @@ import { getUserTimeZone } from "@/lib/user-time-server";
  * one changed, from one query, and today's date, so a page someone comes back to refreshes only when something
  * did change (#685). Counting the rows catches what's deleted outright; the times catch edits. A row
  * seen by more than the reader (another member's project they left, say) can only cause a refresh that wasn't
- * needed. Two edits leave no time behind and wait for the next change or page: a linked Google account's new
+ * needed. Pinning a message leaves its time alone, which says when its text was edited, so a pinned one counts
+ * twice. Two edits leave no time behind and wait for the next change or page: a linked Google account's new
  * address, and an AI proposal's step reworded before it's decided.
  */
 export async function getWorkspaceStamp(user: { id: string; email: string }): Promise<string> {
@@ -55,13 +56,13 @@ function stampRows(userId: string, email: string) {
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectMember" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectSection" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectPhoto" WHERE "projectId" IN (SELECT "id" FROM my_projects)
-      UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectComment" WHERE "projectId" IN (SELECT "id" FROM my_projects)
+      UNION ALL SELECT count(*) + count(*) FILTER (WHERE "pinned"), max("updatedAt") FROM "ProjectComment" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "ProjectInvitation"
         WHERE "invitedUserId" = ${userId} OR "invitedEmail" = ${email} OR "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "FailingCheck" WHERE "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("lastReadAt") FROM "ProjectChatRead" WHERE "userId" = ${userId}
       UNION ALL SELECT count(*), max("createdAt") FROM my_direct_chats
-      UNION ALL SELECT count(*), max("updatedAt") FROM "DirectMessage" WHERE "chatId" IN (SELECT "id" FROM my_direct_chats)
+      UNION ALL SELECT count(*) + count(*) FILTER (WHERE "pinned"), max("updatedAt") FROM "DirectMessage" WHERE "chatId" IN (SELECT "id" FROM my_direct_chats)
       UNION ALL SELECT count(*), max("lastReadAt") FROM "DirectChatRead" WHERE "userId" = ${userId}
       UNION ALL SELECT count(*), max("updatedAt") FROM "Label" WHERE "userId" = ${userId} OR "projectId" IN (SELECT "id" FROM my_projects)
       UNION ALL SELECT count(*), max("updatedAt") FROM "WeeklyGoal" WHERE "userId" = ${userId}

@@ -51,8 +51,9 @@ export default function PrivacyPage() {
           <li>
             If you connect AI Multi for Android, it keeps a copy of your projects, labels, tasks, notes and events on
             your phone, with the files attached to them, the names of the people in your projects, the project chats you
-            open there, and your own name and email address. If you allow that, it changes your work and sends your
-            messages. You can disconnect it at any time.
+            open there, and your own name and email address. It can show more of what you see in AI Multi, such as your
+            goals and direct messages. If you let it make changes, it also changes your work and sends your messages. You
+            can disconnect it at any time.
           </li>
           <li>
             If you connect a project to a GitHub repository, everyone in that project sees its open pull requests and
@@ -504,15 +505,24 @@ export default function PrivacyPage() {
             notes (with a version of the app that keeps files), the names of the people in those projects, and whom each
             task is assigned to. With a version of the app that has chats, also the project chats you open there: their
             messages, who wrote them, and the files you open. It also keeps your own name and email address, to show who is
-            signed in. It never gets your password or anyone else&apos;s email address.
+            signed in. It never gets your password.
+          </li>
+          <li>
+            <strong>What else it can show:</strong> what you open there that isn&apos;t in that copy, such as a task&apos;s
+            comments and history, your goals, tree pages, notifications and direct messages, and a project&apos;s people,
+            invitations and GitHub repository. It gets what AI Multi&apos;s own pages get, which can include the email
+            address of someone you share a project with or invited to one.
           </li>
           <li>
             <strong>What it can do:</strong> keep that copy, and, if you allow it on that page, create, change and delete
             projects, labels, tasks, notes and events from your phone, attach files to tasks and notes, send messages and
-            files in project chats, and edit and delete your own messages. Tasks, notes and events it deletes go to the
-            Trash; projects, labels, files and messages are deleted for good, as they are in AI Multi. Its changes are made
-            as you, and a task&apos;s history names the app (&quot;via AI Multi for Android&quot;). Opening a chat on your
-            phone marks it as read in AI Multi too.
+            files in project chats, and edit and delete your own messages. It can then also do what you can on AI
+            Multi&apos;s own pages with comments, estimates, goals, tree pages, notifications, direct messages, the Trash and
+            your calendar link, and with a project&apos;s sections, people, invitations and GitHub repository, send feedback,
+            and log you out of your browsers. It can&apos;t change your password or how you sign in, or connect other apps.
+            Tasks, notes and events it deletes go to the Trash; projects, labels, files and messages are deleted for good, as
+            they are in AI Multi. Its changes are made as you, and a task&apos;s history names the app (&quot;via AI Multi for
+            Android&quot;). Opening a chat on your phone marks it as read in AI Multi too.
           </li>
           <li>
             <strong>What AI Multi keeps:</strong> the connection and your phone&apos;s sign-in, the same way as for AI apps

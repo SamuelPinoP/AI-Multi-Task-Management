@@ -4,6 +4,7 @@ import { requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { tasksFollowIssuesText } from "@/lib/github-links";
 import { labelScopeFor, labelScopeWhere } from "@/lib/labels-server";
+import { openToApp } from "@/lib/mobile/website-api";
 import { notifyTasksAssigned } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
@@ -12,6 +13,7 @@ import { formatTaskDueDateInput, parseTaskDueDateForStorage } from "@/lib/task-d
 import { loadHistoryStates, recordTaskChanges } from "@/lib/task-history-server";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
 import { notifyLive } from "@/lib/realtime-server";
+import { activityText, type WriteActor } from "@/lib/writes";
 
 /**
  * Changes or trashes several tasks in one request (#281). All or nothing:
@@ -129,11 +131,7 @@ async function checkTargets(change: BulkTaskChange, tasks: LoadedTask[], userId:
  * notifications, and calendar feeds, including those of the projects the
  * tasks moved to.
  */
-function afterChange(
-  before: LoadedTask[],
-  user: { id: string; name: string | null; email: string },
-  movedTo: readonly (string | null | undefined)[] = [],
-) {
+function afterChange(before: LoadedTask[], user: WriteActor, movedTo: readonly (string | null | undefined)[] = []) {
   const ids = before.map((task) => task.id);
   refreshCalendarFeeds({ userIds: before.map((task) => task.userId), projectIds: [...before.map((task) => task.projectId), ...movedTo] });
   notifyLive({ userIds: before.map((task) => task.userId), projectIds: [...before.map((task) => task.projectId), ...movedTo] });
@@ -149,7 +147,7 @@ function afterChange(
         data: done.map((task) => ({
           userId: task.userId,
           action: "COMPLETED_TASK" as const,
-          message: `Completed task: “${task.title}”`,
+          message: activityText(`Completed task: “${task.title}”`, user),
           entityType: "TASK" as const,
           entityId: task.id,
           projectId: task.projectId,
@@ -165,7 +163,7 @@ function afterChange(
  * `{ ids, change }` applies one change to every task; `{ restore }` puts
  * each task back to its own earlier values (Undo).
  */
-export async function PATCH(req: Request) {
+export const PATCH = openToApp("tasks/bulk", async (req: Request) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -253,7 +251,7 @@ export async function PATCH(req: Request) {
 
     const before = await loadHistoryStates(ids);
     await prisma.$transaction(writes);
-    await recordTaskChanges(before, { id: user.id });
+    await recordTaskChanges(before, user);
     afterChange(tasks, user, [change.projectId]);
 
     const updated = await prisma.task.findMany({ where: { id: { in: ids } }, include: taskInclude(user.id) });
@@ -262,10 +260,10 @@ export async function PATCH(req: Request) {
     console.error("PATCH /api/tasks/bulk error:", error);
     return NextResponse.json({ error: "Failed to update the tasks" }, { status: 500 });
   }
-}
+});
 
 /** Undo: each task back to its snapshot, with the same access checks. */
-async function restore(input: unknown, user: { id: string; name: string | null; email: string }) {
+async function restore(input: unknown, user: WriteActor) {
   const parsed = parseSnapshots(input);
   if (!parsed.snapshots) return badRequest(parsed.error ?? "Nothing to restore");
   const snapshots = parsed.snapshots;
@@ -335,7 +333,7 @@ async function restore(input: unknown, user: { id: string; name: string | null; 
   }
   const before = await loadHistoryStates(snapshots.map((snapshot) => snapshot.id));
   await prisma.$transaction(writes);
-  await recordTaskChanges(before, { id: user.id });
+  await recordTaskChanges(before, user);
   afterChange(loaded.tasks, user, snapshots.map((snapshot) => snapshot.projectId));
 
   const updated = await prisma.task.findMany({ where: { id: { in: snapshots.map((snapshot) => snapshot.id) } }, include: taskInclude(user.id) });
@@ -343,7 +341,7 @@ async function restore(input: unknown, user: { id: string; name: string | null; 
 }
 
 /** `{ ids }`: moves the tasks to the Trash, where each can be restored. */
-export async function DELETE(req: Request) {
+export const DELETE = openToApp("tasks/bulk", async (req: Request) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -361,7 +359,7 @@ export async function DELETE(req: Request) {
         data: tasks.map((task) => ({
           userId: task.userId,
           action: "DELETED_ITEM" as const,
-          message: `Deleted task: “${task.title}”`,
+          message: activityText(`Deleted task: “${task.title}”`, user),
           entityType: "TASK" as const,
           entityId: task.id,
           projectId: task.projectId,
@@ -375,4 +373,4 @@ export async function DELETE(req: Request) {
     console.error("DELETE /api/tasks/bulk error:", error);
     return NextResponse.json({ error: "Failed to delete the tasks" }, { status: 500 });
   }
-}
+});

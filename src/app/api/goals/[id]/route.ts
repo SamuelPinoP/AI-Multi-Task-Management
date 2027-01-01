@@ -1,13 +1,14 @@
 import { GoalStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { weekStart } from "@/lib/weekly-review";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 /** Renames a goal, marks it achieved or not, or moves it to another week. Goals are personal. */
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("goals/[id]", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -37,10 +38,10 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/goals/[id] error:", error);
     return NextResponse.json({ error: "Failed to update the goal" }, { status: 500 });
   }
-}
+});
 
 /** Deletes a goal; its tasks stay, unlinked. */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("goals/[id]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -53,4 +54,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/goals/[id] error:", error);
     return NextResponse.json({ error: "Failed to delete the goal" }, { status: 500 });
   }
-}
+});

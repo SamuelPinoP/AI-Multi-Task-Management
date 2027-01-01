@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { canEditProjectContent, getProjectAccess, unauthorizedProjectResponse } from "@/lib/project-access";
 import { notifyLive } from "@/lib/realtime-server";
@@ -11,7 +12,7 @@ type RouteContext = { params: Promise<{ id: string; linkId: string }> };
  * Takes a pasted pull request or issue off a task (#283). One that names the task stays: the next sync would only bring it
  * back, and "Skip AM-142" in the pull request is what takes it off.
  */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("tasks/[id]/links/[linkId]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -29,4 +30,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/tasks/[id]/links/[linkId] error:", error);
     return NextResponse.json({ error: "Failed to remove the link" }, { status: 500 });
   }
-}
+});

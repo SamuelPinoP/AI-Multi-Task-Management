@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { findEditableTask } from "@/lib/task-access";
 import { notifyLive } from "@/lib/realtime-server";
@@ -7,7 +8,7 @@ import { notifyLive } from "@/lib/realtime-server";
 type RouteContext = { params: Promise<{ id: string; blockedById: string }> };
 
 /** Stops the task waiting on `blockedById` (SMART-02). */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("tasks/[id]/dependencies/[blockedById]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -23,4 +24,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/tasks/[id]/dependencies/[blockedById] error:", error);
     return NextResponse.json({ error: "Failed to remove the dependency" }, { status: 500 });
   }
-}
+});

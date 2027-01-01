@@ -10,6 +10,7 @@ import { lockConnection, TRANSACTION } from "@/lib/github-sync";
 import type { ImportRun } from "@/lib/import/core";
 import { forgetImport, loadImport, saveImportPage, startImport, tellWhenImportPauses } from "@/lib/import/store";
 import { prisma } from "@/lib/prisma";
+import { activityText, type WriteActor } from "@/lib/writes";
 
 const importOf = (projectId: string) => ({ projectId, source: GITHUB_IMPORT });
 
@@ -29,10 +30,10 @@ export function startIssueImport({ projectId, connection }: Connected, { scope, 
 type IssuePage = Exclude<Awaited<ReturnType<GithubInstallations["issuePage"]>>, { problem: unknown }>;
 
 /**
- * Makes tasks of the issues on `run`'s next page, for `userId`, who imports them. They follow their issues when the project
+ * Makes tasks of the issues on `run`'s next page, for `user`, who imports them. They follow their issues when the project
  * syncs new ones. Gives the import as it is then, or null when it's gone, with its repository or without.
  */
-export async function saveIssuePage({ projectId, connection, repo, userId }: Connected & { repo: string; userId: string }, run: ImportRun, { records, unreadable, next }: IssuePage) {
+export async function saveIssuePage({ projectId, connection, repo, user }: Connected & { repo: string; user: WriteActor }, run: ImportRun, { records, unreadable, next }: IssuePage) {
   const connected = { projectId, ...connection };
   const page = {
     // What can't be read has no `issue` and is in `unreadable`.
@@ -48,10 +49,10 @@ export async function saveIssuePage({ projectId, connection, repo, userId }: Con
       run,
       page,
       {
-        save: (issues, part) => addIssueTasks(part, connected, issues, { follow: rules.issuesSince !== null, importedBy: userId }),
+        save: (issues, part) => addIssueTasks(part, connected, issues, { follow: rules.issuesSince !== null, importedBy: user.id }),
         nameOf: (issue) => `#${issue.number}`,
-        userId,
-        activity: `Imported issues from ${repo}`,
+        userId: user.id,
+        activity: activityText(`Imported issues from ${repo}`, user),
       },
       tx,
     );

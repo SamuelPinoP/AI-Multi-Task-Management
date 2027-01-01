@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { addTaskComment, commentJson } from "@/lib/task-comments-server";
 import { cleanComment, COMMENT_MAX } from "@/lib/task-history";
 import { runFollowUps } from "@/lib/writes";
@@ -7,7 +8,7 @@ import { runFollowUps } from "@/lib/writes";
 type RouteContext = { params: Promise<{ id: string }> };
 
 /** Adds a comment to a task (#279). "@Name" notifies those members; the assignee hears about it too. */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("tasks/[id]/comments", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -26,4 +27,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/tasks/[id]/comments error:", error);
     return NextResponse.json({ error: "Failed to add the comment" }, { status: 500 });
   }
-}
+});

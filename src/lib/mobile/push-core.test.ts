@@ -125,7 +125,7 @@ test("every API route that changes what a phone syncs tells the people's phones 
     const route = file.replaceAll("\\", "/");
     if (!route.endsWith("route.ts") || route in NO_PHONE_PUSH) continue;
     const source = readFileSync(path.join(root, file), "utf8");
-    const writes = SYNCED_WRITES.test(source) || (SYNCED_WRITE_FUNCTIONS.test(source) && /export (?:async )?function (?:POST|PATCH|PUT|DELETE)/.test(source));
+    const writes = SYNCED_WRITES.test(source) || (SYNCED_WRITE_FUNCTIONS.test(source) && /export (?:(?:async )?function|const) (?:POST|PATCH|PUT|DELETE)\b/.test(source));
     if (writes && !TELLS_PHONES.test(source)) missing.push(route);
   }
   assert.deepEqual(missing, [], "Call notifyLive with the people whose items changed, or runFollowUps with the write's follow-up, or list the route in NO_PHONE_PUSH with the reason.");
