@@ -89,9 +89,12 @@ export async function phoneWithFiles(page: Page, request: APIRequestContext, { s
     }
   }
 
-  /** Attaches a file, and sends it if another device needs it. `more` is what it says besides, as of a recording. */
-  async function attach(parent: Parent, name: string, preview: string | null = null, more: Record<string, unknown> = {}) {
-    const [id, bytes] = [randomUUID(), bytesOf(name)];
+  /**
+   * Attaches a file, and sends it if another device needs it. `more` is what it says besides, as of a recording. It's a
+   * fixture, unless `bytes` says what's in it.
+   */
+  async function attach(parent: Parent, name: string, preview: string | null = null, more: Record<string, unknown> = {}, bytes = bytesOf(name)) {
+    const id = randomUUID();
     const answer = await json<AttachAnswer>(await call("POST", "attachments", { id, parent, name, size: bytes.length, checksum: sha256(bytes), preview, ...more }));
     files.set(id, bytes);
     if (answer.send) await catchUp({ sent: [await send(answer.send)] });

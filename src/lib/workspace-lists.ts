@@ -35,13 +35,19 @@ export function asSent<Value>(value: Value) {
   return JSON.parse(JSON.stringify(value)) as Sent<Value>;
 }
 
+/** What a note brings along. */
+function withNote(userId: string) {
+  return { project: { select: { id: true, name: true, color: true } }, attachments: attachmentsFor(userId) } satisfies Prisma.NoteInclude;
+}
+
 /** Notes of their own and of their projects, the newest first. */
 export function listNotes(userId: string) {
-  return prisma.note.findMany({
-    where: { deletedAt: null, OR: [{ userId }, { project: projectAccessWhere(userId) }] },
-    orderBy: { createdAt: "desc" },
-    include: { project: { select: { id: true, name: true, color: true } }, attachments: attachmentsFor(userId) },
-  });
+  return prisma.note.findMany({ where: visibleNoteWhere(userId), orderBy: { createdAt: "desc" }, include: withNote(userId) });
+}
+
+/** One of those, as the list has it. */
+export function readNote(userId: string, id: string) {
+  return prisma.note.findFirst({ where: { id, ...visibleNoteWhere(userId) }, include: withNote(userId) });
 }
 
 /** Their projects, the newest first, each with what they may do in it, its counts, its sections and its GitHub repository. */

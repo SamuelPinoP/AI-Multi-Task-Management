@@ -175,12 +175,16 @@ self.addEventListener("message", (event) => {
   );
 });
 
+// What runs that model is 15 MB, and the page that gets it puts it there, so it isn't kept a second time.
 function isStaticAsset(url) {
-  return url.pathname.startsWith("/_next/static/");
+  return url.pathname.startsWith("/_next/static/") && !url.pathname.endsWith(".wasm");
 }
 
+// A note by itself is asked for to write in it, and an old copy would undo what changed since. Pages read the list.
+const ONE_NOTE = /^\/api\/notes\/[^/]+$/;
+
 function isReadableApi(url) {
-  if (url.pathname.includes("/attachments/")) return false;
+  if (url.pathname.includes("/attachments/") || ONE_NOTE.test(url.pathname)) return false;
   return API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
 }
 
@@ -243,7 +247,8 @@ async function passOn(event) {
 }
 
 async function cacheFirst(event) {
-  const saved = await caches.match(event.request, { cacheName: STATIC_CACHE });
+  // In any cache: those that write a voice note's words are also kept beside the speech model (src/lib/voice-notes/speech-model.ts).
+  const saved = await caches.match(event.request);
   if (saved) return saved;
   const response = await fetch(event.request);
   if (cacheable(response)) event.waitUntil(saveResponse(STATIC_CACHE, event.request, response.clone(), MAX_STATIC_FILES, generation));

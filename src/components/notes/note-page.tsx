@@ -314,7 +314,7 @@ export function NotePage({ view, overList, ready, focus }: {
       }
     >
       <h1 ref={heading} tabIndex={-1} className="sr-only">
-        {fields.title.trim() || "Note"}
+        {view.title.trim() || "Note"}
       </h1>
       <NoteNotices note={editor} className="mx-auto w-full max-w-3xl shrink-0 px-5 pb-2 lg:px-8 lg:pt-4" />
       <div
@@ -332,7 +332,7 @@ export function NotePage({ view, overList, ready, focus }: {
           <GrowingTextarea
             id="note-title"
             ref={titleBox}
-            value={fields.title}
+            value={view.title}
             // A title is one line, however it wraps: pasted lines join, and Enter goes on to the text.
             onChange={(event) => type({ title: event.target.value.replace(/\s*[\r\n]+\s*/g, " ") })}
             onKeyDown={(event) => {

@@ -27,6 +27,7 @@ import { NO_ITEMS, usePageData } from "@/lib/use-page-data";
 import { useWideScreen } from "@/lib/use-wide-screen";
 import { isRecording, recordingsOf } from "@/lib/voice-notes/core";
 import { useRecordingsHere } from "@/lib/voice-notes/recordings-here";
+import { useWordsFromSound, wordsComing } from "@/lib/voice-notes/words-from-sound";
 import { openGuestSignup } from "@/lib/workspace-events";
 import { moveNoteToTrash, nameNote } from "./note-actions";
 import { NoteCard, type ListedNote } from "./note-card";
@@ -97,6 +98,7 @@ export function NotesPage(brought: {
 
   const held = useHeldNotes();
   const recordedHere = useRecordingsHere();
+  const wordsFromSound = useWordsFromSound();
   const listed = useMemo((): ListedNote[] => {
     if (!hydrated) return [];
     const known = new Set(notes.map(({ id }) => id));
@@ -105,7 +107,7 @@ export function NotesPage(brought: {
       const here = recordedHere.filter(({ noteId }) => noteId === id);
       return {
         recordings: recordingsOf(attachments, here.map(({ attachment }) => attachment)),
-        isWriting: here.some(({ words }) => words === "coming"),
+        isWriting: here.some(({ words }) => words === "coming") || wordsComing(wordsFromSound, id).isWriting,
         files: attachments.filter((attachment) => !isRecording(attachment)).length,
       };
     };
@@ -132,7 +134,7 @@ export function NotesPage(brought: {
         };
       }),
     ].filter(({ id }) => !trashed.includes(id));
-  }, [held, hydrated, notes, open?.id, projects, recordedHere, trashed]);
+  }, [held, hydrated, notes, open?.id, projects, recordedHere, trashed, wordsFromSound]);
 
   const query = searchQuery.trim().toLowerCase();
   const visibleNotes = listed.filter(

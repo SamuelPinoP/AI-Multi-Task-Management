@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 type FakeWindow = typeof window & {
-  microphone: { asked: number; refuses: string | null; isTaken: boolean; track: MediaStreamTrack | null };
+  microphone: { asked: number; refuses: string | null; isTaken: boolean; track: MediaStreamTrack | null; volume: GainNode | null };
 };
 
 /**
@@ -10,15 +10,20 @@ type FakeWindow = typeof window & {
  */
 export async function fakeMicrophone(page: Page) {
   await page.addInitScript(() => {
-    const microphone: FakeWindow["microphone"] = { asked: 0, refuses: null, isTaken: false, track: null };
+    const microphone: FakeWindow["microphone"] = { asked: 0, refuses: null, isTaken: false, track: null, volume: null };
     navigator.mediaDevices.getUserMedia = async () => {
       microphone.asked += 1;
       if (microphone.refuses) throw new DOMException("Refused by the test", microphone.refuses);
       const audio = new AudioContext();
       const tone = audio.createOscillator();
       const output = audio.createMediaStreamDestination();
-      tone.connect(output);
+      const { value } = microphone.volume?.gain ?? { value: 1 };
+      microphone.volume = audio.createGain();
+      microphone.volume.gain.value = value;
+      tone.connect(microphone.volume).connect(output);
       tone.start();
+      // A real one has sound once a page gets it. Here a browser's first takes a second or two on a busy computer.
+      while (!audio.currentTime) await new Promise((resolve) => setTimeout(resolve, 10));
       const [track] = output.stream.getAudioTracks();
       Object.defineProperty(track, "muted", { get: () => microphone.isTaken });
       microphone.track = track;
@@ -42,6 +47,13 @@ export async function fakeMicrophone(page: Page) {
         microphone.isTaken = taken;
         microphone.track?.dispatchEvent(new Event(taken ? "mute" : "unmute"));
       }, isTaken),
+    /** How loud the tone is, from the first recording on: 1 is as loud as can be. */
+    setVolume: (loudness: number) =>
+      page.evaluate((value) => {
+        const { microphone } = window as FakeWindow;
+        microphone.volume ??= new AudioContext().createGain();
+        microphone.volume.gain.value = value;
+      }, loudness),
     unplug: () => page.evaluate(() => (window as FakeWindow).microphone.track?.stop()),
     isOn: () => page.evaluate(() => (window as FakeWindow).microphone.track?.readyState === "live"),
   };

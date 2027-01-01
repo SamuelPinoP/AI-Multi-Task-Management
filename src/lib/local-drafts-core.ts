@@ -19,6 +19,8 @@ export const taskDescriptionBox = (taskId: string) => `task-description:${taskId
 export const taskCommentBox = (taskId: string) => `task-comment:${taskId}`;
 /** A pull request's or an issue's address, before it's linked (#283). */
 export const taskLinkBox = (taskId: string) => `task-link:${taskId}`;
+/** The words that are being written from a recording's sound (#802). */
+export const wordsBox = (recordingId: string) => `words:${recordingId}`;
 
 export function draftKey(userId: string, box: string) {
   return `${DRAFT_KEY_PREFIX}${userId}:${box}`;
@@ -112,4 +114,36 @@ export function keptNewTask(value: unknown): KeptNewTask | null {
   if (typeof fields.open !== "boolean") return null;
   const kept = fields as KeptNewTask;
   return kept.title.trim() || kept.description.trim() ? kept : null;
+}
+
+/** A recording's words while this browser writes them from its sound (#802, src/lib/voice-notes/words-from-sound.ts). */
+export type KeptWords = {
+  noteId: string;
+  /** Which of the note's recordings it is, and when it was made ("3:15 PM"), for the line over its words. */
+  number: number;
+  time: string;
+  /** The browser's language when it was asked to write them. */
+  language: string;
+  /** What was said before the recording, which its words follow. */
+  before: string;
+  /** What the note has of all that by now, which they take the place of. */
+  partly: string;
+  /** The note has nothing but the name that AI Multi needs of one without words, which goes once they're there. */
+  isNamed: boolean;
+  /** The words so far, up to this second of the sound. */
+  written: string;
+  upTo: number;
+  /** Whether that's all of them; then whether they're in the note's text, and only AI Multi doesn't know yet. */
+  stage: "writing" | "written" | "in-note";
+};
+
+const WORDS_STAGES: readonly unknown[] = ["writing", "written", "in-note"] satisfies KeptWords["stage"][];
+
+export function keptWords(value: unknown): KeptWords | null {
+  if (!value || typeof value !== "object") return null;
+  const words = value as Record<string, unknown>;
+  const text = ["noteId", "time", "language", "before", "partly", "written"] as const;
+  if (!text.every((name) => typeof words[name] === "string")) return null;
+  if (typeof words.number !== "number" || typeof words.upTo !== "number" || typeof words.isNamed !== "boolean") return null;
+  return WORDS_STAGES.includes(words.stage) ? (words as KeptWords) : null;
 }

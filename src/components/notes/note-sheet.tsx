@@ -28,7 +28,7 @@ export function NoteSheet({ view, focus, onOpenPage }: { view: OpenNoteView; foc
   return (
     <Sheet open onOpenChange={(open) => !open && view.close()}>
       <SheetContent hideClose className={cn("gap-3 p-4 sm:p-6", expanded ? "max-w-none" : "max-w-2xl")}>
-        <SheetTitle className="sr-only">{editor.fields.title.trim() || "Note"}</SheetTitle>
+        <SheetTitle className="sr-only">{view.title.trim() || "Note"}</SheetTitle>
         <SheetDescription className="sr-only">Changes save as you type.</SheetDescription>
         <div className="flex items-center gap-2">
           <NoteStatus badge status={editor.status} />
@@ -93,7 +93,7 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
       <input
         id="note-title"
         ref={titleInput}
-        value={fields.title}
+        value={view.title}
         onChange={(event) => editor.change({ title: event.target.value })}
         onBlur={editor.flush}
         placeholder="Untitled note"

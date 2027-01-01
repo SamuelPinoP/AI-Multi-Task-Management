@@ -2,6 +2,7 @@ import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { guestLimitResponse } from "@/lib/guest-limits";
 import { createNoteOnce, parseNoteBody, trashNote, updateNote } from "@/lib/note-writes";
+import { readNote } from "@/lib/workspace-lists";
 import { runFollowUps } from "@/lib/writes";
 
 type RouteContext = {
@@ -12,6 +13,20 @@ type RouteContext = {
 
 /** The IDs the note editor makes, with `crypto.randomUUID()`. */
 const NEW_NOTE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** One note, for a page that writes in it without having it: the words of a recording that comes late (#802). */
+export async function GET(_req: Request, context: RouteContext) {
+  try {
+    const user = await requireApiUser();
+    if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+
+    const note = await readNote(user.id, (await context.params).id);
+    return note ? NextResponse.json(note) : NextResponse.json({ error: "Note not found" }, { status: 404 });
+  } catch (error) {
+    console.error("GET /api/notes/[id] error:", error);
+    return NextResponse.json({ error: "Failed to load the note" }, { status: 500 });
+  }
+}
 
 /**
  * Saves a new note under the ID its editor made (#782): the first time makes the note, and any after that change it. So one

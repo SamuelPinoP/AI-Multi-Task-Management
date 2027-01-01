@@ -13,8 +13,9 @@ import { listedAs, titleFromFile } from "@/lib/note-page";
 import { isBlank, type NoteHost } from "@/lib/note-saver";
 import { useHydrated } from "@/lib/use-hydrated";
 import { useWideScreen } from "@/lib/use-wide-screen";
-import { isRecording, recordingsOf } from "@/lib/voice-notes/core";
+import { isRecording, recordingsOf, VOICE_NOTE } from "@/lib/voice-notes/core";
 import { deleteRecordingsOf, useRecordingsHere } from "@/lib/voice-notes/recordings-here";
+import { useWordsFromSound, wordsComing } from "@/lib/voice-notes/words-from-sound";
 import { openGuestSignup, openVoiceNote } from "@/lib/workspace-events";
 import { copyNoteLink, makeNamedNote, makeTaskFrom, moveNoteToTrash, openOwnPage, shareNote } from "./note-actions";
 import { NotePage } from "./note-page";
@@ -39,6 +40,8 @@ export type OpenNoteHost = NoteHost<Note> & {
 /** An open note, and what can be done with it: the same for its page and the side sheet. */
 export type OpenNoteView = {
   editor: NoteEditor;
+  /** What to show as its title. */
+  title: string;
   /** The server's copy, once there is one. */
   note: Note | null;
   updatedAt: string | null;
@@ -50,7 +53,7 @@ export type OpenNoteView = {
   connections: NoteConnections;
   /** The oldest first, also those that AI Multi doesn't have yet (#784). */
   recordings: readonly AttachmentView[];
-  /** The last words of one are still to come. */
+  /** The words of one are being written. */
   isWriting: boolean;
   /** The note's other files. */
   files: readonly AttachmentView[];
@@ -109,6 +112,7 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
   const files = useMemo(() => (attachments ?? []).filter((attachment) => !isRecording(attachment)), [attachments]);
   useRecordingPageAhead();
   const project = projects.find((option) => option.id === fields.projectId) ?? (note?.project?.id === fields.projectId ? note.project : null);
+  const words = wordsComing(useWordsFromSound(), id);
 
   /** Whether the server has the note, or gets it now. Not one without words: the notice says why when it can't be saved. */
   async function onServer() {
@@ -147,6 +151,8 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
 
   const view: OpenNoteView = {
     editor,
+    // The name that AI Multi needs of a note without words is no one's title, and goes once they're there.
+    title: words.isNamed && fields.title === VOICE_NOTE ? "" : fields.title,
     note,
     updatedAt: note?.updatedAt ?? null,
     project,
@@ -154,7 +160,7 @@ export function OpenNote({ id, note, projectId = null, projects, notes, isGuest,
     others: notes.filter((other) => other.id !== id),
     connections,
     recordings,
-    isWriting: recordedHere.some(({ noteId, words }) => noteId === id && words === "coming"),
+    isWriting: words.isWriting || recordedHere.some((recording) => recording.noteId === id && recording.words === "coming"),
     files,
     close: host.close,
     openNote: host.open,

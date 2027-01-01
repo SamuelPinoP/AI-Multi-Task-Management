@@ -99,12 +99,21 @@ export default function PrivacyPage() {
         <p>
           <strong>Voice notes.</strong> Recording one here uses your microphone, once you allow it in your browser, from
           when the page says that it records until you stop or pause. The sound is kept as a file on the note, as above.
-          Your browser, not AI Multi, writes the words, the same way as when you{" "}
+          AI Multi&apos;s servers never write the words. Where the page shows them while you speak, your browser does, the
+          same way as when you{" "}
           <a href="#ai" className={legalLinkClass}>
             speak to the assistant
           </a>
           : most browsers send the sound to the company that makes them for that, under its own privacy terms. Where the
           page asks you to choose, Sound writes no words and Words keeps no sound.
+        </p>
+        <p>
+          <strong>Words written on your device.</strong> Where the page says that the words are written when you stop, and
+          when you choose Write the words under a recording, your own device writes them from the sound, which isn&apos;t
+          sent anywhere for that. It does so with a speech model of about 80 MB, which your browser downloads once,
+          after asking you, from Hugging Face, the company that hosts it. Hugging Face sees that AI Multi asks for the
+          model, your IP address, and your browser&apos;s name, version and language. It never gets the sound or the words.
+          The model stays in your browser until you clear AI Multi&apos;s data there, or your browser makes room.
         </p>
         <p>
           <strong>Signing in and preferences.</strong> A session cookie keeps you signed in; AI Multi stores only a SHA-256
@@ -284,7 +293,8 @@ export default function PrivacyPage() {
             concerned, never its content; Google sends email
             (Gmail), runs Sign in with Google, and answers the AI assistant&apos;s questions and makes its estimates
             (the Gemini API); GitHub supplies the details of the repositories that projects link or connect (AI Multi
-            tells it only which one) and takes the tasks people send there; and your browser&apos;s push service
+            tells it only which one) and takes the tasks people send there; Hugging Face gives browsers the speech model that
+            writes a recording&apos;s words on the device, and never gets the recording; and your browser&apos;s push service
             delivers the notifications you turned on, and Google&apos;s Firebase Cloud Messaging those that tell AI
             Multi for Android that something changed, which carry nothing else, or that a project chat has a new
             message, which carry only the project&apos;s ID.

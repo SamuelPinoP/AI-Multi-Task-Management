@@ -8,26 +8,32 @@
 import type { AttachmentView } from "@/lib/attachments/core";
 import { fileExtension } from "@/lib/attachments/display";
 import type { DictationProblem } from "@/lib/dictation-core";
+import { formatInstant } from "@/lib/user-time";
 
 /** What a voice note is called without a title or words, and its first recording's file. */
 export const VOICE_NOTE = "Voice note";
 
-/** A voice note is the sound with its words, or one of the two. */
-export type Way = "both" | "sound" | "words";
+/** Whether a note has nothing to be called by but that, or would get it. */
+export function hasOnlyThatName({ title, content }: { title: string; content: string }) {
+  return (!title.trim() || title === VOICE_NOTE) && !content.trim();
+}
+
+/** A voice note is the sound with its words, or one of the two. `later` is both too: the words are written once it stops. */
+export type Way = "both" | "later" | "sound" | "words";
 
 /**
- * The ways this browser can make one. Where it can't record and listen to the words `atOnce`, as on phones, the person
- * chooses. None without a microphone it can use.
+ * The ways this browser can make one: both, where it can record and listen to the words `atOnce`, or write them `later`,
+ * from the sound (#802). Where it can do neither, the person chooses. None without a microphone it can use.
  */
-export function waysToRecord({ records, writes, atOnce }: { records: boolean; writes: boolean; atOnce: boolean }): Way[] {
-  if (records && writes) return atOnce ? ["both"] : ["sound", "words"];
-  if (records) return ["sound"];
-  return writes ? ["words"] : [];
+export function waysToRecord({ records, writes, atOnce, later }: { records: boolean; writes: boolean; atOnce: boolean; later: boolean }): Way[] {
+  if (records && writes && atOnce) return ["both"];
+  if (records && later) return ["later"];
+  return [...(records ? (["sound"] as const) : []), ...(writes ? (["words"] as const) : [])];
 }
 
 /** What a way gives, before it records. */
 export function aboutWay(way: Way, isOnly: boolean) {
-  if (way === "both") return "Play it again any time.\nIts words are the note’s text.";
+  if (way === "both" || way === "later") return "Play it again any time.\nIts words are the note’s text.";
   if (way === "words") return "Read and correct them any time.\nThe sound isn’t kept.";
   return `Play it again any time.\n${isOnly ? "This browser can’t write the words." : "The words aren’t written."}`;
 }
@@ -101,6 +107,9 @@ export function recordingsOf(attachments: readonly AttachmentView[], here: reado
   return [...attachments.filter(isRecording), ...here.filter(({ id }) => !known.has(id))].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/** The lines over the recordings' words in a note's text. */
+const HEADINGS = /^Recording (\d{1,3}), /gm;
+
 const inName = (name: string) => Number(/^Recording (\d{1,3})\b/.exec(name)?.[1] ?? 0);
 
 /**
@@ -114,7 +123,7 @@ export function recordingNumbers(recordings: readonly { name: string }[]) {
 
 /** The next recording's number: never one that the note's text has already, though its sound may be gone. */
 export function nextRecordingNumber(recordings: readonly { name: string }[], text: string) {
-  const named = Array.from(text.matchAll(/^Recording (\d{1,3}), /gm), ([, number]) => Number(number));
+  const named = Array.from(text.matchAll(HEADINGS), ([, number]) => Number(number));
   return Math.max(0, ...recordingNumbers(recordings), ...named) + 1;
 }
 
@@ -122,9 +131,14 @@ export function recordingFileName(number: number, extension: string) {
   return `${number > 1 ? `Recording ${number}` : VOICE_NOTE}${extension}`;
 }
 
-/** The line over a recording's words, from the second one on. `time` is when it was made: "3:15 PM". */
-export function recordingHeading(number: number, time: string) {
-  return number > 1 ? `Recording ${number}, ${time}` : null;
+/** When a recording was made, for that line: "3:15 PM". Intl puts a narrow space before "PM", which no one types. */
+export function recordingTime(madeAt: Date | string, timeZone: string | null) {
+  return formatInstant(madeAt, timeZone, { hour: "numeric", minute: "2-digit" }).replace("\u202f", " ");
+}
+
+/** The line over a recording's words, from the second one on. The first one's have it only when they come after another's in `text`. */
+export function recordingHeading(number: number, time: string, text: string) {
+  return number > 1 || text.match(HEADINGS) ? `Recording ${number}, ${time}` : null;
 }
 
 // ---------------------------------------------------------------------------

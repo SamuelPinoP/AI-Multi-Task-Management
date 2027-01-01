@@ -8,11 +8,12 @@ const load = () => import("./recording-page");
 
 /**
  * Gets the recording page's code before someone taps "Voice note", for whatever shows that button: it opens at once then,
- * and without a connection too.
+ * and without a connection too. So does what writes the words, where this device does that (#802).
  */
 export function useRecordingPageAhead() {
   useEffect(() => {
     load().catch(() => undefined);
+    import("@/lib/voice-notes/words-from-sound").then(({ getWriterAhead }) => getWriterAhead()).catch(() => undefined);
   }, []);
 }
 

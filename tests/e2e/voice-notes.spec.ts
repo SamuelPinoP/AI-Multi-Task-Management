@@ -1,64 +1,23 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import type { AttachmentView } from "../../src/lib/attachments/core";
 import { fakeMicrophone } from "./fake-microphone";
 import { fakeSpeech, withoutSpeech } from "./fake-speech";
+import { fakeSpeechModel, withoutMemory } from "./fake-speech-model";
 import { closeNote, closeTabOffline, comeBack, continueAsGuest, expectAccessible, openAiChat, openNote, queryDatabase, sessionUserId, signUpAndLogIn } from "./helpers";
+import { addNote, card, notesOf, openRecorder, player, press, record, recorder, saved, textBox, untilItShows } from "./recording-page";
 
 // Voice notes (#784), with a microphone that hums (fake-microphone.ts), the browser's own recorder, and a recognizer that
-// hears what the test says (fake-speech.ts). A computer keeps the sound with its words; a phone asks for one of them. The
-// rules, such as where the words go in the text, are in src/lib/voice-notes/*.test.ts.
+// hears what the test says (fake-speech.ts). A computer keeps the sound with its words. A phone, and a browser without a
+// recognizer, write the words from the sound after (#802, voice-note-words.spec.ts), and one that can't do that either asks
+// for one of the two. The rules, such as where the words go in the text, are in src/lib/voice-notes/*.test.ts.
 
-type SavedNote = { id: string; title: string; content: string | null; attachments: AttachmentView[] };
-
-const notesOf = async (page: Page) => (await (await page.request.get("/api/notes")).json()) as SavedNote[];
-
-async function addNote(page: Page, data: { title: string; content?: string }) {
-  const response = await page.request.post("/api/notes", { data: { content: "", projectId: "", ...data } });
-  expect(response.ok()).toBe(true);
-  return ((await response.json()) as { id: string }).id;
-}
-
-const recorder = (page: Page) => page.getByRole("dialog", { name: "Voice note", exact: true });
-const press = (page: Page, name: string) => recorder(page).getByRole("button", { name, exact: true }).click();
-const textBox = (page: Page) => openNote(page).getByRole("textbox", { name: "Note", exact: true });
-const player = (page: Page, name: string | RegExp = "Recording") => openNote(page).getByRole("group", { name, exact: true });
-/** A note in the list, by what the list calls it. */
-const card = (page: Page, name: string) => page.getByRole("main").getByRole("listitem").filter({ has: page.getByRole("button", { name, exact: true }) });
 /** How far a player is, in seconds. */
 const position = (page: Page) => player(page).getByRole("slider").evaluate((line) => (line as HTMLInputElement).valueAsNumber);
 
-/** Opens a note and its recording page, which records at once where there's nothing to choose. */
-async function openRecorder(page: Page, noteId: string) {
-  await page.goto(`/notes?openNote=${noteId}`);
-  await expect(textBox(page)).toBeEditable();
-  await openNote(page).getByRole("button", { name: "Voice note", exact: true }).click();
-  await expect(recorder(page)).toBeVisible();
-}
-
-/** Lets it record until the page shows `seconds`. */
-const untilItShows = (page: Page, seconds: number) => expect(recorder(page).getByRole("timer")).toHaveText(new RegExp(`^0:0[${seconds}-9]$`));
-
-/** Makes a recording of a second or two in a note, without words: the way a phone does when it keeps the sound. */
-async function record(page: Page, noteId: string, isMobile: boolean, seconds = 1) {
-  await openRecorder(page, noteId);
-  if (isMobile) await press(page, "Record");
-  await untilItShows(page, seconds);
-  await press(page, "Stop and save");
-  await expect(recorder(page)).toHaveCount(0);
-}
-
-/** What the note has once everything made in it is saved: its text and its recordings. */
-async function saved(page: Page, noteId: string, recordings: number) {
-  let note: SavedNote | undefined;
-  await expect
-    .poll(async () => {
-      note = (await notesOf(page)).find(({ id }) => id === noteId);
-      return note?.attachments.length;
-    }, { timeout: 20_000 })
-    .toBe(recordings);
-  return note!;
-}
+// No test gets the real speech model, of 80 MB.
+test.beforeEach(async ({ context }) => {
+  await fakeSpeechModel(context);
+});
 
 test("on a computer the sound is kept, with its words under it as the note's text", async ({ page, isMobile }) => {
   test.skip(isMobile, "a phone can't do both at once");
@@ -125,10 +84,11 @@ test("on a computer the sound is kept, with its words under it as the note's tex
   await expect.poll(() => position(page)).toBeGreaterThan(0.3);
 });
 
-test("a phone asks for the sound or the words, records nothing before Record, and remembers", async ({ page, isMobile }) => {
+test("a phone that can't write words from sound asks for one of them, records nothing before Record, and remembers", async ({ page, isMobile }) => {
   test.skip(!isMobile, "a computer does both at once");
   test.setTimeout(90_000);
   const [microphone, speech] = [await fakeMicrophone(page), await fakeSpeech(page)];
+  await withoutMemory(page);
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the bus" });
   await openRecorder(page, id);
@@ -175,9 +135,10 @@ test("a phone asks for the sound or the words, records nothing before Record, an
   await expect(choice("Words")).toBeChecked();
 });
 
-test("a browser without speech recognition only has the sound", async ({ page }) => {
+test("a browser that can't write words at all only has the sound", async ({ page }) => {
   await fakeMicrophone(page);
   await withoutSpeech(page);
+  await withoutMemory(page);
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the bus" });
   await openRecorder(page, id);
@@ -187,6 +148,7 @@ test("a browser without speech recognition only has the sound", async ({ page })
   await untilItShows(page, 1);
   await press(page, "Stop and save");
   await expect(openNote(page)).toContainText("Its words aren’t written.");
+  await expect(openNote(page).getByRole("button", { name: "Write the words" })).toHaveCount(0);
   expect((await saved(page, id, 1)).attachments[0]).toMatchObject({ recordingWords: "PENDING" });
 });
 
@@ -203,7 +165,7 @@ test("a player plays, moves, changes its speed, and saves, shares and deletes th
   });
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "Ideas for the trip", content: "Take the early train." });
-  await record(page, id, false, 3);
+  await record(page, id, 3);
   const [sound] = (await saved(page, id, 1)).attachments;
   const line = player(page).getByRole("slider", { name: "Position in the recording" });
   const audio = player(page).locator("audio");
@@ -343,8 +305,7 @@ test("a voice note from the AI's microphone takes the words along and opens as a
   await speech.hear("remember to call the hotel");
   await page.getByRole("dialog", { name: "Listening" }).getByRole("button", { name: "Voice note" }).click();
   await expect(recorder(page)).toContainText("Remember to call the hotel");
-  if (isMobile) await press(page, "Record");
-  else {
+  if (!isMobile) {
     await expect.poll(async () => (await speech.calls()).at(-1)).toBe("start");
     await speech.hear("", "and ask for a late check out");
   }
@@ -386,7 +347,6 @@ test("a recording is discarded at once while it's short, and with words not with
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the bus" });
   await openRecorder(page, id);
-  if (isMobile) await press(page, "Record");
   await untilItShows(page, 1);
   await press(page, "Discard");
   await expect(recorder(page)).toHaveCount(0);
@@ -396,7 +356,6 @@ test("a recording is discarded at once while it's short, and with words not with
 
   // After five seconds it asks, whichever way someone leaves.
   await openNote(page).getByRole("button", { name: "Voice note", exact: true }).click();
-  if (isMobile) await press(page, "Record");
   await untilItShows(page, 5);
   if (isMobile) await page.goBack();
   else await page.keyboard.press("Escape");
@@ -420,7 +379,6 @@ test("a recording is discarded at once while it's short, and with words not with
   await speech.turnOn();
   await speech.hear("call the hotel");
   await page.getByRole("dialog", { name: "Listening" }).getByRole("button", { name: "Voice note" }).click();
-  if (isMobile) await press(page, "Record");
   await untilItShows(page, 0);
   await press(page, "Discard");
   await question.getByRole("button", { name: "Discard", exact: true }).click();
@@ -462,7 +420,7 @@ test("words that stop don't stop the recording, and the note says so", async ({ 
   await expect(textBox(page)).toHaveValue("Ana does the menu");
 });
 
-test("without a connection a recording is kept here, plays, and goes once there's one again", async ({ page, context, isMobile }) => {
+test("without a connection a recording is kept here, plays, and goes once there's one again", async ({ page, context }) => {
   test.setTimeout(120_000);
   await fakeMicrophone(page);
   const speech = await fakeSpeech(page);
@@ -470,7 +428,6 @@ test("without a connection a recording is kept here, plays, and goes once there'
   const id = await addNote(page, { title: "On the train" });
   await openRecorder(page, id);
   await context.setOffline(true);
-  if (isMobile) await press(page, "Record");
   await untilItShows(page, 1);
   await press(page, "Stop and save");
   await expect(openNote(page)).toContainText("The sound is kept in this browser until AI Multi has it.");
@@ -486,7 +443,6 @@ test("without a connection a recording is kept here, plays, and goes once there'
   await speech.turnOn();
   await context.setOffline(true);
   await page.getByRole("dialog", { name: "Listening" }).getByRole("button", { name: "Voice note" }).click();
-  if (isMobile) await press(page, "Record");
   await untilItShows(page, 1);
   await press(page, "Stop and save");
   await expect(page.getByText("The voice note is kept in this browser")).toBeVisible();
@@ -554,7 +510,7 @@ test("a file that can't be given its length is kept as the browser wrote it", as
   });
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the tram" });
-  await record(page, id, false, 2);
+  await record(page, id, 2);
   const [first] = (await saved(page, id, 1)).attachments;
   expect(first.recordingSeconds).toBeGreaterThanOrEqual(2);
   await expect(player(page)).toContainText(`0:0${first.recordingSeconds}`);
@@ -566,7 +522,7 @@ test("a file that can't be given its length is kept as the browser wrote it", as
     const { isTypeSupported } = MediaRecorder;
     MediaRecorder.isTypeSupported = (type) => type.startsWith("audio/mp4") && isTypeSupported.call(MediaRecorder, type);
   });
-  await record(page, id, false, 2);
+  await record(page, id, 2);
   const [, second] = (await saved(page, id, 2)).attachments;
   expect([second.name, second.type]).toEqual(["Recording 2.m4a", "audio/mp4"]);
   expect(second.recordingSeconds).toBeGreaterThanOrEqual(2);
@@ -648,7 +604,7 @@ test("a recording that's deleted on another device goes here too", async ({ page
   await signUpAndLogIn(page, "Voice note");
   const id = await addNote(page, { title: "On the bus" });
   await page.clock.install();
-  await record(page, id, false);
+  await record(page, id);
   const [sound] = (await saved(page, id, 1)).attachments;
   await expect(player(page).getByRole("button", { name: "Play the recording" })).toBeEnabled();
   expect((await page.request.delete(`/api/attachments/${sound.id}`)).ok()).toBe(true);

@@ -1,8 +1,10 @@
 // What the app does about attached files on every page (#743): gets them here before anyone opens what they're attached
 // to, and loses none unasked when their person logs out. The code that does it loads only when there's something to do.
 import { useEffect } from "react";
-import { currentConnection, videosMayComeNow } from "@/lib/attachments/connection";
+import { onConnectionChange, videosMayComeNow } from "@/lib/attachments/connection";
 import { checkInDueIn, lastCheckIn } from "@/lib/attachments/last-check-in";
+import { readDrafts } from "@/lib/local-drafts";
+import { keptWords, wordsBox } from "@/lib/local-drafts-core";
 
 /** Logging out waits no longer than this for a stuck storage or a slow connection. */
 const LOG_OUT_WAITS_MS = 5_000;
@@ -25,26 +27,37 @@ export function useFilesOnEveryPage(counts: { files: string } | null) {
     };
     look();
     // A phone that finds Wi-Fi can get its videos.
-    const connection = currentConnection() as EventTarget | undefined;
-    connection?.addEventListener?.("change", look);
+    const unfollow = onConnectionChange(look);
     return () => {
       clearTimeout(timer);
-      connection?.removeEventListener?.("change", look);
+      unfollow();
     };
   }, [counts]);
 }
 
 const loadKeptRecordings = () => import("@/lib/voice-notes/kept-recordings");
 
-/** Mounted by the app shell too: sends the recordings (#784) that an earlier page, or a lost connection, left in this browser. */
+/**
+ * Mounted by the app shell too: sends the recordings (#784) that an earlier page, or a lost connection, left in this browser,
+ * and goes on writing the words of those that wait for theirs (#802).
+ */
 export function useRecordingsOnEveryPage() {
   useEffect(() => {
-    const send = () => {
-      if (lastCheckIn().recordings > 0) void import("@/lib/voice-notes/recordings-here").then(({ sendRecordings }) => sendRecordings());
+    const write = () => {
+      if (readDrafts(wordsBox(""), keptWords).length) void import("@/lib/voice-notes/words-from-sound").then(({ writeWaitingWords }) => writeWaitingWords());
     };
-    send();
-    window.addEventListener("online", send);
-    return () => window.removeEventListener("online", send);
+    const goOn = () => {
+      if (lastCheckIn().recordings > 0) void import("@/lib/voice-notes/recordings-here").then(({ sendRecordings }) => sendRecordings());
+      write();
+    };
+    goOn();
+    window.addEventListener("online", goOn);
+    // Someone wanted the speech model once there's Wi-Fi.
+    const unfollow = onConnectionChange(write);
+    return () => {
+      window.removeEventListener("online", goOn);
+      unfollow();
+    };
   }, []);
 }
 

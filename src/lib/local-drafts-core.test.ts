@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeDraft, DRAFT_MAX_AGE_MS, draftKey, draftKeysToDrop, draftsUnder, encodeDraft, keptNewTask, keptNote, keptText, noteBox } from "./local-drafts-core";
+import { decodeDraft, DRAFT_MAX_AGE_MS, draftKey, draftKeysToDrop, draftsUnder, encodeDraft, keptNewTask, keptNote, keptText, keptWords, noteBox, wordsBox } from "./local-drafts-core";
 
 const now = Date.UTC(2026, 10, 30, 12);
 
@@ -70,6 +70,15 @@ test("a note's fields come back only whole", () => {
   assert.deepEqual(keptNote({ title: "T", content: "C", projectId: "", isNew: "yes" }), { title: "T", content: "C", projectId: "" });
   assert.equal(keptNote({ title: "T", content: null, projectId: "" }), null);
   assert.equal(keptNote("T"), null);
+});
+
+test("a recording's words come back only whole, with how far they are (#802)", () => {
+  const words = { noteId: "n1", number: 2, time: "3:15 PM", language: "en-US", before: "", partly: "", isNamed: false, written: "We could take", upTo: 28.5, stage: "writing" };
+  assert.deepEqual(keptWords(words), words);
+  assert.deepEqual(keptWords({ ...words, stage: "in-note" }), { ...words, stage: "in-note" });
+  for (const broken of [{ stage: "sent" }, { upTo: "28" }, { number: null }, { isNamed: undefined }, { written: undefined }, { noteId: 1 }]) assert.equal(keptWords({ ...words, ...broken }), null);
+  assert.equal(keptWords(null), null);
+  assert.equal(wordsBox("r1"), "words:r1");
 });
 
 test("the New task pop-up comes back only with its fields whole and something written", () => {

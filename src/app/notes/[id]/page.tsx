@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { NoteOwnPage } from "@/components/notes/note-own-page";
-import { attachmentsFor } from "@/lib/attachments/reads";
 import { requirePageUser } from "@/lib/auth";
 import { visibleNoteWhere } from "@/lib/note-access";
 import { noteConnections } from "@/lib/note-connections";
 import { prisma } from "@/lib/prisma";
-import { asSent, listProjects } from "@/lib/workspace-lists";
+import { asSent, listProjects, readNote } from "@/lib/workspace-lists";
 
 type NotePageProps = { params: Promise<{ id: string }> };
 
@@ -20,10 +19,7 @@ export default async function NoteRoute({ params }: NotePageProps) {
   const user = await requirePageUser();
   const { id } = await params;
 
-  const note = await prisma.note.findFirst({
-    where: { id, ...visibleNoteWhere(user.id) },
-    include: { project: { select: { id: true, name: true, color: true } }, attachments: attachmentsFor(user.id) },
-  });
+  const note = await readNote(user.id, id);
   if (!note) {
     return (
       <div className="mx-auto grid max-w-xl gap-2 px-4 py-16 text-center">

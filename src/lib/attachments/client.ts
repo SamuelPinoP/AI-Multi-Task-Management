@@ -12,7 +12,7 @@ import { attachmentKind, shownType } from "@/lib/attachments/display";
 import { checkInDueIn, forgetLastCheckIn, lastCheckIn, saveLastCheckIn } from "@/lib/attachments/last-check-in";
 import { makePreview } from "@/lib/attachments/preview";
 import { FileProblem, fileProblem } from "@/lib/attachments/problems";
-import { type NewRecording, recordingType } from "@/lib/attachments/recordings";
+import { type NewRecording, recordingType, type RecordingWords } from "@/lib/attachments/recordings";
 import { getPageUserId } from "@/lib/page-user";
 import { STANDARD_FILE_SIZE_LIMIT } from "@/lib/project-chat-attachment-validation";
 import { sendWithProgress } from "@/lib/send-with-progress";
@@ -52,7 +52,7 @@ export class RequestProblem extends Error {
 }
 
 /** Asks AI Multi something about attachments. Asking twice does no harm, so one that gets lost on the way is asked again. */
-async function ask<T>(method: "GET" | "POST" | "DELETE", address: string, body?: unknown): Promise<T> {
+async function ask<T>(method: "GET" | "POST" | "PATCH" | "DELETE", address: string, body?: unknown): Promise<T> {
   const send = () =>
     fetch(address, {
       method,
@@ -645,6 +645,16 @@ export async function deleteAttachment(id: string) {
   if (!canKeepFiles()) return;
   await dropFiles([id]);
   await changed();
+}
+
+/** Says what became of a recording's words, after it was attached: they're in the note's text, or there are none. */
+export async function sayRecordingWords(id: string, recordingWords: RecordingWords) {
+  try {
+    await ask("PATCH", `/api/attachments/${id}`, { recordingWords });
+  } catch (error) {
+    // Someone deleted it, or took this person out of its project.
+    if (!(error instanceof RequestProblem && [403, 404].includes(error.status))) throw error;
+  }
 }
 
 /** The files no other device has yet, to warn about before they leave this one. */

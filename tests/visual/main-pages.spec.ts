@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { AI_NOTICE_VERSION } from "../../src/lib/ai/notice";
 import { fakeMicrophone } from "../e2e/fake-microphone";
+import { withoutMemory } from "../e2e/fake-speech-model";
 import { accountMenu, accountMenuChoice, continueAsGuest, openAccountMenu, plusTab, queryDatabase, signUpAndLogIn } from "../e2e/helpers";
 
 /*
@@ -429,6 +430,8 @@ test("Integrations", async ({ page }) => {
 test("Notes on a phone, a note's page, and a voice note", async ({ page, isMobile }) => {
   test.skip(!isMobile, "Computers open a note in the side sheet.");
   await fakeMicrophone(page);
+  // Without room for the speech model (#802), a phone chooses between the sound and the words.
+  await withoutMemory(page);
   // A recording takes a second or two to make, so the pictures say how long it is.
   const seconds = 36;
   await page.addInitScript((duration) => Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => duration }), seconds);
