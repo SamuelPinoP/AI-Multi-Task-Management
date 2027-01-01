@@ -8,6 +8,7 @@ import { after } from "next/server";
 import { createActivity } from "@/lib/activity";
 import type { Db } from "@/lib/db-client";
 import { IMPORT_FAILURES_KEPT, readImportFailures, saveInParts, type ImportFailure, type ImportRun } from "@/lib/import/core";
+import { appCaller } from "@/lib/mobile/app-caller";
 import { prisma } from "@/lib/prisma";
 import { notifyLive } from "@/lib/realtime-server";
 
@@ -109,6 +110,8 @@ const PAUSE_MS = 4_000;
  */
 export function tellWhenImportPauses(key: ImportKey, run: ImportRun) {
   if (run.created === 0) return;
+  // No page of the person's own shows what they import on their phone (#786).
+  const fromPhone = appCaller() !== null;
   after(async () => {
     if (!run.finished) {
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
@@ -116,6 +119,6 @@ export function tellWhenImportPauses(key: ImportKey, run: ImportRun) {
       // The page after this one tells them.
       if (now && now.position !== run.position) return;
     }
-    notifyLive({ projectIds: [key.projectId] });
+    notifyLive({ projectIds: [key.projectId] }, "change", {}, { fromPhone });
   });
 }

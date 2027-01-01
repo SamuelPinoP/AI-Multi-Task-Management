@@ -16,7 +16,7 @@ import {
   Flag,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { uiPrimaryButtonClass } from "@/components/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -27,6 +27,7 @@ import { useKeepDraft, useRestoreDraft } from "@/lib/local-drafts";
 import { keptText, taskCommentBox } from "@/lib/local-drafts-core";
 import { paletteColor } from "@/lib/project-color";
 import { COMMENT_MAX, describeTaskEvent, type TaskEventKind } from "@/lib/task-history";
+import { useRefreshOnReturn } from "@/lib/use-page-activity";
 
 type Comment = { id: string; body: string; createdAt: string; editedAt: string | null; author: { id: string; name: string }; mine: boolean };
 type HistoryEvent = { id: string; kind: TaskEventKind; fromValue: string | null; toValue: string | null; via: string | null; createdAt: string; actor: string };
@@ -92,7 +93,8 @@ function Avatar({ name, id, small = false }: { name: string; id: string; small?:
 /**
  * A task's activity (#279), as Linear shows it: comments and changes in one
  * timeline, oldest first, with a filter for either. Loads when the task opens
- * and again after `refreshKey` changes (an edit); it never polls.
+ * and again after `refreshKey` changes (an edit) or something changed
+ * elsewhere, such as a teammate's comment; it never polls.
  */
 export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKey?: string }) {
   const [activity, setActivity] = useState<Activity | null>(null);
@@ -104,8 +106,17 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
   const [confirmDelete, setConfirmDelete] = useState<Comment | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Bumped by "Try again" to load once more.
+  // Bumped to load once more.
   const [attempt, setAttempt] = useState(0);
+  const loading = useRef(false);
+  const reload = () => setAttempt((count) => count + 1);
+  useRefreshOnReturn(reload);
+
+  /** Shows a change to the comments made here. An answer that's on its way may be from before it, so it's asked for again. */
+  function changeComments(change: (comments: Comment[]) => Comment[]) {
+    setActivity((current) => (current ? { ...current, comments: change(current.comments) } : current));
+    if (loading.current) reload();
+  }
 
   // A comment written and not sent stays in this browser until it is (#619), and comes back with the task.
   useRestoreDraft(taskCommentBox(taskId), keptText, (kept) => setDraft((current) => current || kept));
@@ -114,6 +125,7 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
   useEffect(() => {
     let cancelled = false;
     async function fetchActivity() {
+      loading.current = true;
       try {
         const response = await fetch(`/api/tasks/${taskId}/activity`, { cache: "no-store" });
         if (!response.ok) throw new Error();
@@ -124,6 +136,7 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
       } catch {
         if (!cancelled) setError(true);
       }
+      if (!cancelled) loading.current = false;
     }
     void fetchActivity();
     return () => {
@@ -149,7 +162,7 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
       const result = (await response.json().catch(() => null)) as (Comment & { error?: string }) | null;
       if (!response.ok || !result) throw new Error(result?.error ?? "Could not add the comment.");
       setDraft("");
-      setActivity((current) => (current ? { ...current, comments: [...current.comments, result] } : current));
+      changeComments((comments) => [...comments.filter((comment) => comment.id !== result.id), result]);
       if (filter === "HISTORY") setFilter("ALL");
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : "Could not add the comment.");
@@ -173,7 +186,7 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
       return;
     }
     setEditing(null);
-    setActivity((current) => (current ? { ...current, comments: current.comments.map((comment) => (comment.id === result.id ? result : comment)) } : current));
+    changeComments((comments) => comments.map((comment) => (comment.id === result.id ? result : comment)));
   }
 
   async function remove(comment: Comment) {
@@ -185,7 +198,7 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
       toast.error("Could not delete the comment.");
       return;
     }
-    setActivity((current) => (current ? { ...current, comments: current.comments.filter((item) => item.id !== comment.id) } : current));
+    changeComments((comments) => comments.filter((item) => item.id !== comment.id));
     toast.success("Comment deleted");
   }
 
@@ -222,10 +235,10 @@ export function TaskActivity({ taskId, refreshKey }: { taskId: string; refreshKe
         </div>
       </div>
 
-      {error ? (
+      {error && !activity ? (
         <p role="alert" className="text-sm text-danger">
           Could not load the activity.{" "}
-          <button type="button" onClick={() => setAttempt((count) => count + 1)} className="font-semibold underline">
+          <button type="button" onClick={reload} className="font-semibold underline">
             Try again
           </button>
         </p>

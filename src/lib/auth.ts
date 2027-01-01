@@ -5,14 +5,14 @@ import type { AiDockState, SignInMethod } from "@prisma/client";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { confirmEmailHref, loginReasonHref } from "@/lib/auth-links";
+import { apiUser, appCaller } from "@/lib/mobile/app-caller";
 import { prisma } from "@/lib/prisma";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
 import { renewedSessionEnd, sessionEndsAt, sessionLimit } from "@/lib/session-lifetime";
-import { actsForAnotherUser } from "@/lib/session-watch-core";
 import { countryFromHeader, describeDevice, isLastActiveStale, lastActiveStaleBefore } from "@/lib/sign-in-history-core";
 import { TIME_ZONE_COOKIE, timeZoneToSave } from "@/lib/user-time";
 
-import { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, PAGE_USER_HEADER, REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
+import { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, REQUEST_PATH_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-constants";
 
 export { DEMO_USER_EMAIL, GUEST_USER_EMAIL_DOMAIN, SESSION_COOKIE_NAME };
 export { getSafeRedirectPath };
@@ -49,6 +49,12 @@ export type AuthUser = {
   /** Null until the user confirms their email (#130). */
   emailVerifiedAt: Date | null;
 };
+
+/**
+ * Who a request to the API acts for. `via` is the Android app's name when it comes from there (#786), which Activity and a
+ * task's history give with what they record: pass the user on as the one who made the change (WriteActor).
+ */
+export type ApiUser = AuthUser & { via?: string };
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -319,14 +325,16 @@ export async function countActiveSessions(userId: string) {
   return prisma.session.count({ where: { userId, expiresAt: { gt: new Date() } } });
 }
 
-/** Logs the user out of every other device at once; returns how many were signed in. */
+/**
+ * Logs the user out of every other device at once; returns how many were signed in. The Android app's sign-in isn't a
+ * session, so from there (#786) that's every browser.
+ */
 export async function endOtherSessions(userId: string) {
+  const signedIn = { userId, expiresAt: { gt: new Date() } };
+  if (appCaller()) return (await prisma.session.deleteMany({ where: signedIn })).count;
   const token = await currentSessionToken();
   if (!token) return 0;
-  const { count } = await prisma.session.deleteMany({
-    where: { userId, token: { not: token }, expiresAt: { gt: new Date() } },
-  });
-  return count;
+  return (await prisma.session.deleteMany({ where: { ...signedIn, token: { not: token } } })).count;
 }
 
 /**
@@ -334,9 +342,10 @@ export async function endOtherSessions(userId: string) {
  * tab after this browser logged out or in would act for whoever is signed in now. Pages say who they were
  * made for (PAGE_USER_HEADER, src/components/session-watch.tsx), and a request from one made for someone
  * else is answered as signed out: what it saves never lands in another workspace (#611).
+ *
+ * A request with the Android app's token (#786) acts for the person whose phone it is, on a route that openToApp opens to
+ * the app (src/lib/mobile/website-api.ts). On any other it counts as signed out, even beside a cookie that isn't.
  */
 export async function requireApiUser() {
-  const user = await getCurrentUser();
-  if (!user) return null;
-  return actsForAnotherUser((await headers()).get(PAGE_USER_HEADER), user.id) ? null : user;
+  return apiUser(await headers(), getCurrentUser);
 }

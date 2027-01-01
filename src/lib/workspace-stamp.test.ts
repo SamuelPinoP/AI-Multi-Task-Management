@@ -30,6 +30,12 @@ test("a file attached to any kind of item moves the stamp", () => {
   for (const kind of ATTACHMENT_PARENTS) assert.match(stampQuery, new RegExp(`FROM "Attachment" WHERE .*"${kind}Id" IN`), `the query doesn't read the files on a ${kind}`);
 });
 
+test("pinning a message moves the stamp, though it leaves the message's time alone", () => {
+  const pinnable = [...schema.matchAll(/^model (\w+) \{([^}]*)\}/gm)].filter(([, , fields]) => /^\s+pinned\s+Boolean/m.test(fields)).map(([, name]) => name);
+  assert.deepEqual(pinnable, ["ProjectComment", "DirectMessage"]);
+  for (const table of pinnable) assert.ok(stampQuery.includes(`count(*) FILTER (WHERE "pinned"), max("updatedAt") FROM "${table}"`), `the query doesn't count what's pinned in "${table}"`);
+});
+
 test("only the pages that show every account's data refresh on each return", () => {
   assert.equal(refreshesOnEveryReturn("/usage"), true);
   assert.equal(refreshesOnEveryReturn("/users"), true);

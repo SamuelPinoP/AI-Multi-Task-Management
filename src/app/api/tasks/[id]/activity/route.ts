@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
 import { isGithubVia } from "@/lib/github-sync-core";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { COMMENT_SELECT, commentJson, displayName, findVisibleTask } from "@/lib/task-comments-server";
 import { canCommentOnTask } from "@/lib/task-history-server";
@@ -11,7 +12,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * A task's activity (#279): its comments and its history, oldest first, and
  * whether the caller may comment. Loaded when the task opens; never polled.
  */
-export async function GET(_req: Request, context: RouteContext) {
+export const GET = openToApp("tasks/[id]/activity", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -41,4 +42,4 @@ export async function GET(_req: Request, context: RouteContext) {
     console.error("GET /api/tasks/[id]/activity error:", error);
     return NextResponse.json({ error: "Failed to load the activity" }, { status: 500 });
   }
-}
+});

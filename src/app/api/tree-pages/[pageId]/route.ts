@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 
 type Context = { params: Promise<{ pageId: string }> };
@@ -9,7 +10,7 @@ function cleanTitle(value: unknown) {
   return title.slice(0, 120);
 }
 
-export async function PATCH(req: Request, context: Context) {
+export const PATCH = openToApp("tree-pages/[pageId]", async (req: Request, context: Context) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -54,9 +55,9 @@ export async function PATCH(req: Request, context: Context) {
   if (!page)
     return NextResponse.json({ error: "Tree page not found" }, { status: 404 });
   return NextResponse.json(page);
-}
+});
 
-export async function DELETE(_req: Request, context: Context) {
+export const DELETE = openToApp("tree-pages/[pageId]", async (_req: Request, context: Context) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -70,4 +71,4 @@ export async function DELETE(_req: Request, context: Context) {
   if (!deleted.count)
     return NextResponse.json({ error: "Tree page not found" }, { status: 404 });
   return NextResponse.json({ message: "Tree page deleted" });
-}
+});

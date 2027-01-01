@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { continueAsGuest, uniqueName } from "./helpers";
+import { comeBack, continueAsGuest, uniqueName } from "./helpers";
 
 // Comments and a change history on each task (#279), on the task's page (#352).
 test("comments: add, edit and delete one; the history records changes", async ({ page }) => {
@@ -41,6 +41,42 @@ test("comments: add, edit and delete one; the history records changes", async ({
   await expect(activity).toContainText("set the priority to High");
   await activity.getByRole("radio", { name: "Comments" }).click();
   await expect(activity).toContainText("No comments yet.");
+});
+
+test("a comment made elsewhere shows on the open task without a reload, and one sent while it loads stays", async ({ page }) => {
+  await page.clock.install();
+  await continueAsGuest(page);
+  const response = await page.request.post("/api/tasks", { data: { title: uniqueName("Open in two places") } });
+  const address = `/api/tasks/${((await response.json()) as { id: string }).id}`;
+  // Not from this page: as from another browser, or the Android app (#786).
+  const commentElsewhere = async (body: string) => expect((await page.request.post(`${address}/comments`, { data: { body } })).status()).toBe(201);
+  await page.goto(address.replace("/api", ""));
+  const activity = page.getByRole("region", { name: "Activity" });
+  const comments = activity.getByRole("listitem").filter({ hasNotText: "created the task" });
+  await expect(activity).toContainText("created the task");
+
+  await commentElsewhere("Written on the bus");
+  await comeBack(page);
+  await expect(comments).toContainText(["Written on the bus"]);
+
+  // What the page asks for now is from before the comment sent here, and comes after it.
+  let release = () => {};
+  const sent = new Promise<void>((resolve) => (release = resolve));
+  let asked = 0;
+  await page.route(`**${address}/activity`, async (route) => {
+    const answer = await route.fetch();
+    asked += 1;
+    await sent;
+    await route.fulfill({ response: answer });
+  });
+  await commentElsewhere("And from the train");
+  await comeBack(page);
+  await expect.poll(() => asked).toBeGreaterThan(0);
+  await activity.getByLabel("Leave a comment").fill("Sent from this page");
+  await activity.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(comments).toContainText(["Written on the bus", "Sent from this page"]);
+  release();
+  await expect(comments).toContainText(["Written on the bus", "And from the train", "Sent from this page"]);
 });
 
 test("the task page: the big Mark done, previous and next, and Escape back to the list", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 
 type Context = { params: Promise<{ pageId: string; nodeId: string }> };
@@ -70,7 +71,7 @@ async function wouldCreateCycle(
   return false;
 }
 
-export async function PATCH(req: Request, context: Context) {
+export const PATCH = openToApp("tree-pages/[pageId]/nodes/[nodeId]", async (req: Request, context: Context) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -227,9 +228,9 @@ export async function PATCH(req: Request, context: Context) {
     return updated;
   });
   return NextResponse.json(node);
-}
+});
 
-export async function DELETE(_req: Request, context: Context) {
+export const DELETE = openToApp("tree-pages/[pageId]/nodes/[nodeId]", async (_req: Request, context: Context) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -258,4 +259,4 @@ export async function DELETE(_req: Request, context: Context) {
     data: { updatedAt: new Date() },
   });
   return NextResponse.json({ message: "Node deleted" });
-}
+});

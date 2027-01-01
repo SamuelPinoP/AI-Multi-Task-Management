@@ -4,6 +4,7 @@ import { requestAppUrl } from "@/lib/calendar-feed-store";
 import { connectedTask } from "@/lib/github-connect";
 import { sendTaskToGithub, type SentTask } from "@/lib/github-send";
 import { describeSendProblem } from "@/lib/github-send-core";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
@@ -32,13 +33,13 @@ function refusal(sent: Exclude<SentTask, { problem?: undefined }>, repo: string)
  * Sends a task to GitHub as a new issue (#490), in the repository the task's project is connected to, for someone who may
  * edit the task. Answers with the task, as its page shows it, linked to the issue.
  */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("tasks/[id]/github-issue", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     const { id } = await context.params;
     const task = await connectedTask(id, user.id);
-    if ("refused" in task) return task.refused;
+    if (task.refused) return task.refused;
 
     const limit = await consumeRateLimit(RATE_LIMITS.githubLinksUser, user.id);
     if (!limit.allowed) return rateLimitedResponse("issues", limit);
@@ -53,4 +54,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/tasks/[id]/github-issue error:", error);
     return NextResponse.json({ error: "Failed to send the task to GitHub" }, { status: 500 });
   }
-}
+});

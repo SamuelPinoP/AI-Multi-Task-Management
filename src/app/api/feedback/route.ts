@@ -3,6 +3,7 @@ import { parseAdminEmails } from "@/lib/app-admin-core";
 import { requireApiUser } from "@/lib/auth";
 import { sendFeedbackEmail } from "@/lib/email";
 import { parseFeedback } from "@/lib/feedback-core";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
@@ -14,7 +15,7 @@ const NOT_SENT = "Your feedback couldn't be sent. Try again in a minute.";
  * name, username and email, and whether they may be emailed about it. Nothing is stored. Only
  * signed-in accounts can send, guests can't, and each person gets RATE_LIMITS.feedbackUser.
  */
-export async function POST(request: Request) {
+export const POST = openToApp("feedback", async (request: Request) => {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   if (user.isGuest) return NextResponse.json({ error: "Create an account to send feedback." }, { status: 403 });
@@ -42,4 +43,4 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: NOT_SENT }, { status: 502 });
   }
   return NextResponse.json({ ok: true }, { status: 201 });
-}
+});

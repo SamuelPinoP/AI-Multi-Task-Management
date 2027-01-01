@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { NextResponse } from "next/server";
 import { parseBody, taskUpdateSchema } from "@/lib/schemas/task";
 import { taskInclude, visibleTaskWhere } from "@/lib/task-include";
@@ -14,7 +15,7 @@ type RouteContext = {
 };
 
 /** One task, as the list returns it: for the task page to refresh (#352). */
-export async function GET(_req: Request, context: RouteContext) {
+export const GET = openToApp("tasks/[id]", async (_req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -26,7 +27,7 @@ export async function GET(_req: Request, context: RouteContext) {
     console.error("GET /api/tasks/[id] error:", error);
     return NextResponse.json({ error: "Failed to fetch the task" }, { status: 500 });
   }
-}
+});
 
 export async function PATCH(req: Request, context: RouteContext) {
   try {

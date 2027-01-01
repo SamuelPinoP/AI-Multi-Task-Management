@@ -12,6 +12,7 @@ import {
   NO_LONGER_SHARED_ERROR,
   serializeDirectMessage,
 } from "@/lib/direct-chats";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
@@ -26,7 +27,7 @@ import { notifyLive } from "@/lib/realtime-server";
 type RouteContext = { params: Promise<{ userId: string }> };
 
 /** The chat for its two people, polled by the open chat; `version` changes with every add, edit, delete and pin. */
-export async function GET(req: Request, context: RouteContext) {
+export const GET = openToApp("direct-chats/[userId]/comments", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -41,10 +42,10 @@ export async function GET(req: Request, context: RouteContext) {
     console.error("GET /api/direct-chats/[userId]/comments error:", error);
     return NextResponse.json({ error: "Failed to load the chat" }, { status: 500 });
   }
-}
+});
 
 /** Sends a message. The first one makes the chat; sending needs a project you both are in. */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("direct-chats/[userId]/comments", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -82,4 +83,4 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/direct-chats/[userId]/comments error:", error);
     return NextResponse.json({ error: "Failed to send the message" }, { status: 500 });
   }
-}
+});

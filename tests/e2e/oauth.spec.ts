@@ -488,8 +488,8 @@ test("the Android app connects on a consent page that names it, its token works 
   await expect(page.locator('img[src="/icons/logo-48.png"]')).toBeVisible();
   await expect(page.getByText("Mu", { exact: true })).toHaveCount(0);
   await expect(page.getByText("io.github.samuelpinop.aimulti", { exact: true })).toBeVisible();
-  await expect(page.getByText("See your tasks, projects, labels, notes, events, project chats and attached files, and keep a copy on your phone")).toBeVisible();
-  await expect(page.getByText("Create, change and delete them, and send messages, from your phone")).toBeVisible();
+  await expect(page.getByText("See your work in AI Multi, such as tasks, projects, notes, events, goals, chats and attached files, and keep a copy on your phone")).toBeVisible();
+  await expect(page.getByText("Create, change and delete your work, send messages, and invite and remove people, from your phone")).toBeVisible();
   expect(await page.locator("#main-content, main").first().evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
   expect(await axeViolations(page)).toEqual([]);
 

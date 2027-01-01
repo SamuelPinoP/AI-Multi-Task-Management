@@ -13,10 +13,11 @@ export type GrantCheckDb = Pick<PrismaClient, "mcpGrant">;
 export type GrantCaller = { userId: string; grantId: string; scopes: string[] };
 
 /**
- * Whether the token's grant still stands, and if it does, the person's time zone and who changes
- * are made as: the person, via the app's name as they approved it. A disconnected app, another
- * person's grant, a scope the grant lacks, a guest, or an account whose email isn't confirmed all
- * get null. Marks the grant used, at most once an hour, while the database is awake.
+ * Whether the token's grant still stands, and if it does, the person's time zone, when they
+ * confirmed their email, and who changes are made as: the person, via the app's name as they
+ * approved it. A disconnected app, another person's grant, a scope the grant lacks, a guest, or an
+ * account whose email isn't confirmed all get null. Marks the grant used, at most once an hour,
+ * while the database is awake.
  */
 export async function checkGrant(db: GrantCheckDb, caller: GrantCaller, now: Date) {
   const grant = await db.mcpGrant.findUnique({
@@ -42,5 +43,5 @@ export async function checkGrant(db: GrantCheckDb, caller: GrantCaller, now: Dat
     });
   }
   const actor: WriteActor = { id: grant.userId, name: grant.user.name, email: grant.user.email, via: grant.clientName };
-  return { timeZone: isValidTimeZone(grant.user.timeZone) ? grant.user.timeZone : "UTC", actor };
+  return { timeZone: isValidTimeZone(grant.user.timeZone) ? grant.user.timeZone : "UTC", emailVerifiedAt: grant.user.emailVerifiedAt, actor };
 }

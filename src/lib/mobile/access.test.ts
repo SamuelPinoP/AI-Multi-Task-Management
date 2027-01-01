@@ -106,6 +106,7 @@ test("a token for the app's API and a standing grant: the person, what the token
     clientId: "aim_ci_phone",
     scopes: ["read", "write"],
     timeZone: "Europe/Madrid",
+    emailVerifiedAt: new Date("2026-11-01"),
     actor: { id: "person", name: "Ana", email: "ana@example.com", via: "AI Multi for Android" },
   });
   // Connected apps' "Last used" is marked, at most once an hour.

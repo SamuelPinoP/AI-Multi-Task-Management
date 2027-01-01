@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
-import { requireApiUser, type AuthUser } from "@/lib/auth";
+import { requireApiUser, type ApiUser } from "@/lib/auth";
 import { createCheckTask, dismissCheck } from "@/lib/github-checks";
 import { guestLimitResponse } from "@/lib/guest-limits";
+import { openToApp } from "@/lib/mobile/website-api";
 import { canEditProjectContent, getProjectAccess } from "@/lib/project-access";
 import { notifyLive } from "@/lib/realtime-server";
 import { changeOrigin, runFollowUps } from "@/lib/writes";
 
 type RouteContext = { params: Promise<{ id: string; runId: string }> };
-type Check = { user: AuthUser; projectId: string; runId: string };
+type Check = { user: ApiUser; projectId: string; runId: string };
 
 const refuse = (status: number, error: string) => NextResponse.json({ error }, { status });
 
@@ -24,7 +25,7 @@ async function checkAccess(context: RouteContext): Promise<Check | { response: N
  * Makes the task that the project offers for the run that failed. Answers it as `POST /api/tasks` does, or with `expired`
  * when the offer is gone.
  */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = openToApp("projects/[id]/github/checks/[runId]", async (req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -39,10 +40,10 @@ export async function POST(req: Request, context: RouteContext) {
     console.error("POST /api/projects/[id]/github/checks/[runId] error:", error);
     return refuse(500, "Couldn't create the task. Try again.");
   }
-}
+});
 
 /** Dismisses the offer for that run, for everyone in the project and for good: only a later run that fails brings another. */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("projects/[id]/github/checks/[runId]", async (_req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -54,4 +55,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/projects/[id]/github/checks/[runId] error:", error);
     return refuse(500, "Couldn't dismiss it. Try again.");
   }
-}
+});

@@ -1,17 +1,18 @@
 import { NextResponse } from "next/server";
-import { requireApiUser, type AuthUser } from "@/lib/auth";
+import { requireApiUser, type ApiUser } from "@/lib/auth";
 import { fetchGithubSummary, lookUpGithubRepo } from "@/lib/github";
 import { getGithubChoices, getGithubInstallations, githubConnection } from "@/lib/github-connect";
 import { describeGithubFailure, describeGithubProblem, needsGithubReconnect, parseGithubRepo } from "@/lib/github-core";
 import { setIssueSync, setProjectRepository, syncGithubAfter } from "@/lib/github-sync";
 import { accountRequiredResponse } from "@/lib/guest-limits";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 import { getProjectAccess, isProjectOwner, type ProjectAccess } from "@/lib/project-access";
 import { canConnectGithub } from "@/lib/project-roles";
 import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string }> };
-type Check = { user: AuthUser; access: ProjectAccess; projectId: string };
+type Check = { user: ApiUser; access: ProjectAccess; projectId: string };
 
 const GITHUB_SELECT = { githubRepo: true, githubInstallationId: true, githubRepositoryId: true, githubDefaultBranch: true } as const;
 
@@ -33,7 +34,7 @@ const CHANGE_TRANSACTION = { maxWait: 10_000, timeout: 15_000 };
  * The project's repository with its latest open pull requests and issues: a public one linked by its name (SMART-12), or
  * one connected through the AI Multi app (#487), with when its tasks last synced (#283). `{ repo: null }` when there is none.
  */
-export async function GET(_req: Request, context: RouteContext) {
+export const GET = openToApp("projects/[id]/github", async (_req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -64,13 +65,13 @@ export async function GET(_req: Request, context: RouteContext) {
     console.error("GET /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to load the repository" }, { status: 500 });
   }
-}
+});
 
 /**
  * Gives the project its repository, in place of any other: `{ repo: "owner/name" or a github.com URL }` links a public
  * one, for the owner, and `{ repositoryId }` connects one from the picker's list (#487), for the owner and admins.
  */
-export async function PUT(req: Request, context: RouteContext) {
+export const PUT = openToApp("projects/[id]/github", async (req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -80,7 +81,7 @@ export async function PUT(req: Request, context: RouteContext) {
     console.error("PUT /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to link the repository" }, { status: 500 });
   }
-}
+});
 
 async function link({ access, projectId }: Check, input: unknown) {
   if (!isProjectOwner(access)) return ownerOnly();
@@ -139,7 +140,7 @@ async function connect({ user, access, projectId }: Check, repositoryId: unknown
  * that follow them (#488); and for pull requests (#283), `{ startOnOpen }`, whether an open one moves a To do task to In
  * progress, and `{ finishOnMerge }`, whether merging one that fixes a task moves it to Done.
  */
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("projects/[id]/github", async (req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -170,10 +171,10 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to save the setting" }, { status: 500 });
   }
-}
+});
 
 /** Unlinks a public repository, for the owner, or disconnects one connected through the app, for the owner and admins. */
-export async function DELETE(_req: Request, context: RouteContext) {
+export const DELETE = openToApp("projects/[id]/github", async (_req: Request, context: RouteContext) => {
   try {
     const check = await checkAccess(context);
     if ("response" in check) return check.response;
@@ -189,4 +190,4 @@ export async function DELETE(_req: Request, context: RouteContext) {
     console.error("DELETE /api/projects/[id]/github error:", error);
     return NextResponse.json({ error: "Failed to unlink the repository" }, { status: 500 });
   }
-}
+});

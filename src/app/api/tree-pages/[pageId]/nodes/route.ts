@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
 
 type Context = { params: Promise<{ pageId: string }> };
@@ -18,7 +19,7 @@ function title(value: unknown) {
   );
 }
 
-export async function POST(req: Request, context: Context) {
+export const POST = openToApp("tree-pages/[pageId]/nodes", async (req: Request, context: Context) => {
   const user = await requireApiUser();
   if (!user)
     return NextResponse.json(
@@ -110,4 +111,4 @@ export async function POST(req: Request, context: Context) {
     return tx.treeNode.findUniqueOrThrow({ where: { id: created.id } });
   });
   return NextResponse.json(node, { status: 201 });
-}
+});

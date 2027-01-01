@@ -3,11 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { normalizeAuthEmail, requireApiUser } from "@/lib/auth";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
 import { EMAIL_NOT_CONFIRMED_ERROR } from "@/lib/email-verification";
+import { openToApp } from "@/lib/mobile/website-api";
 import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ invitationId: string }> };
 
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = openToApp("project-invitations/[invitationId]", async (req: Request, context: RouteContext) => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -98,4 +99,4 @@ export async function PATCH(req: Request, context: RouteContext) {
     console.error("PATCH /api/project-invitations/[invitationId] error:", error);
     return NextResponse.json({ error: "Failed to update invitation" }, { status: 500 });
   }
-}
+});

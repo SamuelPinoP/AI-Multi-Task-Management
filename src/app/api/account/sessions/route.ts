@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { endOtherSessions, requireApiUser } from "@/lib/auth";
+import { openToApp } from "@/lib/mobile/website-api";
 
 // "Log out of other devices" on the Account page (#354). Sessions last up to a
 // year, so this ends every other one of the account at once; this browser stays.
-export async function DELETE() {
+export const DELETE = openToApp("account/sessions", async () => {
   try {
     const user = await requireApiUser();
     if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -15,4 +16,4 @@ export async function DELETE() {
     console.error("DELETE /api/account/sessions error:", error);
     return NextResponse.json({ error: "Failed to log out of the other devices" }, { status: 500 });
   }
-}
+});

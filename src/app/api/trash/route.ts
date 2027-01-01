@@ -3,21 +3,23 @@ import { requireApiUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { createActivity } from "@/lib/activity";
 import { refreshCalendarFeeds } from "@/lib/calendar-feed-store";
+import { openToApp } from "@/lib/mobile/website-api";
 import { parseBulkIds } from "@/lib/task-bulk";
 import { trashWhere } from "@/lib/trash";
 import { notifyLive } from "@/lib/realtime-server";
 import { listTrash } from "@/lib/workspace-lists";
+import { activityText } from "@/lib/writes";
 
 const TRASH_TYPES = ["note", "task", "event"] as const;
 type TrashType = (typeof TRASH_TYPES)[number];
 
-export async function GET() {
+export const GET = openToApp("trash", async () => {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   return NextResponse.json(await listTrash(user.id));
-}
+});
 
-export async function PATCH(req: Request) {
+export const PATCH = openToApp("trash", async (req: Request) => {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
 
@@ -37,7 +39,7 @@ export async function PATCH(req: Request) {
         data: tasks.map((task) => ({
           userId: user.id,
           action: "RESTORED_ITEM" as const,
-          message: `Restored task: “${task.title}”`,
+          message: activityText(`Restored task: “${task.title}”`, user),
           entityType: "TASK" as const,
           entityId: task.id,
           projectId: task.projectId,
@@ -76,7 +78,7 @@ export async function PATCH(req: Request) {
   await createActivity({
     userId: user.id,
     action: "RESTORED_ITEM",
-    message: `Restored ${type}: “${item.title}”`,
+    message: activityText(`Restored ${type}: “${item.title}”`, user),
     entityType: type.toUpperCase() as Uppercase<TrashType>,
     entityId: item.id,
     projectId: item.projectId,
@@ -85,36 +87,37 @@ export async function PATCH(req: Request) {
   notifyLive({ userIds: [item.userId], projectIds: [item.projectId] });
 
   return NextResponse.json({ message: "Item restored" }, { status: 200 });
-}
+});
 
 
 // Emptying only removes items you own; teammates' items stay in their trash.
-export async function DELETE() {
+export const DELETE = openToApp("trash", async () => {
   const user = await requireApiUser();
   if (!user) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
 
-  // Deleting a task deletes its subtasks, which calendar feeds show even while the task is in the Trash.
-  const parents = await prisma.task.findMany({
-    where: { userId: user.id, deletedAt: { not: null }, subtasks: { some: { deletedAt: null } } },
-    select: { projectId: true, subtasks: { where: { deletedAt: null }, select: { userId: true } } },
-  });
-
-  const [notes, tasks, events] = await Promise.all([
-    prisma.note.deleteMany({ where: { userId: user.id, deletedAt: { not: null } } }),
-    prisma.task.deleteMany({ where: { userId: user.id, deletedAt: { not: null } } }),
-    prisma.event.deleteMany({ where: { userId: user.id, deletedAt: { not: null } } }),
+  const where = { userId: user.id, deletedAt: { not: null } };
+  const inProjects = { where: { ...where, projectId: { not: null } }, select: { projectId: true }, distinct: ["projectId" as const] };
+  const [parents, ...projects] = await Promise.all([
+    // Deleting a task deletes its subtasks, which calendar feeds show even while the task is in the Trash.
+    prisma.task.findMany({
+      where: { ...where, subtasks: { some: { deletedAt: null } } },
+      select: { projectId: true, subtasks: { where: { deletedAt: null }, select: { userId: true } } },
+    }),
+    prisma.note.findMany(inProjects),
+    prisma.task.findMany(inProjects),
+    prisma.event.findMany(inProjects),
   ]);
-  if (parents.length) {
-    const scope = {
-      userIds: parents.flatMap((parent) => parent.subtasks.map((subtask) => subtask.userId)),
-      projectIds: parents.map((parent) => parent.projectId),
-    };
-    refreshCalendarFeeds(scope);
-    notifyLive(scope);
+
+  const [notes, tasks, events] = await Promise.all([prisma.note.deleteMany({ where }), prisma.task.deleteMany({ where }), prisma.event.deleteMany({ where })]);
+  const subtaskOwners = parents.flatMap((parent) => parent.subtasks.map((subtask) => subtask.userId));
+  if (parents.length) refreshCalendarFeeds({ userIds: subtaskOwners, projectIds: parents.map((parent) => parent.projectId) });
+  // It was in the Trash of everyone who can edit its project (trashWhere), and in the copy that the person's phones keep.
+  if (notes.count || tasks.count || events.count) {
+    notifyLive({ userIds: [user.id, ...subtaskOwners], projectIds: projects.flat().map((item) => item.projectId) });
   }
 
   return NextResponse.json({
     message: "Trash emptied",
     deleted: { notes: notes.count, tasks: tasks.count, events: events.count },
   }, { status: 200 });
-}
+});

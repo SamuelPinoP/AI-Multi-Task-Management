@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { agentAccount } from "@/lib/ai/chat-history";
 import type { EstimateResponse } from "@/lib/ai/estimate-client";
 import { estimateTask } from "@/lib/ai/estimate-server";
+import { openToApp } from "@/lib/mobile/website-api";
 import { consumeRateLimit, rateLimitedResponse } from "@/lib/rate-limit";
 import { RATE_LIMITS } from "@/lib/rate-limit-core";
 import type { TaskWithDetails } from "@/lib/task-writes";
@@ -22,7 +23,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * once today's allowance is used up, or `code: "notice_required"` before the person agreed to the
  * AI's data notice. Signed-in accounts only, not guests.
  */
-export async function POST(request: Request, context: RouteContext) {
+export const POST = openToApp("tasks/[id]/estimate", async (request: Request, context: RouteContext) => {
   const { user, response } = await agentAccount();
   if (!user) return response;
   const limit = await consumeRateLimit(RATE_LIMITS.agentEstimateUser, user.id);
@@ -40,4 +41,4 @@ export async function POST(request: Request, context: RouteContext) {
     });
     return NextResponse.json({ error: "Something went wrong on our side. Try again in a moment." }, { status: 500 });
   }
-}
+});
