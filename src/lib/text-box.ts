@@ -1,6 +1,15 @@
 // A text box that's as tall as its text, inside a page that scrolls (#782): where the line being typed is, and typing for
 // the person. Only for the browser.
 import { flushSync } from "react-dom";
+import { inputTakesTyping } from "@/lib/ai/focus";
+import { isTouchScreen } from "@/lib/dictation";
+import { keyboardInset, visibleBox } from "@/lib/keyboard-inset";
+
+export type TextBox = HTMLTextAreaElement | HTMLInputElement;
+
+export function isTextBox(element: Element | null): element is TextBox {
+  return element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && inputTakesTyping(element.type));
+}
 
 /** What a copy of the text needs to break its lines where the text box does. */
 const COPIED_STYLES = ["boxSizing", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "paddingBottom", "paddingLeft", "paddingRight", "paddingTop", "tabSize", "textTransform", "wordSpacing"] as const;
@@ -51,11 +60,41 @@ export function showCaret(scroller: HTMLElement, box: HTMLTextAreaElement, room 
   else if (above < 0) scroller.scrollTop += above;
 }
 
-/** Types `text` where the caret is, over what's marked, as the keyboard would: the browser's own Undo takes it out again. */
-export function typeInto(box: HTMLTextAreaElement, text: string) {
-  box.focus({ preventScroll: true });
-  // Deprecated, and still the only way to type for someone that keeps their Undo.
-  if (document.execCommand("insertText", false, text)) return;
-  box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+/**
+ * Keeps a phone's keyboard down while this event is handled, for a text box that has the focus or is about to get it. Chrome on
+ * Android shows it when a tap ends, anywhere on the page, and when a script gives a box the focus, also once the person has put
+ * it away. It doesn't for a box that wants none then.
+ */
+export function keepKeyboardDown(box: Element | null = document.activeElement) {
+  const viewport = window.visualViewport;
+  if (!isTextBox(box) || !viewport || !isTouchScreen()) return;
+  const { top, height } = visibleBox(viewport);
+  if (keyboardInset(window.innerHeight, { offsetTop: top, height }) >= 1) return;
+  box.inputMode = "none";
+  window.setTimeout(() => box.removeAttribute("inputmode"));
+}
+
+/** Types `text` where the caret is, over what's marked, as the keyboard would: the browser's own Undo takes it out again, and only it. */
+export function typeInto(box: TextBox, text: string) {
+  // On Android, focusing the box that has the focus already brings back a keyboard that was put away.
+  if (document.activeElement !== box) box.focus({ preventScroll: true });
+  const start = box.selectionStart ?? box.value.length;
+  const end = box.selectionEnd ?? start;
+  // Chrome and Safari count what's typed next as part of the typing before it, until the caret is put somewhere.
+  box.setSelectionRange(start, end);
+  // Deprecated, and still the only way to type for someone that keeps their Undo. A dialog on top may keep the keyboard, and then it can't.
+  if (document.activeElement === box && document.execCommand("insertText", false, text)) return;
+  box.setRangeText(text, start, end, "end");
   box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+}
+
+/** The same for a box that doesn't have the keyboard: it stays where it was, and a phone doesn't bring its own up. */
+export function typeAside(box: TextBox, text: string) {
+  const before = document.activeElement;
+  box.inputMode = "none";
+  typeInto(box, text);
+  keepKeyboardDown(before);
+  if (before instanceof HTMLElement && before !== document.body) before.focus({ preventScroll: true });
+  else box.blur();
+  box.removeAttribute("inputmode");
 }

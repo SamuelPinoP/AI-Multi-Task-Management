@@ -1,10 +1,10 @@
 // Kept free of browser globals so it can be unit tested with plain Node.
 
 /**
- * Speech to text for the AI's message box (#781): what was heard, what the listening panel shows,
- * and when listening ends. The browser turns the speech into text (`dictation.ts` brings its
- * recognizer). The words and rules are the Android app's (SamuelPinoP/Multi, `ui/voice`), so both
- * say and do the same.
+ * Speech to text for the AI's message box (#781), a note and New task's description (#796): what was
+ * heard, what the listening panel shows, when listening ends, and how the words fit in a text. The
+ * browser turns the speech into text (`dictation.ts` brings its recognizer). The words and rules are
+ * the Android app's (SamuelPinoP/Multi, `ui/voice`), so both say and do the same.
  */
 
 type RecognizerResult = ArrayLike<{ transcript: string }> & { isFinal: boolean };
@@ -69,11 +69,35 @@ export function heardIn(results: ArrayLike<RecognizerResult>, onlyFinal = false)
     .trim();
 }
 
-/** The results as they go into the message box: in one line, starting with a capital. */
-export function wordsOf(results: ArrayLike<RecognizerResult>, lang: string, onlyFinal = false) {
-  const words = heardIn(results, onlyFinal);
+function withCapital(words: string, lang: string) {
   const [first = ""] = words;
   return first.toLocaleUpperCase(lang) + words.slice(first.length);
+}
+
+/** The results as they go into the message box: in one line, starting with a capital. */
+export function wordsOf(results: ArrayLike<RecognizerResult>, lang: string, onlyFinal = false) {
+  return withCapital(heardIn(results, onlyFinal), lang);
+}
+
+/**
+ * What to type for `words` at the cursor of `text`, over what's marked from `start` to `end`, and where the cursor goes
+ * then: right after them. A space keeps them apart from the text on either side, and they get a capital where a sentence starts.
+ */
+export function dictate(text: string, start: number, end: number, words: string, lang: string) {
+  const before = text.slice(0, start);
+  const written = before.trimEnd();
+  const gap = before.slice(written.length);
+  const startsSentence = !written || /[.!?]$/.test(written) || gap.includes("\n");
+  const inserted = (before && !gap ? " " : "") + (startsSentence ? withCapital(words, lang) : words);
+  const goesOn = /^[^\s.,;:!?)\]}…]/.test(text.slice(end));
+  return { typed: goesOn ? `${inserted} ` : inserted, cursor: start + inserted.length };
+}
+
+/** The end of `words`, for a panel with room for a few lines: at most `max` characters, from the start of a word, after "…". */
+export function latestWords(words: string, max = 120) {
+  if (words.length <= max) return words;
+  const end = words.slice(-max);
+  return `…${end.slice(end.indexOf(" ") + 1)}`;
 }
 
 /** How many characters of `words` the recognizer seems sure of: the whole words at the start that it had already `before`. */
@@ -140,15 +164,34 @@ export function loudness(samples: ArrayLike<number>) {
   return Math.min(1, Math.max(0, (decibels + 50) / 35)) || 0;
 }
 
+/** The one that listens, or did last. */
+let latest: Dictation | null = null;
+
 /**
  * Listens until the person stops it, cancels it or pauses. `onChange` gets what the panel shows, and
  * `onEnd`, once, how it ended. It keeps time itself, because browsers differ in what ends their
- * recognizer, and some say nothing when it stops working.
+ * recognizer, and some say nothing when it stops working. Only one listens at a time: a new one
+ * ends the one before, which keeps its words.
  */
 export function listen(
   recognizer: Recognizer,
-  { lang, isOnline, onChange, onEnd }: { lang: string; isOnline: () => boolean; onChange: (now: Listening) => void; onEnd: (heard: Heard) => void },
+  {
+    lang,
+    asHeard = false,
+    isOnline,
+    onChange,
+    onEnd,
+  }: {
+    lang: string;
+    /** The words as the recognizer wrote them, for `dictate`. Otherwise they start with a capital. */
+    asHeard?: boolean;
+    isOnline: () => boolean;
+    onChange: (now: Listening) => void;
+    onEnd: (heard: Heard) => void;
+  },
 ): Dictation {
+  latest?.leave();
+  const wordsIn = (results: ArrayLike<RecognizerResult>, onlyFinal?: boolean) => (asHeard ? heardIn(results, onlyFinal) : wordsOf(results, lang, onlyFinal));
   let now = STARTING;
   let stopping = false;
   let ended = false;
@@ -192,11 +235,11 @@ export function listen(
     after(SILENCE_MS, () => finish("nothing-heard"));
   };
   recognizer.onresult = ({ results }) => {
-    const words = wordsOf(results, lang);
+    const words = wordsIn(results);
     if (!words) return;
     // The same words again, as when the recognizer is sure of them, are part of the pause.
     if (words !== now.words && !stopping) after(PAUSE_MS, stop);
-    change({ on: true, words, settled: Math.max(settledIn(now.words, words), wordsOf(results, lang, true).length) });
+    change({ on: true, words, settled: Math.max(settledIn(now.words, words), wordsIn(results, true).length) });
   };
   recognizer.onerror = ({ error }) => finish(problemOf(error, isOnline()));
   recognizer.onend = () => finish(now.on ? "nothing-heard" : "other");
@@ -211,5 +254,6 @@ export function listen(
     queueMicrotask(() => end({ problem: "other" }));
   }
 
-  return { stop, cancel: () => end(null), leave: () => end(now.words ? { words: now.words } : null) };
+  latest = { stop, cancel: () => end(null), leave: () => end(now.words ? { words: now.words } : null) };
+  return latest;
 }

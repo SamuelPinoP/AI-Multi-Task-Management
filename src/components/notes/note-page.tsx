@@ -13,6 +13,7 @@ import { ArrowLeft, ArrowUpRight, AudioLines, CalendarDays, ChevronDown, createL
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Attachments, type AttachmentPicker } from "@/components/attachments/attachments";
+import { DictateButton, DictationPanel, DictationStatus, useDictation, type BoxDictation } from "@/components/dictation";
 import { OfflineBanner } from "@/components/pwa";
 import { SessionChangedBanner } from "@/components/session-watch";
 import { PropertyPicker } from "@/components/tasks/property-picker";
@@ -125,6 +126,8 @@ function EventChip({ view }: { view: OpenNoteView }) {
   );
 }
 
+const toolClass = "h-11.5 w-11.5 min-w-11 hover:bg-surface-hover";
+
 function ToolButton({ icon: Icon, label, className, ...props }: ComponentProps<"button"> & { icon: LucideIcon; label: string }) {
   return (
     <button
@@ -134,7 +137,8 @@ function ToolButton({ icon: Icon, label, className, ...props }: ComponentProps<"
       // The text keeps the keyboard, and the words marked in it.
       onMouseDown={(event) => event.preventDefault()}
       className={cn(
-        "grid h-11.5 w-11.5 min-w-11 shrink-0 place-items-center rounded-xl text-muted outline-none transition-colors hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover",
+        "grid shrink-0 place-items-center rounded-xl text-muted outline-none transition-colors hover:text-ink focus-visible:ring-2 focus-visible:ring-accent data-[state=open]:bg-surface-hover",
+        toolClass,
         className,
       )}
       {...props}
@@ -144,8 +148,10 @@ function ToolButton({ icon: Icon, label, className, ...props }: ComponentProps<"
   );
 }
 
-/** The tools of a note. Dictate (#796) comes after Link once it works. */
-function NoteTools({ view, box, picker, className }: { view: OpenNoteView; box: RefObject<HTMLTextAreaElement | null>; picker: RefObject<AttachmentPicker | null>; className?: string }) {
+type ToolsProps = { view: OpenNoteView; box: RefObject<HTMLTextAreaElement | null>; picker: RefObject<AttachmentPicker | null>; dictation: BoxDictation };
+
+/** The tools of a note. */
+function NoteTools({ view, box, picker, dictation, className }: ToolsProps & { className?: string }) {
   return (
     <div role="group" aria-label="Tools" className={cn("items-center", className)}>
       <ToolButton icon={SquareCheckBig} label="Make a task" onClick={() => box.current && void view.makeTask(box.current)} />
@@ -153,6 +159,7 @@ function NoteTools({ view, box, picker, className }: { view: OpenNoteView; box: 
       <NoteLinkTool notes={view.others} box={box}>
         <ToolButton icon={Chain} label="Link a note" />
       </NoteLinkTool>
+      <DictateButton dictation={dictation} className={toolClass} />
       {/* Drawn 38 px tall, and 44 to a finger. */}
       <button
         type="button"
@@ -298,6 +305,16 @@ export function NotePage({ view, overList, ready, focus }: {
     if ("title" in part || part.content.length <= LONG_TEXT) window.requestAnimationFrame(keepLineInSight);
   }
 
+  const dictation = useDictation(
+    [
+      { box: textBox, change: (content) => editor.change({ content }) },
+      { box: titleBox, change: (title) => editor.change({ title }) },
+    ],
+    // The new words show, also while the text doesn't have the keyboard, as on a phone when someone reads the note.
+    (box) => scroller.current && showCaret(scroller.current, box as HTMLTextAreaElement),
+  );
+  const tools = { view, box: textBox, picker, dictation };
+
   return (
     <NotePageFrame
       overList={overList}
@@ -305,7 +322,10 @@ export function NotePage({ view, overList, ready, focus }: {
       bar={
         <>
           <NoteStatus status={editor.status} className="mr-1" />
-          <NoteTools view={view} box={textBox} picker={picker} className="hidden lg:flex" />
+          <DictationStatus dictation={dictation} />
+          <NoteTools {...tools} className="hidden lg:flex" />
+          {/* Under the tools on a computer, over the page, so that the text stays where it is. */}
+          <DictationPanel dictation={dictation} className="absolute right-4 top-full mt-2 w-100 max-w-[calc(100%-2rem)] shadow-raised max-lg:hidden" />
           <button type="button" onClick={() => void view.share()} aria-label="Share" title="Share" className={barButtonClass}>
             <Share2 aria-hidden="true" className="h-5 w-5" />
           </button>
@@ -383,17 +403,20 @@ export function NotePage({ view, overList, ready, focus }: {
           </div>
         </div>
       </div>
-      <NoteToolsBar view={view} box={textBox} picker={picker} />
+      <NoteToolsBar {...tools} />
     </NotePageFrame>
   );
 }
 
-/** The tools at the bottom of the screen, above the phone's own gesture bar, or right on the keyboard while it's up. */
-function NoteToolsBar(props: { view: OpenNoteView; box: RefObject<HTMLTextAreaElement | null>; picker: RefObject<AttachmentPicker | null> }) {
+/** The tools at the bottom of the screen, above the phone's own gesture bar, or right on the keyboard while it's up. What's heard shows above them. */
+function NoteToolsBar(tools: ToolsProps) {
   return (
     <div className="shrink-0 pb-[max(0px,calc(env(safe-area-inset-bottom)_-_var(--keyboard-inset,0px)))] lg:hidden">
-      <div ref={keepToastsAbove} className="h-13 border-t border-line bg-surface px-1.5">
-        <NoteTools {...props} className="flex h-full" />
+      <div ref={keepToastsAbove}>
+        <DictationPanel dictation={tools.dictation} className="mx-3 my-2" />
+        <div className="h-13 border-t border-line bg-surface px-1.5">
+          <NoteTools {...tools} className="flex h-full" />
+        </div>
       </div>
     </div>
   );

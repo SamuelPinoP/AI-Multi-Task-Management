@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import {
+  dictate,
   dictationMessage,
   heardIn,
   LAST_WORDS_MS,
+  latestWords,
   listen,
   loudness,
   PAUSE_MS,
@@ -46,12 +48,26 @@ class FakeRecognizer implements Recognizer {
   }
 }
 
-function start(t: TestContext, { online = true, lang = "en-US", recognizer = new FakeRecognizer() } = {}) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+function listenTo(recognizer: FakeRecognizer, { online = true, lang = "en-US", asHeard = false } = {}) {
   const shown: Listening[] = [STARTING];
   const ends: Heard[] = [];
-  const dictation = listen(recognizer, { lang, isOnline: () => online, onChange: (now) => shown.push(now), onEnd: (heard) => ends.push(heard) });
-  return { recognizer, dictation, ends, now: () => shown[shown.length - 1], tick: (ms: number) => t.mock.timers.tick(ms) };
+  const dictation = listen(recognizer, { lang, asHeard, isOnline: () => online, onChange: (now) => shown.push(now), onEnd: (heard) => ends.push(heard) });
+  return { recognizer, dictation, ends, now: () => shown[shown.length - 1] };
+}
+
+function start(t: TestContext, { recognizer = new FakeRecognizer(), ...options }: { recognizer?: FakeRecognizer } & Parameters<typeof listenTo>[1] = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  return { ...listenTo(recognizer, options), tick: (ms: number) => t.mock.timers.tick(ms) };
+}
+
+/** `text` once `words` are in it, where `|` is the cursor: one `|`, or two around what's marked. */
+function dictated(text: string, words: string, lang = "en-US") {
+  const start = text.indexOf("|");
+  const end = text.lastIndexOf("|") - (text.lastIndexOf("|") > start ? 1 : 0);
+  const plain = text.replaceAll("|", "");
+  const { typed, cursor } = dictate(plain, start, end, words, lang);
+  const after = plain.slice(0, start) + typed + plain.slice(end);
+  return `${after.slice(0, cursor)}|${after.slice(cursor)}`;
 }
 
 test("the words go in one line, with a capital, whatever pieces they came in", () => {
@@ -63,6 +79,48 @@ test("the words go in one line, with a capital, whatever pieces they came in", (
   // A voice note (#784) puts them together itself, so there they stay as they were heard.
   assert.equal(heardIn([result("paint the fence", true), result(" on\nSaturday ")]), "paint the fence on Saturday");
   assert.equal(heardIn([result("paint the fence", true), result(" on saturday")], true), "paint the fence");
+});
+
+// The Android app's examples (SamuelPinoP/Multi, DictationTest.kt), so both apps write the same (#796).
+test("words go in at the cursor, which follows them, with a space where one is needed", () => {
+  assert.equal(dictated("|", "buy milk"), "Buy milk|");
+  assert.equal(dictated("Buy|", "milk"), "Buy milk|");
+  assert.equal(dictated("Buy |", "milk"), "Buy milk|");
+  assert.equal(dictated("Buy| bread", "milk and"), "Buy milk and| bread");
+  assert.equal(dictated("Buy |bread", "milk and"), "Buy milk and| bread");
+  assert.equal(dictated("|bread", "buy"), "Buy| bread");
+  assert.equal(dictated("Call| before noon", "the bank"), "Call the bank| before noon");
+});
+
+test("words before punctuation get no space after them", () => {
+  assert.equal(dictated("I need milk|.", "and bread"), "I need milk and bread|.");
+  assert.equal(dictated("(milk|)", "and bread"), "(milk and bread|)");
+  assert.equal(dictated("Milk|\nEggs", "and bread"), "Milk and bread|\nEggs");
+});
+
+test("words take the place of what's marked", () => {
+  assert.equal(dictated("Buy |bread| today", "milk"), "Buy milk| today");
+});
+
+test("words get a capital where a sentence starts, and otherwise stay as they were heard", () => {
+  assert.equal(dictated("Done.|", "call mom"), "Done. Call mom|");
+  assert.equal(dictated("Done\n|", "call mom"), "Done\nCall mom|");
+  assert.equal(dictated("Done\n  |", "call mom"), "Done\n  Call mom|");
+  assert.equal(dictated("Really? |", "yes"), "Really? Yes|");
+  assert.equal(dictated("  |", "yes"), "  Yes|");
+  assert.equal(dictated("buy|", "milk"), "buy milk|");
+  assert.equal(dictated("Ask|", "Lisa"), "Ask Lisa|");
+  assert.equal(dictated("|", "istanbul'a git", "tr-TR"), "İstanbul'a git|");
+});
+
+test("the panel shows a few words whole, and the latest of many", () => {
+  assert.equal(latestWords("buy milk"), "buy milk");
+  const many = Array.from({ length: 60 }, (_, index) => `word${index + 1}`).join(" ");
+  const shown = latestWords(many, 40);
+  assert.match(shown, /^…word\d+ .*word60$/);
+  assert.ok(shown.length <= 41);
+  assert.ok(many.endsWith(shown.slice(1)));
+  assert.equal(latestWords("a".repeat(50), 40), `…${"a".repeat(40)}`);
 });
 
 test("the whole words that were there before are the settled ones", () => {
@@ -101,6 +159,30 @@ test("it listens in the browser's language and shows the words as they come", (t
   recognizer.hear(result("pintar la valla", true));
   assert.deepEqual(now(), { on: true, words: "Pintar la valla", settled: "Pintar la valla".length });
   assert.deepEqual(ends, []);
+});
+
+test("for a note the words stay as they were heard", (t) => {
+  const { recognizer, now, ends } = start(t, { asHeard: true });
+  recognizer.onaudiostart?.();
+  recognizer.hear(result("and bread", true));
+  assert.deepEqual(now(), { on: true, words: "and bread", settled: "and bread".length });
+  recognizer.onend?.();
+  assert.deepEqual(ends, [{ words: "and bread" }]);
+});
+
+test("only one listens at a time: a new one ends the one before, which keeps its words", (t) => {
+  const first = start(t);
+  first.recognizer.onaudiostart?.();
+  first.recognizer.hear(result("paint the fence"));
+  const second = listenTo(new FakeRecognizer());
+  assert.deepEqual(first.ends, [{ words: "Paint the fence" }]);
+  assert.deepEqual(first.recognizer.calls, ["start", "abort"]);
+
+  second.recognizer.onaudiostart?.();
+  second.recognizer.hear(result("call mom", true));
+  second.recognizer.onend?.();
+  assert.deepEqual(second.ends, [{ words: "Call mom" }]);
+  assert.equal(first.ends.length, 1);
 });
 
 test("a recognizer without punctuation of its own isn't asked for it", (t) => {
