@@ -52,6 +52,8 @@ export const POST = openToApp("goals/[id]/tasks", async (req: Request, context: 
         ? NextResponse.json({ error: "You can't change this task" }, { status: 403 })
         : NextResponse.json({ error: "Task not found" }, { status: 404 });
     }
+    // Goals are personal, so only the person's phones show it (#787).
+    notifyLive({ userIds: [user.id] });
     return NextResponse.json({ id: taskId }, { status: 200 });
   } catch (error) {
     console.error("POST /api/goals/[id]/tasks error:", error);

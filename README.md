@@ -433,6 +433,27 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     a phone that got assignees before the answer had `knows`, but it first gets
     those tasks with nobody assigned: it had left the assignees off them, and
     would un-assign them here with its next change.
+  - **The rest of a task** (#787) goes to an app that names `"taskDetails"` too:
+    - `number`: 142 in AM-142. AI Multi gives it, so a task made offline gets
+      its number in the answer to its first sync.
+    - `recurrence`: `NONE`, `DAILY`, `WEEKLY`, `BIWEEKLY` or `MONTHLY`.
+    - `sectionId`: a section of the task's project. A task that moves to another
+      project leaves it, unless the same change names a section there. Subtasks
+      are always in their parent's.
+    - `blockedBy`: the IDs of the tasks it waits for, those in the trash too. A
+      change that would have tasks wait for each other in a circle is `refused`,
+      with the web's words.
+    - `goalId`: the person's own goal. Goals are personal, so someone else's on a
+      shared task doesn't show on the phone and stays on the task, as does a
+      blocker the person can't open.
+    - `noteId`: the note it was made from. Only a new task can name one, and goes
+      in the note's project when it names no project itself.
+
+    Every app gets `createdAt` and `completedAt`. A value AI Multi can't use, such
+    as a section deleted since, leaves the field as it was, and the answer says
+    how that is. Finishing a repeating task does what it does on the web: it's
+    done at the phone's time, once, also when the change is sent twice, and keeps
+    its repeat. Neither makes a next one (#435).
   - An item's `version` is a hash of what the phone sees of it, so a change made
     any way, a cascade too, changes it. A change is saved only on the version it
     was made to, or answered `conflict` with the item, so a request sent twice
@@ -446,7 +467,8 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     deleted before the oldest of those records, or with its owner's account.
   - What a row's `updatedAt` can't show (an item deleted for good, moved out of a
     project or given other labels, a task whose assignee was removed from its
-    project, a file deleted with the account that attached it, someone joining or
+    project, other tasks that block it, a section, goal or note of it deleted for
+    good, a file deleted with the account that attached it, someone joining or
     leaving a project, a new name among its members) the database's triggers
     record in `SyncRecord`, kept 90 days. A cursor reads the last 30 seconds again,
     for changes still being saved, so an item can come twice but never goes
@@ -605,8 +627,8 @@ AI Multi doesn't sync", "has no assistant" and "has no chats for the app".
     `POST /api/tasks/{id}/comments`,
     `PATCH, DELETE /api/tasks/{id}/comments/{commentId}`.
   - **What blocks a task:** `POST /api/tasks/{id}/dependencies`,
-    `DELETE /api/tasks/{id}/dependencies/{blockedById}`. `GET /api/tasks/{id}`
-    says what does, with the task's links to GitHub.
+    `DELETE /api/tasks/{id}/dependencies/{blockedById}`. The sync has what does
+    (#787), and so does `GET /api/tasks/{id}`, with the task's links to GitHub.
   - **Several tasks at once:** `PATCH, DELETE /api/tasks/bulk`.
   - **An estimate:** `POST /api/tasks/{id}/estimate`.
   - **A project's sections:** `POST, PATCH /api/projects/{id}/sections`,

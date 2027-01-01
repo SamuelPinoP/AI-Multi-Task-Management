@@ -7,6 +7,7 @@ import type { RecordingWords } from "@/lib/attachments/recordings";
 import { LABEL_COLORS, LABEL_NAME_MAX, LABELS_PER_TASK_MAX, cleanLabelName, isLabelColor } from "@/lib/labels";
 import { madeAt, parseInstant } from "@/lib/made-at";
 import { isPriority, type Priority } from "@/lib/priority";
+import { isValidRecurrence, type RecurrenceValue } from "@/lib/recurrence";
 import { TASK_STATUSES, TITLE_TOO_LONG } from "@/lib/schemas/task";
 import { formatTaskDueDateInput, parseTaskDueDateForStorage } from "@/lib/task-date-buckets";
 import { TASK_TITLE_MAX } from "@/lib/task-history";
@@ -37,14 +38,16 @@ const DAY_MS = 86_400_000;
  * What only newer versions of the app know. An app names what it knows in every request (`knows`), and gets it:
  * "subtasks" (#742), as tasks with a `parentId`; "assignees" (#742), a task's `assigneeId` and the `members` of a
  * project; "attachments" (#748), the files on a task or a note, and when the phone has something to do about them
- * (`files` in the answer); and "recordings" (#783), which of those files are a note's recordings, and what became of their
- * words. The answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets exactly the answers
- * from before these existed, so installed versions keep working: a new field would change the version of every item it has.
+ * (`files` in the answer); "recordings" (#783), which of those files are a note's recordings, and what became of their
+ * words; and "taskDetails" (#787), the rest of a task: its number, repeat and section, what blocks it, its goal and the
+ * note it was made from. The answer names what AI Multi knows of that (`knowsToo`). An app that names nothing gets exactly
+ * the answers from before these existed, so installed versions keep working: a new field would change the version of every
+ * item it has.
  */
-export const SYNC_FEATURES = ["subtasks", "assignees", "attachments", "recordings"] as const;
+export const SYNC_FEATURES = ["subtasks", "assignees", "attachments", "recordings", "taskDetails"] as const;
 export type SyncFeature = (typeof SYNC_FEATURES)[number];
 export type Knows = Readonly<Record<SyncFeature, boolean>>;
-export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false, attachments: false, recordings: false };
+export const KNOWS_NOTHING: Knows = { subtasks: false, assignees: false, attachments: false, recordings: false, taskDetails: false };
 
 const namesOf = (knows: Knows) => SYNC_FEATURES.filter((name) => knows[name]);
 
@@ -76,7 +79,7 @@ export type SyncAttachment = {
   recordingSeconds?: number | null;
   recordingWords?: RecordingWords | null;
 };
-export type FieldValue = string | string[] | SyncMember[] | SyncAttachment[] | null;
+export type FieldValue = string | number | string[] | SyncMember[] | SyncAttachment[] | null;
 export type Fields = Record<string, FieldValue>;
 
 /** An item as the phone reads it. `fields` (and `version`) are null when it's gone for good, or the person can't see it any more. */
@@ -192,6 +195,7 @@ function parseKnows(value: unknown): Knows | null {
     assignees: value.includes("assignees"),
     attachments: value.includes("attachments"),
     recordings: value.includes("recordings"),
+    taskDetails: value.includes("taskDetails"),
   };
 }
 
@@ -416,6 +420,22 @@ export function labelFields(row: { name: string; color: string; projectId: strin
   return { name: text(row.name), color: text(row.color), projectId: row.projectId, createdAt: instant(row.createdAt) };
 }
 
+/** The rest of a task (#787), as the person sees it: `blockedBy` has the tasks that block it that they see, and `goalId` is their own goal. */
+type TaskDetails = { number?: number; recurrence?: string; sectionId?: string | null; blockedBy?: readonly string[]; goalId?: string | null; noteId?: string | null };
+
+/** That rest for an app that knows it; no such fields for one that doesn't. */
+function detailsOf(row: TaskDetails, knows: Knows): Fields {
+  if (!knows.taskDetails) return {};
+  return {
+    number: row.number ?? null,
+    recurrence: row.recurrence ?? "NONE",
+    sectionId: row.sectionId ?? null,
+    blockedBy: [...(row.blockedBy ?? [])].sort(),
+    goalId: row.goalId ?? null,
+    noteId: row.noteId ?? null,
+  };
+}
+
 export function taskFields(
   row: {
     title: string;
@@ -429,7 +449,7 @@ export function taskFields(
     parentId?: string | null;
     assigneeId?: string | null;
     attachments?: readonly AttachmentRow[];
-  },
+  } & TaskDetails,
   labelIds: readonly string[],
   knows: Knows = KNOWS_NOTHING,
 ): Fields {
@@ -445,6 +465,7 @@ export function taskFields(
     createdAt: instant(row.createdAt),
     ...(knows.subtasks ? { parentId: row.parentId ?? null } : {}),
     ...(knows.assignees ? { assigneeId: row.assigneeId ?? null } : {}),
+    ...detailsOf(row, knows),
     ...filesOf(row, knows),
   };
 }
@@ -715,6 +736,97 @@ export function taskAssignee(
   if (!projectId) return { refused: "Only a task in a project can be assigned to someone." };
   if (typeof sent !== "string" || members.get(sent) !== projectId) return { refused: "Only someone in the task's project can be assigned to it." };
   return { assigneeId: sent };
+}
+
+/** The ID a change gives a field, or null when it isn't one. */
+export function sentId(fields: Record<string, unknown>, field: string): string | null {
+  const value = fields[field];
+  return typeof value === "string" && ITEM_ID.test(value) ? value : null;
+}
+
+const isNone = (value: unknown) => value === null || value === "";
+
+export type TaskDetailValues = { recurrence: RecurrenceValue; sectionId: string | null; goalId: string | null };
+
+/**
+ * The rest of a task after a change (#787), by the web's rules: a repeat AI Multi has, a section of the project the task
+ * is in by then (`projectId`), and a goal of the person's own. `sections` has the project of each section the phone named,
+ * and `goals` those of its goals that are theirs. A task that moves leaves its section behind unless the change names one
+ * in the new project. Someone else's goal for a task doesn't show on the phone, so nothing it sends takes that one off.
+ */
+export function taskDetailValues(
+  fields: Record<string, unknown>,
+  current: (TaskDetailValues & { projectId: string | null; isOwnGoal: boolean }) | null,
+  projectId: string | null,
+  { sections, goals }: { sections: ReadonlyMap<string, string>; goals: ReadonlySet<string> },
+): TaskDetailValues {
+  const values: TaskDetailValues = {
+    recurrence: isValidRecurrence(fields.recurrence) ? fields.recurrence : (current?.recurrence ?? "NONE"),
+    sectionId: current && current.projectId === projectId ? current.sectionId : null,
+    goalId: current?.goalId ?? null,
+  };
+  const { sectionId, goalId } = fields;
+  if (isNone(sectionId)) values.sectionId = null;
+  else if (typeof sectionId === "string" && sections.get(sectionId) === projectId) values.sectionId = sectionId;
+  if (isNone(goalId)) values.goalId = current?.isOwnGoal ? null : values.goalId;
+  else if (typeof goalId === "string" && goals.has(goalId)) values.goalId = goalId;
+  return values;
+}
+
+/**
+ * The note a new task was made from (#787), which never changes afterwards, and the project the task goes in: the one the
+ * phone picked (`projectId`), or else the note's, where the web puts it (createTask in src/lib/task-writes.ts). `notes` has
+ * the project of each note the phone named that the person sees.
+ */
+export function taskNote(
+  fields: Record<string, unknown>,
+  projectId: string | null,
+  notes: ReadonlyMap<string, string | null>,
+  projects: ReadonlySet<string>,
+): { noteId: string | null; projectId: string | null } {
+  const noteId = sentId(fields, "noteId");
+  const noteProject = noteId ? notes.get(noteId) : undefined;
+  if (noteProject === undefined) return { noteId: null, projectId };
+  return { noteId, projectId: projectId ?? (noteProject && projects.has(noteProject) ? noteProject : null) };
+}
+
+/** The tasks the phone says block this one, or null when the change says nothing of them (#787). */
+export function sentBlockers(fields: Record<string, unknown>): string[] | null {
+  return Array.isArray(fields.blockedBy) ? [...new Set(fields.blockedBy.filter((id): id is string => typeof id === "string" && ITEM_ID.test(id)))] : null;
+}
+
+/** What one change makes of the tasks that block a task: those before it, and those after. */
+export type BlockerChange = { id: string; before: readonly string[]; after: readonly string[] };
+
+/**
+ * The tasks whose changes would leave tasks waiting for each other in a circle, so none could ever start (the web's
+ * createsDependencyCycle, for all of a request's changes at once). `edges` has what blocks each task in the database, as
+ * far as it can be reached from the blockers the changes add. Blockers taken off count before any that are added, so one
+ * request can turn round who waits for whom; a change that is refused takes none off, so the others are looked at again.
+ */
+export function circularBlockers(edges: ReadonlyMap<string, readonly string[]>, changes: readonly BlockerChange[]): Set<string> {
+  const refused = new Set<string>();
+  for (;;) {
+    const accepted = changes.filter(({ id }) => !refused.has(id));
+    const blockers = new Map(edges);
+    for (const { id, before, after } of accepted) blockers.set(id, before.filter((blocker) => after.includes(blocker)));
+    const circle = accepted.find(({ id, before, after }) => {
+      blockers.set(id, after);
+      return after.some((blocker) => !before.includes(blocker) && waitsFor(blockers, blocker, id));
+    });
+    if (!circle) return refused;
+    refused.add(circle.id);
+  }
+}
+
+/** Whether `task` is `other`, or waits for it, directly or through others. */
+function waitsFor(blockers: ReadonlyMap<string, readonly string[]>, task: string, other: string): boolean {
+  const seen = new Set([task]);
+  for (const id of seen) {
+    if (id === other) return true;
+    for (const blocker of blockers.get(id) ?? []) seen.add(blocker);
+  }
+  return false;
 }
 
 export type NoteValues = { title: string; content: string | null };

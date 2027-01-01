@@ -87,6 +87,29 @@ test("a burst of changes sends one message at once and one more when the half mi
   expect(await kept(phone.grantId)).toMatchObject({ pendingSince: null });
 });
 
+test("a phone hears when what blocks a task changes, and its goal (#787)", async ({ page, request }) => {
+  await signUpAndLogIn(page, "Push waiter");
+  const web = page.request;
+  const [cake, flour] = [await json(await web.post("/api/tasks", { data: { title: "Bake a cake" } })), await json(await web.post("/api/tasks", { data: { title: "Buy flour" } }))];
+  const goal = await json(await web.post("/api/goals", { data: { title: "The party", targetWeek: "2027-W02" } }));
+  const phone = await connectPhone(page, request);
+  const address = newAddress();
+  expect((await sync(phone, { push: address })).push).toBe(true);
+  const changes: (() => Promise<APIResponse>)[] = [
+    () => web.post(`/api/tasks/${cake.id}/dependencies`, { data: { blockedById: flour.id } }),
+    () => web.delete(`/api/tasks/${cake.id}/dependencies/${flour.id}`),
+    () => web.post(`/api/goals/${goal.id}/tasks`, { data: { taskId: cake.id } }),
+    () => web.delete(`/api/goals/${goal.id}/tasks/${cake.id}`),
+    () => web.delete(`/api/goals/${goal.id}`),
+  ];
+  for (const [index, change] of changes.entries()) {
+    await json(await change());
+    await expect.poll(() => messagesFor(request, address), { message: String(change) }).toHaveLength(index + 1);
+    // Ends its half minute, so the next change sends a message at once.
+    await queryDatabase(`UPDATE "PhonePush" SET "sentAt" = NULL, "pendingSince" = NULL WHERE "grantId" = $1`, [phone.grantId]);
+  }
+});
+
 test("an address belongs to the connection that sent it last, and one Firebase no longer knows is forgotten", async ({ page, request }) => {
   await signUpAndLogIn(page, "Phone swap");
   const [before, after] = [await connectPhone(page, request), await connectPhone(page, request)];

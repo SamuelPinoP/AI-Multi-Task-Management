@@ -15,7 +15,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
  * billing and scheduled jobs never go here.
  */
 export const APP_ROUTES = {
-  // A task's comments and history, and what the sync doesn't bring of it: what blocks it and its links to GitHub.
+  // A task's comments and history, what the sync doesn't bring of it (its links to GitHub), and what blocks it.
   "tasks/[id]": ["GET"],
   "tasks/[id]/activity": ["GET"],
   "tasks/[id]/comments": ["POST"],

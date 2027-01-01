@@ -20,6 +20,7 @@ import {
   changedWithIt,
   changesOwnerFields,
   checkParent,
+  circularBlockers,
   createdAtFrom,
   decodeCursor,
   encodeCursor,
@@ -41,17 +42,22 @@ import {
   projectFields,
   projectValues,
   savedDifferently,
+  sentBlockers,
+  sentId,
   sentParent,
   startCursor,
   syncItem,
   taskAssignee,
+  taskDetailValues,
   taskFields,
   taskLabelIds,
+  taskNote,
   taskValues,
   trashedAt,
   versionOf,
   withoutAssignee,
   withoutPreviews,
+  type BlockerChange,
   type Fields,
   type Knows,
   type ParsedChange,
@@ -79,6 +85,8 @@ type Db = PrismaClient;
 /** A deleted project's or label's `version` in its `saved` result: there is nothing left to have a version. */
 export const DELETED_VERSION = "gone";
 const TWICE = "This change came twice in one sync.";
+/** As the web says it (src/app/api/tasks/[id]/dependencies/route.ts). */
+const IN_A_CIRCLE = "These tasks would end up waiting on each other.";
 
 const PROJECT_SELECT = {
   id: true,
@@ -111,8 +119,16 @@ const TASK_SELECT = {
   parentId: true,
   assigneeId: true,
   sectionId: true,
+  number: true,
+  recurrence: true,
+  goalId: true,
+  noteId: true,
   labels: { select: { labelId: true } },
 } satisfies Prisma.TaskSelect;
+/** What says whether the person sees a task. */
+const SEEN_SELECT = { id: true, userId: true, projectId: true, parentId: true } satisfies Prisma.TaskSelect;
+/** For apps that know the rest of a task (#787): whose goal it has, and what blocks it. */
+const DETAILS_SELECT = { goal: { select: { userId: true } }, blockedBy: { select: { blockedBy: { select: SEEN_SELECT } } } } satisfies Prisma.TaskSelect;
 const NOTE_SELECT = {
   id: true,
   title: true,
@@ -158,7 +174,8 @@ const EVENT_SELECT = {
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof PROJECT_SELECT }> & { members?: SyncMember[] };
 type LabelRow = Prisma.LabelGetPayload<{ select: typeof LABEL_SELECT }>;
 type Files = { attachments?: Prisma.AttachmentGetPayload<{ select: typeof ATTACHMENT_SELECT }>[] };
-type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }> & Files;
+type SeenRow = Prisma.TaskGetPayload<{ select: typeof SEEN_SELECT }>;
+type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }> & Files & Partial<Prisma.TaskGetPayload<{ select: typeof DETAILS_SELECT }>>;
 type NoteRow = Prisma.NoteGetPayload<{ select: typeof NOTE_SELECT }> & Files;
 type EventRow = Prisma.EventGetPayload<{ select: typeof EVENT_SELECT }>;
 type Rows = { project: ProjectRow; label: LabelRow; task: TaskRow; note: NoteRow; event: EventRow };
@@ -174,22 +191,36 @@ async function loadRows<K extends SyncKind>(db: Db, kind: K, ids: readonly strin
   let rows: AnyRow[];
   if (kind === "project") rows = await db.project.findMany({ where, select: { ...PROJECT_SELECT, ...(knows.assignees ? { members: MEMBERS_SELECT } : {}) } });
   else if (kind === "label") rows = await db.label.findMany({ where, select: LABEL_SELECT });
-  else if (kind === "task") rows = await db.task.findMany({ where, select: { ...TASK_SELECT, ...files } });
+  else if (kind === "task") rows = await db.task.findMany({ where, select: knows.taskDetails ? { ...TASK_SELECT, ...files, ...DETAILS_SELECT } : { ...TASK_SELECT, ...files } });
   else if (kind === "note") rows = await db.note.findMany({ where, select: { ...NOTE_SELECT, ...files } });
   else rows = await db.event.findMany({ where, select: EVENT_SELECT });
   return new Map(rows.map((row) => [row.id, row as Rows[K]]));
 }
 
-function fieldsOf(kind: SyncKind, row: AnyRow, knows: Knows): Fields {
+/** The tasks that block this one, those in the trash and those the person can't see too. */
+const blockersOf = (task: TaskRow | undefined) => (task?.blockedBy ?? []).map((dependency) => dependency.blockedBy);
+
+/** What of a task depends on who looks at it (#787): goals are personal, and a task someone can't open doesn't show as a blocker either. */
+const seenBy = (view: View, task: TaskRow) => ({
+  goalId: task.goal?.userId === view.userId ? task.goalId : null,
+  blockedBy: blockersOf(task).flatMap((blocker) => (seesTask(view, blocker) ? [blocker.id] : [])),
+});
+
+function fieldsOf(kind: SyncKind, row: AnyRow, view: View): Fields {
+  const { knows } = view;
   // A project the phone just made has no members yet.
   if (kind === "project") return projectFields(row as ProjectRow, knows.assignees ? ((row as ProjectRow).members ?? []) : undefined);
   if (kind === "label") return labelFields(row as LabelRow);
-  if (kind === "task") return taskFields(row as TaskRow, (row as TaskRow).labels.map((label) => label.labelId), knows);
+  if (kind === "task") return taskFields({ ...(row as TaskRow), ...seenBy(view, row as TaskRow) }, (row as TaskRow).labels.map((label) => label.labelId), knows);
   if (kind === "note") return noteFields(row as NoteRow, knows);
   return eventFields(row as EventRow);
 }
 
 const deletedAtOf = (row: AnyRow) => ("deletedAt" in row ? row.deletedAt : null);
+
+/** The person's own tasks, and those of the projects they can open. A subtask syncs only with an app that knows them. */
+const seesTask = (view: View, task: SeenRow) =>
+  (!task.parentId || view.knows.subtasks) && (task.userId === view.userId || (task.projectId !== null && view.projects.has(task.projectId)));
 
 /** What the person sees on AI Multi: projects they can open, their own labels and their projects', and items of either. */
 function canSee(kind: SyncKind, row: AnyRow, view: View) {
@@ -198,9 +229,8 @@ function canSee(kind: SyncKind, row: AnyRow, view: View) {
     const label = row as LabelRow;
     return label.projectId ? view.projects.has(label.projectId) : label.userId === view.userId;
   }
-  // A subtask syncs only with an app that knows them.
-  if (kind === "task" && (row as TaskRow).parentId && !view.knows.subtasks) return false;
-  const item = row as TaskRow | NoteRow | EventRow;
+  if (kind === "task") return seesTask(view, row as TaskRow);
+  const item = row as NoteRow | EventRow;
   return item.userId === view.userId || (item.projectId !== null && view.projects.has(item.projectId));
 }
 
@@ -208,7 +238,7 @@ function canSee(kind: SyncKind, row: AnyRow, view: View) {
 function itemOf(kind: SyncKind, id: string, row: AnyRow | undefined, view: View, changedAt?: Date): SyncItem {
   if (!row || !canSee(kind, row, view)) return syncItem(kind, id, null, changedAt ?? row?.updatedAt ?? new Date(), null);
   const updatedAt = changedAt && changedAt > row.updatedAt ? changedAt : row.updatedAt;
-  return syncItem(kind, id, fieldsOf(kind, row, view.knows), updatedAt, deletedAtOf(row));
+  return syncItem(kind, id, fieldsOf(kind, row, view), updatedAt, deletedAtOf(row));
 }
 
 /** Runs `work` on every value, a few at a time, so one sync doesn't take all of the database's connections. */
@@ -221,6 +251,8 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 
 /** A change waiting for its result. `had` is the item at the version the phone changed. */
 type Pending = { index: number; change: SyncChange; had?: AnyRow };
+/** What a request makes of the tasks that block others, by the task they block, and what blocked each before, as far as it can matter. */
+type BlockerPlan = { changes: Map<string, BlockerChange>; edges: Map<string, string[]> };
 
 /** Saves one request's changes. Each change gets its own result; one AI Multi can't have doesn't stop the others. */
 class ChangeWriter {
@@ -231,8 +263,8 @@ class ChangeWriter {
   readonly live = { userIds: new Set<string>(), projectIds: new Set<string>() };
   /** The tasks that got someone new to do them, who hears of it. */
   readonly assigned: string[] = [];
-  /** The project each task this request moved is in now. Its subtasks went with it. */
-  private readonly moved = new Map<string, string | null>();
+  /** Where each task is that this request moved to another project or section. Its subtasks went with it. */
+  private readonly moved = new Map<string, { projectId: string | null; sectionId: string | null }>();
   /** The labels the person sees, kept up to date as this request changes them; loaded when needed. */
   private labels: Map<string, LabelRow> | null = null;
   /** Whether the app knows more than the first versions, which get the answers they always got. */
@@ -266,8 +298,8 @@ class ChangeWriter {
       if (!this.caller.scopes.includes("write")) return this.answer({ index, change }, "refused", { reason: READ_ONLY_MESSAGE });
       byKind.set(change.kind, [...(byKind.get(change.kind) ?? []), { index, change }]);
     });
-    // In this order, so a new task can be in a project and have labels that are new in the same request.
-    for (const kind of SYNC_KINDS) {
+    // In this order, so a new task can be in a project, have labels and come from a note that are new in the same request.
+    for (const kind of ["project", "label", "note", "task", "event"] as const satisfies readonly SyncKind[]) {
       const pending = byKind.get(kind);
       if (!pending) continue;
       if (kind === "project") await this.projects(pending);
@@ -300,11 +332,10 @@ class ChangeWriter {
 
   private savedAs(entry: Pending, row: AnyRow) {
     const { kind, id, fields: sent } = entry.change;
-    const { knows } = this.view;
-    const fields = fieldsOf(kind, row, knows);
+    const fields = fieldsOf(kind, row, this.view);
     const version = versionOf(fields, deletedAtOf(row));
     this.saved.set(`${kind}:${id}`, version);
-    const different = this.knowsMore ? changedWithIt(entry.had ? fieldsOf(kind, entry.had, knows) : null, sent, fields) : savedDifferently(sent, fields);
+    const different = this.knowsMore ? changedWithIt(entry.had ? fieldsOf(kind, entry.had, this.view) : null, sent, fields) : savedDifferently(sent, fields);
     this.answer(entry, "saved", { version, ...(Object.keys(different).length ? { fields: different } : {}) });
   }
 
@@ -610,19 +641,85 @@ class ChangeWriter {
   private async tasks(pending: readonly Pending[]) {
     const { knows } = this.view;
     const rows = await loadRows(this.db, "task", pending.map((entry) => entry.change.id), this.view);
+    const blockers = await this.planBlockers(pending, rows);
+    const open = pending.filter((entry) => !this.results[entry.index]);
     // The parent a change's task has, or is to go under.
     const parentOf = ({ change }: Pending) => {
       const row = rows.get(change.id);
       return row ? row.parentId : sentParent(change.fields);
     };
-    const subtasks = knows.subtasks ? pending.filter(parentOf) : [];
-    await this.saveTasks(knows.subtasks ? pending.filter((entry) => !parentOf(entry)) : pending, rows);
-    if (!subtasks.length) return;
-    // Subtasks follow, whatever the order the phone sent them in: a new one needs its parent, which can be new too, and
-    // the project its parent is in by now.
-    const parents = await loadRows(this.db, "task", subtasks.map((entry) => parentOf(entry)!), this.view);
-    const after = await loadRows(this.db, "task", subtasks.map((entry) => entry.change.id), this.view);
-    await this.saveTasks(subtasks.map((entry) => this.afterMove(entry, rows.get(entry.change.id), after.get(entry.change.id))), after, parents);
+    const subtasks = knows.subtasks ? open.filter(parentOf) : [];
+    const saved = await this.saveTasks(knows.subtasks ? open.filter((entry) => !parentOf(entry)) : open, rows, blockers);
+    if (subtasks.length) {
+      // Subtasks follow, whatever the order the phone sent them in: a new one needs its parent, which can be new too, and
+      // the project its parent is in by now.
+      const parents = await loadRows(this.db, "task", subtasks.map((entry) => parentOf(entry)!), this.view);
+      const after = await loadRows(this.db, "task", subtasks.map((entry) => entry.change.id), this.view);
+      const moved = subtasks.map((entry) => this.afterMove(entry, rows.get(entry.change.id), after.get(entry.change.id)));
+      saved.push(...(await this.saveTasks(moved, after, blockers, parents)));
+    }
+    await this.saveBlockers(saved, blockers);
+    await this.reread("task", saved);
+  }
+
+  /**
+   * What the changes make of the tasks that block each task (#787), for those made to the version it has, and refuses the
+   * ones that would have tasks wait for each other in a circle. A blocker is a task the person sees, which this request may
+   * make; one AI Multi doesn't have is left out, as a label is. Blockers they can't see stay: the phone doesn't know of them.
+   */
+  private async planBlockers(pending: readonly Pending[], rows: Map<string, TaskRow>): Promise<BlockerPlan> {
+    const changes = new Map<string, BlockerChange>();
+    const edges = new Map<string, string[]>();
+    const sent = (this.view.knows.taskDetails ? pending : []).flatMap((entry) => {
+      const { id, version, fields } = entry.change;
+      const row = rows.get(id);
+      const blockers = sentBlockers(fields);
+      // The ID of a task they can't see tells them nothing: saving the change answers that.
+      const isCurrent = row ? seesTask(this.view, row) && version === itemOf("task", id, row, this.view).version : version === null;
+      return blockers && isCurrent ? [{ entry, blockers, current: blockersOf(row) }] : [];
+    });
+    if (!sent.length) return { changes, edges };
+
+    const made = pending.flatMap(({ change }) => (change.version === null && !rows.has(change.id) ? [change.id] : []));
+    const named = await this.db.task.findMany({ where: { id: { in: sent.flatMap(({ blockers }) => blockers) } }, select: SEEN_SELECT });
+    const usable = new Set([...made, ...named.filter((task) => seesTask(this.view, task)).map((task) => task.id)]);
+    for (const { entry, blockers, current } of sent) {
+      const before = current.map((blocker) => blocker.id);
+      const hidden = current.filter((blocker) => !seesTask(this.view, blocker)).map((blocker) => blocker.id);
+      const after = [...hidden, ...blockers.filter((id) => usable.has(id))];
+      if (!sameSet(before, after)) changes.set(entry.change.id, { id: entry.change.id, before, after });
+    }
+
+    // What blocks the new blockers, and what blocks that, as far as it goes.
+    let next = [...changes.values()].flatMap(({ before, after }) => after.filter((id) => !before.includes(id)));
+    while (next.length) {
+      next.forEach((id) => edges.set(id, []));
+      const dependencies = await this.db.taskDependency.findMany({ where: { taskId: { in: [...new Set(next)] } }, select: { taskId: true, blockedById: true } });
+      dependencies.forEach(({ taskId, blockedById }) => edges.get(taskId)!.push(blockedById));
+      next = dependencies.map(({ blockedById }) => blockedById).filter((id) => !edges.has(id));
+    }
+    const circular = circularBlockers(edges, [...changes.values()]);
+    for (const { entry } of sent) {
+      if (!circular.has(entry.change.id)) continue;
+      this.answer(entry, "refused", { reason: IN_A_CIRCLE });
+      changes.delete(entry.change.id);
+    }
+    return { changes, edges };
+  }
+
+  /** Writes what blocks the tasks this request saved (#787), once it has saved them all: a blocker can be one of them. */
+  private async saveBlockers(saved: readonly Pending[], { changes, edges }: BlockerPlan) {
+    const written = saved.flatMap(({ change }) => changes.get(change.id) ?? []);
+    if (!written.length) return;
+    const removed = written.map(({ id, before, after }) => ({ taskId: id, blockedById: { in: before.filter((blocker) => !after.includes(blocker)) } }));
+    if (removed.some(({ blockedById }) => blockedById.in.length)) await this.db.taskDependency.deleteMany({ where: { OR: removed } });
+    // A change refused for another reason made no task, and took no blocker off that would have closed a circle.
+    const circular = circularBlockers(edges, written);
+    const added = written.flatMap(({ id, before, after }) => (circular.has(id) ? [] : after.filter((blocker) => !before.includes(blocker)).map((blockedById) => ({ taskId: id, blockedById }))));
+    if (!added.length) return;
+    const there = await this.db.task.findMany({ where: { id: { in: added.map(({ blockedById }) => blockedById) } }, select: { id: true } });
+    const ids = new Set(there.map(({ id }) => id));
+    await this.db.taskDependency.createMany({ data: added.filter(({ blockedById }) => ids.has(blockedById)), skipDuplicates: true });
   }
 
   /**
@@ -630,10 +727,10 @@ class ChangeWriter {
    * (`had`), so it goes on from the subtask as the move left it (`row`), unless someone else changed that as well.
    */
   private afterMove(entry: Pending, had: TaskRow | undefined, row: TaskRow | undefined): Pending {
-    const projectId = had?.parentId ? this.moved.get(had.parentId) : undefined;
-    if (!had || !row || projectId === undefined) return entry;
-    const version = (task: TaskRow) => versionOf(fieldsOf("task", task, this.view.knows), task.deletedAt);
-    const taken = { ...had, projectId, assigneeId: null, labels: [] };
+    const place = had?.parentId ? this.moved.get(had.parentId) : undefined;
+    if (!had || !row || !place) return entry;
+    const version = (task: TaskRow) => versionOf(fieldsOf("task", task, this.view), task.deletedAt);
+    const taken = { ...had, ...place, ...(place.projectId === had.projectId ? {} : { assigneeId: null, labels: [] }) };
     if (entry.change.version !== version(had) || version(row) !== version(taken)) return entry;
     return { ...entry, change: { ...entry.change, version: version(row) }, had };
   }
@@ -645,18 +742,40 @@ class ChangeWriter {
     return new Map(rows.map((row) => [row.id, row.projectId]));
   }
 
+  /** What the changes name that a task can have (#787): each section's project, the person's own goals, and the project of each note they see. */
+  private async namedDetails(pending: readonly Pending[]) {
+    const { userId, projects, knows } = this.view;
+    const ids = (field: string) => (knows.taskDetails ? pending.flatMap(({ change }) => sentId(change.fields, field) ?? []) : []);
+    const [sectionIds, goalIds, noteIds] = [ids("sectionId"), ids("goalId"), ids("noteId")];
+    const [sections, goals, notes] = await Promise.all([
+      sectionIds.length ? this.db.projectSection.findMany({ where: { id: { in: sectionIds } }, select: { id: true, projectId: true } }) : [],
+      goalIds.length ? this.db.weeklyGoal.findMany({ where: { id: { in: goalIds }, userId }, select: { id: true } }) : [],
+      noteIds.length ? this.db.note.findMany({ where: { id: { in: noteIds }, OR: [{ userId }, { projectId: { in: [...projects] } }] }, select: { id: true, projectId: true } }) : [],
+    ]);
+    return {
+      sections: new Map(sections.map((section) => [section.id, section.projectId])),
+      goals: new Set(goals.map((goal) => goal.id)),
+      notes: new Map(notes.map((note) => [note.id, note.projectId])),
+    };
+  }
+
   /** The number of the GitHub issue each of these tasks follows, for those that do (#488). */
   private async followedIssues(ids: readonly string[]) {
     const links = ids.length ? await this.db.taskLink.findMany({ where: { taskId: { in: [...ids] }, follows: true }, select: { taskId: true, number: true } }) : [];
     return new Map(links.map((link) => [link.taskId, link.number]));
   }
 
-  /** Saves new tasks and changes to others. The `parents` of new subtasks are there when those are among them. */
-  private async saveTasks(pending: readonly Pending[], rows: Map<string, TaskRow>, parents = new Map<string, TaskRow>()) {
+  /**
+   * Saves new tasks and changes to others, but for what blocks them, and returns those that still need an answer. The
+   * `parents` of new subtasks are there when those are among them.
+   */
+  private async saveTasks(pending: readonly Pending[], rows: Map<string, TaskRow>, blockers: BlockerPlan, parents = new Map<string, TaskRow>()) {
     const { userId, knows } = this.view;
     const { creates, updates } = await this.sort("task", pending, rows, true);
     const labels = await this.visibleLabels();
     const members = await this.namedMembers(pending);
+    const named = await this.namedDetails(pending);
+    const saved: Pending[] = [];
 
     const made: { entry: Pending; data: Prisma.TaskCreateManyInput; labelIds: string[] }[] = [];
     for (const entry of creates) {
@@ -669,8 +788,9 @@ class ChangeWriter {
         this.answer(entry, "refused", { reason: values.refused });
         continue;
       }
+      const note = taskNote(fields, values.projectId, named.notes, this.view.projects);
       // A subtask goes in its parent's project and section, as on the web.
-      if (parent) values.projectId = parent.projectId;
+      values.projectId = parent ? parent.projectId : note.projectId;
       const assignee = knows.assignees ? taskAssignee(fields, null, values.projectId, members) : { assigneeId: null };
       if (isRefusal(assignee)) {
         this.answer(entry, "refused", { reason: assignee.refused });
@@ -685,8 +805,10 @@ class ChangeWriter {
           id: entry.change.id,
           ...values,
           ...assignee,
+          ...taskDetailValues(knows.taskDetails ? fields : {}, null, values.projectId, named),
+          ...(parent ? { sectionId: parent.sectionId } : {}),
+          noteId: note.noteId,
           parentId,
-          sectionId: parent?.sectionId ?? null,
           userId,
           deletedAt: trashed,
           deletedById: trashed ? userId : null,
@@ -711,10 +833,10 @@ class ChangeWriter {
         if (data.assigneeId) this.assigned.push(data.id!);
       }
       for (const { entry } of made) if (!created.has(entry.change.id)) await this.lost(entry);
-      await this.reread("task", mine.map(({ entry }) => entry));
+      saved.push(...mine.map(({ entry }) => entry));
     }
 
-    type Plan = { entry: Pending; row: TaskRow; data: Prisma.TaskUncheckedUpdateManyInput; labelIds: string[]; labelsChanged: boolean; moved: boolean };
+    type Plan = { entry: Pending; row: TaskRow; data: Prisma.TaskUncheckedUpdateManyInput; labelIds: string[]; labelsChanged: boolean; moved: boolean; sectionId: string | null };
     const plans: Plan[] = [];
     const issues = await this.followedIssues(updates.map(({ row }) => row.id));
     for (const { entry, row } of updates) {
@@ -748,6 +870,18 @@ class ChangeWriter {
         continue;
       }
       const reassigned = assignee.assigneeId !== row.assigneeId;
+      const details = taskDetailValues(
+        // As its project, a subtask's section is its parent's.
+        knows.taskDetails ? (row.parentId ? { ...fields, sectionId: row.sectionId } : fields) : {},
+        { ...row, isOwnGoal: row.goal?.userId === userId },
+        values.projectId,
+        named,
+      );
+      const changedDetails = {
+        ...(details.recurrence !== row.recurrence ? { recurrence: details.recurrence } : {}),
+        ...(details.sectionId !== row.sectionId ? { sectionId: details.sectionId } : {}),
+        ...(details.goalId !== row.goalId ? { goalId: details.goalId } : {}),
+      };
       const currentLabels = row.labels.map((label) => label.labelId);
       const labelIds = taskLabelIds(Object.hasOwn(fields, "labelIds") ? fields.labelIds : undefined, currentLabels, this.labelIdsFor(labels, values.projectId, row.userId));
       const trashed = deletedAt ? (row.deletedAt ?? trashedAt(deletedAt, this.now)) : null;
@@ -768,6 +902,8 @@ class ChangeWriter {
         !moved &&
         !reassigned &&
         !labelsChanged &&
+        !Object.keys(changedDetails).length &&
+        !blockers.changes.has(row.id) &&
         sameTime(trashed, row.deletedAt);
       if (same) {
         this.savedAs(entry, row);
@@ -779,31 +915,36 @@ class ChangeWriter {
         labelIds,
         labelsChanged,
         moved,
+        sectionId: details.sectionId,
         data: {
           ...values,
           deletedAt: trashed,
           deletedById: trashed ? (row.deletedAt ? row.deletedById : userId) : null,
           ...(reassigned ? assignee : {}),
-          ...(moved ? { sectionId: null } : {}),
+          ...changedDetails,
         },
       });
     }
-    if (!plans.length) return;
+    if (!plans.length) return saved;
 
     // The task's history (#279) compares it before and after, as edits in the app do.
     const before = await loadHistoryStates(plans.map(({ row }) => row.id), this.db);
     const written: Plan[] = [];
     await inChunks(plans, async (plan) => {
-      const { row, data, labelIds } = plan;
+      const { row, data, labelIds, sectionId } = plan;
       const updated = await this.db.task.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data });
       if (!updated.count) return this.lost(plan.entry);
       if (plan.moved) {
         // Its subtasks go with it, without what belonged to the old project.
         const projectId = data.projectId as string | null;
-        this.moved.set(row.id, projectId);
-        await this.db.task.updateMany({ where: { parentId: row.id }, data: { projectId, assigneeId: null, sectionId: null } });
+        this.moved.set(row.id, { projectId, sectionId });
+        await this.db.task.updateMany({ where: { parentId: row.id }, data: { projectId, assigneeId: null, sectionId } });
         const subtasks = await this.db.task.findMany({ where: { parentId: row.id }, select: { id: true } });
         if (subtasks.length) await dropLabelsOutsideScope(subtasks.map((subtask) => subtask.id), labelScopeFor({ projectId, userId: row.userId }), this.db);
+      } else if (sectionId !== row.sectionId) {
+        // And into its section, as on the web.
+        this.moved.set(row.id, { projectId: row.projectId, sectionId });
+        await this.db.task.updateMany({ where: { parentId: row.id }, data: { sectionId } });
       }
       if (plan.labelsChanged) {
         await this.db.taskLabel.deleteMany({ where: { taskId: row.id, labelId: { notIn: labelIds } } });
@@ -815,7 +956,7 @@ class ChangeWriter {
     });
     const writtenIds = new Set(written.map(({ row }) => row.id));
     await recordTaskChanges(new Map([...before].filter(([id]) => writtenIds.has(id))), this.caller.actor, this.db);
-    await this.reread("task", written.map(({ entry }) => entry));
+    return [...saved, ...written.map(({ entry }) => entry)];
   }
 
   // ---- Notes
@@ -932,13 +1073,15 @@ type Page = { items: SyncItem[]; last: StreamKey | null; more: boolean };
 const inTurn = (a: SyncItem, b: SyncItem) =>
   SYNC_KINDS.indexOf(a.kind) - SYNC_KINDS.indexOf(b.kind) || Number(Boolean(a.fields?.parentId)) - Number(Boolean(b.fields?.parentId));
 
-/** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742, #748) too, if it does. */
+/** The records an app reads, by their kind, and the kind of the item each is about: those only newer versions know (#742, #748, #787) too, if it does. */
 function recordKinds(knows: Knows): Map<string, SyncKind> {
   const kinds = new Map<string, SyncKind>(SYNC_KINDS.map((kind) => [kind, kind]));
   if (knows.subtasks) kinds.set("subtask", "task");
   if (knows.assignees) kinds.set("assignee", "task").set("members", "project");
   if (knows.attachments) kinds.set("task_files", "task").set("note_files", "note");
   if (knows.attachments && knows.subtasks) kinds.set("subtask_files", "task");
+  if (knows.taskDetails) kinds.set("task_details", "task");
+  if (knows.taskDetails && knows.subtasks) kinds.set("subtask_details", "task");
   return kinds;
 }
 

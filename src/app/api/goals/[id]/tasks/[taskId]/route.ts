@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { editableTaskWhere } from "@/lib/goals";
 import { openToApp } from "@/lib/mobile/website-api";
 import { prisma } from "@/lib/prisma";
+import { notifyLive } from "@/lib/realtime-server";
 
 type RouteContext = { params: Promise<{ id: string; taskId: string }> };
 
@@ -18,6 +19,8 @@ export const DELETE = openToApp("goals/[id]/tasks/[taskId]", async (_req: Reques
 
     const unlinked = await prisma.task.updateMany({ where: { id: taskId, goalId: goal.id, ...editableTaskWhere(user.id) }, data: { goalId: null } });
     if (unlinked.count === 0) return NextResponse.json({ error: "Task not found" }, { status: 404 });
+    // Goals are personal, so only the person's phones show it (#787).
+    notifyLive({ userIds: [user.id] });
     return NextResponse.json({ message: "Task unlinked" });
   } catch (error) {
     console.error("DELETE /api/goals/[id]/tasks/[taskId] error:", error);

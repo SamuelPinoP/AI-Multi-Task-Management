@@ -21,6 +21,8 @@ type Body = { account?: string | null; cursor?: string | null; changes?: Change[
 
 /** What a version of the app that knows subtasks and assignees (#742) says in every sync. The others say nothing. */
 const KNOWS = ["subtasks", "assignees"];
+/** And one that knows the rest of a task (#787). */
+const KNOWS_DETAILS = [...KNOWS, "taskDetails"];
 
 async function json<T = { id: string }>(response: APIResponse): Promise<T> {
   expect(response.ok(), `${response.url()}: ${await response.text()}`).toBe(true);
@@ -68,6 +70,42 @@ const change = (kind: string, id: string, version: string | null, fields: Fields
 async function deleteForGood(web: APIRequestContext, ...paths: string[]) {
   for (const path of paths) await json(await web.delete(`/api/${path}`));
   await json(await web.delete("/api/trash"));
+}
+
+/** Dates a person's tasks, and the records of them, an hour back. A cursor reads the last half minute again, so a task that comes after this comes because something about it changed. */
+async function anHourAgo(userId: string) {
+  await queryDatabase(`UPDATE "Task" SET "updatedAt" = "updatedAt" - interval '1 hour' WHERE "userId" = $1`, [userId]);
+  await queryDatabase(`UPDATE "SyncRecord" SET at = at - interval '1 hour' WHERE "userId" = $1`, [userId]);
+}
+
+/** What the database has of a task, with what blocks it. */
+async function storedTask(id: string) {
+  const { rows } = await queryDatabase<Fields>(
+    `SELECT title, status::text, recurrence::text, number, "projectId", "sectionId", "goalId", "noteId", to_char("completedAt", 'YYYY-MM-DD HH24:MI') AS "completedAt",
+            ARRAY(SELECT "blockedById" FROM "TaskDependency" WHERE "taskId" = t.id ORDER BY 1) AS "blockedBy"
+       FROM "Task" t WHERE id = $1`,
+    [id],
+  );
+  return rows[0];
+}
+
+/** SQL that makes changes the way any code could, and the records the sync triggers write for them. {name} in it is a row's ID of the test's own; records read back as "kind item person project". */
+function syncRecords() {
+  const prefix = `e2e-sync-${randomUUID().slice(0, 8)}-`;
+  const sql = (text: string) => queryDatabase(text.replace(/\{(\w+)\}/g, (_, name: string) => `'${prefix}${name}'`));
+  const records = async () => {
+    const { rows } = await queryDatabase<{ kind: string; itemId: string; userId: string | null; projectId: string | null; seconds: number }>(
+      `DELETE FROM "SyncRecord" WHERE "itemId" LIKE $1 RETURNING kind, "itemId", "userId", "projectId", abs(extract(epoch FROM at - ${UTC_NOW}))::float AS seconds`,
+      [`${prefix}%`],
+    );
+    for (const row of rows) expect(row.seconds, "dated now, in UTC").toBeLessThan(60);
+    return rows.map((row) => [row.kind, row.itemId, row.userId, row.projectId].map((value) => value?.replace(prefix, "") ?? "-").join(" ")).sort();
+  };
+  const step = async (text: string, expected: string[]) => {
+    await sql(text);
+    expect(await records(), text).toEqual([...expected].sort());
+  };
+  return { prefix, sql, records, step };
 }
 
 /** How many of the person's browsers hear of changes at once (#496), from the live-updates Worker's stand-in (./realtime-stub.ts). */
@@ -503,6 +541,205 @@ test("a phone makes, assigns and moves tasks and subtasks by the web's rules, an
   await helperPage.context().close();
 });
 
+test("an app that knows the rest of a task gets it, and hears when what it names changes or goes for good; one that doesn't gets what it always got (#787)", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Phone painter");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Kitchen") } }));
+  const section = await json(await web.post(`/api/projects/${project.id}/sections`, { data: { name: "Walls" } }));
+  const goal = await json(await web.post("/api/goals", { data: { title: "A new kitchen", targetWeek: "2027-W02" } }));
+  const note = await json(await web.post("/api/notes", { data: { title: "Paint", content: "Blue, two cans", projectId: project.id } }));
+  const newTask = async (data: Fields) => json<{ id: string; number: number }>(await web.post("/api/tasks", { data }));
+  const paint = await newTask({ title: "Paint the walls", projectId: project.id, sectionId: section.id, recurrence: "WEEKLY", noteId: note.id });
+  const [sand, buy] = [await newTask({ title: "Sand the walls", projectId: project.id }), await newTask({ title: "Buy paint" })];
+  for (const blocker of [sand, buy]) await json(await web.post(`/api/tasks/${paint.id}/dependencies`, { data: { blockedById: blocker.id } }));
+  const link = async () => json(await web.post(`/api/goals/${goal.id}/tasks`, { data: { taskId: paint.id } }));
+  await link();
+
+  const key = `task:${paint.id}`;
+  const older = await connectPhone(page, request);
+  const olderFirst = await readAll(older, null, KNOWS);
+  expect(Object.keys(olderFirst.items.get(key)!.fields!)).toEqual(["title", "description", "status", "completedAt", "priority", "dueDate", "projectId", "labelIds", "createdAt", "parentId", "assigneeId"]);
+
+  const phone = await connectPhone(page, request);
+  const first = await readAll(phone, null, KNOWS_DETAILS);
+  expect(first.items.get(key)?.fields).toEqual({
+    ...olderFirst.items.get(key)!.fields,
+    number: paint.number,
+    recurrence: "WEEKLY",
+    sectionId: section.id,
+    blockedBy: [sand.id, buy.id].sort(),
+    goalId: goal.id,
+    noteId: note.id,
+  });
+  expect(first.items.get(`task:${buy.id}`)?.fields).toMatchObject({ number: buy.number, recurrence: "NONE", sectionId: null, blockedBy: [], goalId: null, noteId: null });
+  // A phone whose app was updated reads everything once more, its tasks with the rest of them, and then only what changed.
+  expect((await post(older, { cursor: olderFirst.cursor, knows: KNOWS_DETAILS })).status()).toBe(410);
+
+  let { cursor } = first;
+  /** The task as it comes to the phone after a change on AI Multi, or null when it doesn't come. */
+  const after = async (change: () => Promise<unknown>) => {
+    await anHourAgo(phone.userId);
+    await change();
+    const read = await readAll(phone, cursor, KNOWS_DETAILS);
+    cursor = read.cursor;
+    return read.items.get(key)?.fields ?? null;
+  };
+  expect(await after(async () => undefined), "nothing changed, so it doesn't come again").toBeNull();
+  expect(await after(async () => json(await web.delete(`/api/tasks/${paint.id}/dependencies/${sand.id}`)))).toMatchObject({ blockedBy: [buy.id] });
+  expect(await after(async () => json(await web.post(`/api/tasks/${paint.id}/dependencies`, { data: { blockedById: sand.id } })))).toMatchObject({ blockedBy: [sand.id, buy.id].sort() });
+  expect(await after(async () => json(await web.delete(`/api/goals/${goal.id}/tasks/${paint.id}`)))).toMatchObject({ goalId: null });
+  expect(await after(link)).toMatchObject({ goalId: goal.id });
+  // What the task names is deleted, which doesn't show in its updatedAt.
+  expect(await after(async () => json(await web.delete(`/api/goals/${goal.id}`)))).toMatchObject({ goalId: null, sectionId: section.id });
+  expect(await after(async () => json(await web.delete(`/api/projects/${project.id}/sections/${section.id}`)))).toMatchObject({ sectionId: null, noteId: note.id });
+  expect(await after(() => deleteForGood(web, `notes/${note.id}`))).toMatchObject({ noteId: null, blockedBy: [sand.id, buy.id].sort() });
+  expect(await after(() => deleteForGood(web, `tasks/${buy.id}`))).toMatchObject({ blockedBy: [sand.id], recurrence: "WEEKLY", number: paint.number });
+
+  // None of that is anything the older app knows, so its copy is as good as it was.
+  const olderSecond = await readAll(older, olderFirst.cursor, KNOWS);
+  expect(olderSecond.items.get(key)?.version ?? olderFirst.items.get(key)!.version).toBe(olderFirst.items.get(key)!.version);
+});
+
+test("a phone changes a task's repeat, section, goal and what blocks it by the web's rules, and tasks never wait for each other in a circle (#787)", async ({ browser, page, request }) => {
+  test.setTimeout(120_000);
+  await signUpAndLogIn(page, "Phone builder");
+  const web = page.request;
+  const newProject = async (name: string) => (await json(await web.post("/api/projects", { data: { name: uniqueName(name) } }))).id;
+  const newSection = async (projectId: string, name: string) => (await json(await web.post(`/api/projects/${projectId}/sections`, { data: { name } }))).id;
+  const newTask = async (data: Fields) => (await json(await web.post("/api/tasks", { data }))).id;
+  const newGoal = async (theirs: APIRequestContext, title: string) => (await json(await theirs.post("/api/goals", { data: { title, targetWeek: "2027-W02" } }))).id;
+  const [house, garden] = [await newProject("House"), await newProject("Garden")];
+  const [inside, outside, beds] = [await newSection(house, "Inside"), await newSection(house, "Outside"), await newSection(garden, "Beds")];
+  const helperPage = await addEditor(browser, page, house, "Phone neighbor");
+  const [goal, theirGoal] = [await newGoal(web, "Finish the house"), await newGoal(helperPage.request, "Help next door")];
+  const [plan, dig, order] = [await newTask({ title: "Draw the plan", projectId: house }), await newTask({ title: "Dig", projectId: house }), await newTask({ title: "Order stones" })];
+  const measure = await newTask({ title: "Measure", parentId: dig });
+  const secret = (await json(await helperPage.request.post("/api/tasks", { data: { title: "The neighbor's own task" } }))).id;
+
+  const phone = await connectPhone(page, request);
+  const first = await readAll(phone, null, KNOWS_DETAILS);
+  let { cursor } = first;
+  const versions = new Map([...first.items.values()].map((item) => [item.id, item.version]));
+  /** Sends changes to tasks, each to the version the phone has, and keeps what the answer says. */
+  const send = async (...changes: [id: string, fields: Fields][]) => {
+    const answer = await sync(phone, { knows: KNOWS_DETAILS, cursor, changes: changes.map(([id, fields]) => change("task", id, versions.get(id) ?? null, fields)) });
+    for (const item of answer.items) versions.set(item.id, item.version);
+    for (const result of answer.results) if (result.version) versions.set(result.id, result.version);
+    cursor = answer.cursor;
+    return answer.results.map(({ status, fields, reason }) => (reason ? [status, reason] : fields ? [status, fields] : [status]));
+  };
+  const circle = ["refused", "These tasks would end up waiting on each other."];
+
+  // All at once, while the task's page is open: it shows there without a reload.
+  await page.goto(`/tasks/${dig}`);
+  await expect(page.getByRole("button", { name: "Repeats: Does not repeat" })).toBeVisible();
+  await expect.poll(() => openSockets(phone.userId)).toBe(1);
+  expect(await send([dig, { recurrence: "MONTHLY", sectionId: outside, goalId: goal, blockedBy: [plan, order] }])).toEqual([["saved"]]);
+  expect(await storedTask(dig)).toMatchObject({ recurrence: "MONTHLY", projectId: house, sectionId: outside, goalId: goal, blockedBy: [plan, order].sort() });
+  await expect(page.getByRole("button", { name: "Repeats: Monthly" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Section: Outside" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Order stones/ })).toBeVisible();
+  expect(await storedTask(measure), "a subtask is in its parent's section").toMatchObject({ sectionId: outside });
+
+  // What the web doesn't take stays as it was, and the answer says how that is.
+  expect(await send([dig, { recurrence: "YEARLY", sectionId: beds, goalId: theirGoal, blockedBy: [plan, order, secret, randomUUID()], number: 1 }])).toEqual([
+    ["saved", { recurrence: "MONTHLY", sectionId: outside, goalId: goal, blockedBy: [plan, order].sort(), number: (await storedTask(dig)).number }],
+  ]);
+
+  // Tasks in a circle would wait for each other for good. Nothing of such a change is saved, and the others are.
+  expect(await send([plan, { title: "Draw it again", blockedBy: [dig] }], [order, { title: "Order more stones" }])).toEqual([circle, ["saved"]]);
+  expect(await storedTask(plan)).toMatchObject({ title: "Draw the plan", blockedBy: [] });
+  expect(await send([dig, { blockedBy: [dig] }])).toEqual([circle]);
+  const [tiles, grout] = [randomUUID(), randomUUID()];
+  expect(await send([tiles, { title: "Lay tiles", blockedBy: [grout] }], [grout, { title: "Mix grout", blockedBy: [tiles] }]), "two that are new to each other").toEqual([["saved", expect.anything()], circle]);
+  expect(await storedTask(tiles), "the other one was never made").toMatchObject({ blockedBy: [] });
+  // Who waits for whom can turn round in one request.
+  expect(await send([plan, { blockedBy: [dig] }], [dig, { blockedBy: [order] }])).toEqual([["saved"], ["saved"]]);
+  expect([(await storedTask(plan)).blockedBy, (await storedTask(dig)).blockedBy]).toEqual([[dig], [order]]);
+
+  // To another project, straight into a section there, with its subtask, which the phone changed as well.
+  expect(await send([measure, { title: "Measure twice", recurrence: "DAILY", sectionId: inside }], [dig, { projectId: garden, sectionId: beds }])).toEqual([["saved", { projectId: garden, sectionId: beds }], ["saved"]]);
+  expect(await storedTask(measure)).toMatchObject({ title: "Measure twice", recurrence: "DAILY", projectId: garden, sectionId: beds });
+  expect(await send([dig, { projectId: house }]), "and back, into none").toEqual([["saved", { sectionId: null }]]);
+  expect([await storedTask(dig), await storedTask(measure)]).toMatchObject([{ projectId: house, sectionId: null }, { projectId: house, sectionId: null }]);
+  expect(await send([dig, { recurrence: "NONE", goalId: null, blockedBy: [] }])).toEqual([["saved"]]);
+  expect(await storedTask(dig)).toMatchObject({ recurrence: "NONE", goalId: null, blockedBy: [] });
+
+  // What someone else has on a shared task and this person can't see: it doesn't show on their phone, and stays.
+  await json(await web.post(`/api/tasks/${dig}/dependencies`, { data: { blockedById: order } }));
+  await json(await web.post(`/api/goals/${goal}/tasks`, { data: { taskId: dig } }));
+  const helperPhone = await connectPhone(helperPage, request);
+  const theirs = await readAll(helperPhone, null, KNOWS_DETAILS);
+  expect(theirs.items.get(`task:${dig}`)?.fields).toMatchObject({ blockedBy: [], goalId: null });
+  expect(theirs.items.has(`task:${order}`)).toBe(false);
+  const fromHelper = await sync(helperPhone, { knows: KNOWS_DETAILS, cursor: theirs.cursor, changes: [change("task", dig, theirs.items.get(`task:${dig}`)!.version, { blockedBy: [tiles, secret], goalId: null, recurrence: "WEEKLY" })] });
+  expect(fromHelper.results[0]).toMatchObject({ status: "saved", fields: { blockedBy: [secret] } });
+  expect(await storedTask(dig)).toMatchObject({ recurrence: "WEEKLY", goalId: goal, blockedBy: [order, secret].sort() });
+  await helperPage.context().close();
+});
+
+test("a task a phone made offline gets its number with its first sync, and can wait for a task and come from a note that are as new (#787)", async ({ page, request }) => {
+  await signUpAndLogIn(page, "Phone hiker");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Hike") } }));
+  const phone = await connectPhone(page, request);
+  const ids = { note: randomUUID(), hut: randomUUID(), pack: randomUUID() };
+  const changes = [
+    change("task", ids.hut, null, { title: "Book the hut", status: "TODO", projectId: null, recurrence: "NONE", sectionId: null, blockedBy: [ids.pack], goalId: null, noteId: ids.note }),
+    change("task", ids.pack, null, { title: "Pick a date", status: "TODO", projectId: null, recurrence: "WEEKLY", sectionId: null, blockedBy: [], goalId: null, noteId: null }),
+    change("note", ids.note, null, { title: "Hike", content: "- [ ] Book the hut", projectId: project.id }),
+  ];
+  const made = await sync(phone, { knows: KNOWS_DETAILS, changes });
+  expect(made.results.map((result) => result.status)).toEqual(["saved", "saved", "saved"]);
+  const [hut, pack] = [await storedTask(ids.hut), await storedTask(ids.pack)];
+  expect(hut).toMatchObject({ number: expect.any(Number), noteId: ids.note, blockedBy: [ids.pack] });
+  expect(pack.number).not.toBe(hut.number);
+  expect(made.results[0].fields).toMatchObject({ number: hut.number });
+  expect(made.results[1].fields).toMatchObject({ number: pack.number });
+  expect(made.results[0].fields).not.toHaveProperty("blockedBy");
+
+  // Sent again, as after an answer that never arrived: the same two, with the numbers they have.
+  const again = await sync(phone, { knows: KNOWS_DETAILS, cursor: made.cursor, changes });
+  expect(again.results.map(({ status, item }) => [status, item?.fields?.number])).toEqual([["conflict", hut.number], ["conflict", pack.number], ["conflict", undefined]]);
+  const { rows } = await queryDatabase<{ n: string }>(`SELECT count(*)::text AS n FROM "Task" WHERE "userId" = $1`, [phone.userId]);
+  expect(rows[0].n).toBe("2");
+});
+
+test("two phones that change one task both keep their change, and a repeating task finished offline is done once (#787)", async ({ page, request }) => {
+  await signUpAndLogIn(page, "Phone watering");
+  const web = page.request;
+  const project = await json(await web.post("/api/projects", { data: { name: uniqueName("Balcony") } }));
+  const section = await json(await web.post(`/api/projects/${project.id}/sections`, { data: { name: "Plants" } }));
+  const task = await json(await web.post("/api/tasks", { data: { title: "Water the plants", projectId: project.id, recurrence: "DAILY" } }));
+  const [phone, tablet] = [await connectPhone(page, request), await connectPhone(page, request)];
+  const [onPhone, onTablet] = [await readAll(phone, null, KNOWS_DETAILS), await readAll(tablet, null, KNOWS_DETAILS)];
+  const key = `task:${task.id}`;
+
+  const moved = await sync(tablet, { knows: KNOWS_DETAILS, cursor: onTablet.cursor, changes: [change("task", task.id, onTablet.items.get(key)!.version, { sectionId: section.id })] });
+  expect(moved.results[0]).toEqual({ kind: "task", id: task.id, status: "saved", version: expect.any(String) });
+  // The phone hasn't heard of that. It gets the task as it is now, and sends its own change again on top.
+  const late = await sync(phone, { knows: KNOWS_DETAILS, cursor: onPhone.cursor, changes: [change("task", task.id, onPhone.items.get(key)!.version, { recurrence: "WEEKLY" })] });
+  expect(late.results[0]).toMatchObject({ status: "conflict", item: { version: moved.results[0].version, fields: { sectionId: section.id, recurrence: "DAILY" } } });
+  const both = await sync(phone, { knows: KNOWS_DETAILS, cursor: late.cursor, changes: [change("task", task.id, late.results[0].item!.version, { recurrence: "WEEKLY" })] });
+  expect(both.results[0]).toMatchObject({ status: "saved" });
+  expect(await storedTask(task.id)).toMatchObject({ sectionId: section.id, recurrence: "WEEKLY", status: "TODO" });
+
+  // Finished without a connection two days before it's sent, and sent again after an answer that never arrived.
+  const finished = change("task", task.id, both.results[0].version!, { status: "DONE", completedAt: "2026-12-30T08:15:00.000Z" });
+  const done = await sync(phone, { knows: KNOWS_DETAILS, cursor: both.cursor, changes: [finished] });
+  expect(done.results[0]).toEqual({ kind: "task", id: task.id, status: "saved", version: expect.any(String) });
+  const again = await sync(phone, { knows: KNOWS_DETAILS, cursor: done.cursor, changes: [finished] });
+  expect(again.results[0]).toMatchObject({ status: "conflict", item: { version: done.results[0].version, fields: { status: "DONE", completedAt: "2026-12-30T08:15:00.000Z", recurrence: "WEEKLY" } } });
+  // As on the web: it's done, keeps its repeat, and is still the only one.
+  expect(await storedTask(task.id)).toMatchObject({ status: "DONE", completedAt: "2026-12-30 08:15", recurrence: "WEEKLY" });
+  const { rows } = await queryDatabase<{ tasks: string; finished: string }>(
+    `SELECT (SELECT count(*)::text FROM "Task" WHERE "projectId" = $1) AS tasks, (SELECT count(*)::text FROM "TaskEvent" WHERE "taskId" = $2 AND kind = 'STATUS') AS finished`,
+    [project.id, task.id],
+  );
+  expect(rows[0]).toEqual({ tasks: "1", finished: "1" });
+});
+
 test("a task that follows a GitHub issue keeps what it has from there, and a phone that changes it hears why (#488)", async ({ page, context, request }) => {
   const { projectId, github } = await connectedProject(page, context, "Phone follower");
   await json(await page.request.patch(`/api/projects/${projectId}/github`, { data: { syncIssues: true } }));
@@ -669,22 +906,9 @@ test("without a token for the app's API, sync answers 401; a request it can't re
 
 test("the database records what a row's updatedAt can't show, whatever code makes the change, and nothing for a deleted account's own items", async () => {
   // The triggers of prisma/migrations/20261220120000_add_sync_records and 20261222140000_sync_subtasks_and_assignees,
-  // driven with SQL: a broken one would fail the app's own writes. {name} is a row's ID; records read back as "kind item
-  // person project". Only an app that knows them reads those of a subtask, an assignee or a project's members (#742).
-  const prefix = `e2e-sync-${randomUUID().slice(0, 8)}-`;
-  const sql = (text: string) => queryDatabase(text.replace(/\{(\w+)\}/g, (_, name: string) => `'${prefix}${name}'`));
-  const records = async () => {
-    const { rows } = await queryDatabase<{ kind: string; itemId: string; userId: string | null; projectId: string | null; seconds: number }>(
-      `DELETE FROM "SyncRecord" WHERE "itemId" LIKE $1 RETURNING kind, "itemId", "userId", "projectId", abs(extract(epoch FROM at - ${UTC_NOW}))::float AS seconds`,
-      [`${prefix}%`],
-    );
-    for (const row of rows) expect(row.seconds, "dated now, in UTC").toBeLessThan(60);
-    return rows.map((row) => [row.kind, row.itemId, row.userId, row.projectId].map((value) => value?.replace(prefix, "") ?? "-").join(" ")).sort();
-  };
-  const step = async (text: string, expected: string[]) => {
-    await sql(text);
-    expect(await records(), text).toEqual([...expected].sort());
-  };
+  // driven with SQL: a broken one would fail the app's own writes. Only an app that knows them reads those of a subtask,
+  // an assignee or a project's members (#742).
+  const { prefix, sql, records, step } = syncRecords();
 
   await step(
     `INSERT INTO "User" (id, email, "updatedAt") SELECT '${prefix}' || n, '${prefix}' || n || '@example.test', ${UTC_NOW} FROM unnest(ARRAY['a', 'b', 'c', 'd']) AS n;
@@ -738,5 +962,49 @@ test("the database records what a row's updatedAt can't show, whatever code make
   await step(`UPDATE "ProjectMember" SET "userId" = {b} WHERE id = {m3}`, ["access Q b -"]);
   await step(`DELETE FROM "User" WHERE id = {b}`, []);
   await sql(`DELETE FROM "User" WHERE id IN ({a}, {d})`);
+  await records();
+});
+
+test("the database records what blocks a task, and a section, goal or note of it that goes for good, for apps that know the rest of a task (#787)", async () => {
+  // The triggers of prisma/migrations/20270101200000_sync_task_details, driven the same way.
+  const { prefix, sql, records, step } = syncRecords();
+  await step(
+    `INSERT INTO "User" (id, email, "updatedAt") SELECT '${prefix}' || n, '${prefix}' || n || '@example.test', ${UTC_NOW} FROM unnest(ARRAY['a', 'b']) AS n;
+     INSERT INTO "Project" (id, name, "userId", "updatedAt") VALUES ({P}, 'P', {a}, ${UTC_NOW});
+     INSERT INTO "ProjectSection" (id, name, color, position, "projectId", "updatedAt") VALUES ({S}, 'S', 'rose', 0, {P}, ${UTC_NOW});
+     INSERT INTO "WeeklyGoal" (id, title, "targetWeek", "userId", "updatedAt") VALUES ({G}, 'G', '2027-W01', {a}, ${UTC_NOW});
+     INSERT INTO "Note" (id, title, "userId", "updatedAt") VALUES ({N}, 'N', {a}, ${UTC_NOW});
+     INSERT INTO "Task" (id, title, "userId", "projectId", "parentId", "sectionId", "goalId", "noteId", "updatedAt") VALUES ({t1}, 't1', {a}, {P}, NULL, {S}, {G}, {N}, ${UTC_NOW}),
+       ({s1}, 's1', {a}, {P}, {t1}, {S}, NULL, NULL, ${UTC_NOW}), ({t2}, 't2', {b}, {P}, NULL, NULL, NULL, NULL, ${UTC_NOW}), ({t3}, 't3', {a}, NULL, NULL, NULL, NULL, NULL, ${UTC_NOW}),
+       ({t4}, 't4', {b}, NULL, NULL, NULL, NULL, NULL, ${UTC_NOW});`,
+    [],
+  );
+  const waits = (...pairs: [string, string][]) => `INSERT INTO "TaskDependency" (id, "taskId", "blockedById") VALUES ${pairs.map(([task, blocker]) => `({${task}-${blocker}}, {${task}}, {${blocker}})`).join(", ").replaceAll("-", "_")}`;
+  await step(waits(["t1", "t2"], ["t1", "t3"], ["s1", "t2"], ["t4", "t1"]), ["subtask_details s1 a P", "task_details t1 a P", "task_details t4 b -"]);
+  await step(`DELETE FROM "TaskDependency" WHERE id = {t1_t3}`, ["task_details t1 a P"]);
+  await step(waits(["t1", "t3"]), ["task_details t1 a P"]);
+
+  // Who can see a blocker changes with its project.
+  await step(`UPDATE "Task" SET title = 't2 again', "updatedAt" = ${UTC_NOW} WHERE id = {t2}`, []);
+  await step(`UPDATE "Task" SET "projectId" = NULL, "updatedAt" = ${UTC_NOW} WHERE id = {t2}`, ["subtask_details s1 a P", "task t2 b P", "task_details t1 a P"]);
+  await step(`UPDATE "Task" SET "projectId" = {P}, "updatedAt" = ${UTC_NOW} WHERE id = {t2}`, ["subtask_details s1 a P", "task_details t1 a P"]);
+
+  // Taken off by the app, a section or a goal shows in the task's updatedAt. Deleted for good, it doesn't.
+  await step(`UPDATE "Task" SET "sectionId" = NULL, "goalId" = NULL, "updatedAt" = "updatedAt" + interval '1 second' WHERE id = {t1}`, []);
+  await step(`UPDATE "Task" SET "sectionId" = {S}, "goalId" = {G}, "updatedAt" = "updatedAt" + interval '1 second' WHERE id = {t1}`, []);
+  await step(`DELETE FROM "ProjectSection" WHERE id = {S}`, ["subtask_details s1 a P", "task_details t1 a P"]);
+  await step(`DELETE FROM "WeeklyGoal" WHERE id = {G}`, ["task_details t1 a P"]);
+  await step(`DELETE FROM "Note" WHERE id = {N}`, ["note N a -", "task_details t1 a P"]);
+
+  // A blocker deleted for good is off the tasks that waited for it. A task deleted itself has the one record it always had.
+  await step(`DELETE FROM "Task" WHERE id = {t3}`, ["task t3 a -", "task_details t1 a P"]);
+  await step(`DELETE FROM "Task" WHERE id = {t1}`, ["subtask s1 a P", "task t1 a P", "task_details t4 b -"]);
+
+  // Nobody can read what goes with a deleted account. What waited for its tasks is someone else's.
+  await step(`INSERT INTO "Task" (id, title, "userId", "updatedAt") VALUES ({t5}, 't5', {a}, ${UTC_NOW}), ({t6}, 't6', {a}, ${UTC_NOW})`, []);
+  await step(waits(["t5", "t6"], ["t4", "t6"]), ["task_details t4 b -", "task_details t5 a -"]);
+  await sql(`DELETE FROM "User" WHERE id = {a}`);
+  expect((await records()).filter((record) => record.includes("_details"))).toEqual(["task_details t4 b -"]);
+  await sql(`DELETE FROM "User" WHERE id = {b}`);
   await records();
 });
