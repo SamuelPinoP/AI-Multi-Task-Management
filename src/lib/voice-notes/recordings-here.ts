@@ -2,7 +2,7 @@
 // and the sending of those that AI Multi doesn't have yet. The app shell loads it on any page while there's one to send
 // (on-every-page.ts in @/lib/attachments).
 import { useEffect, useSyncExternalStore } from "react";
-import { attachFile, deleteAttachment } from "@/lib/attachments/client";
+import { attachFile, deleteAttachment, sayRecordingWords } from "@/lib/attachments/client";
 import type { AttachmentView } from "@/lib/attachments/core";
 import { lastCheckIn } from "@/lib/attachments/last-check-in";
 import { recordingType, type RecordingWords } from "@/lib/attachments/recordings";
@@ -11,6 +11,7 @@ import { getPageUserId } from "@/lib/page-user";
 import { VOICE_NOTE } from "@/lib/voice-notes/core";
 import { changeKept, dropKept, keepRecording, keptRecordings, type KeptRecording } from "@/lib/voice-notes/kept-recordings";
 import { sendRecording, type SendRecordingIo } from "@/lib/voice-notes/send-recording";
+import { dropWords, writeWaitingWords } from "@/lib/voice-notes/words-from-sound";
 
 export type RecordingHere = {
   noteId: string;
@@ -20,6 +21,9 @@ export type RecordingHere = {
   url: string;
   /** Its last words are still coming; or speech recognition stopped before the recording did, and some or all are missing. */
   words: "coming" | "some-missing" | "missing" | null;
+  /** What was said before it, and what the note has of that and its words together, for whoever writes them from the sound (#802). */
+  before: string;
+  partly: string;
   /** AI Multi has it, or says why it doesn't take it. */
   sent: boolean;
   refusal: string | null;
@@ -65,6 +69,8 @@ function asShown({ id, noteId, name, sound, seconds, madeAt, words, refusal }: K
     },
     url: URL.createObjectURL(sound),
     words: null,
+    before: "",
+    partly: "",
     sent: false,
     refusal,
     isWaiting: false,
@@ -93,7 +99,7 @@ export function useRecordingsHere() {
 const lockOf = (id: string) => `ai-multi-recording:${id}`;
 
 /** Says what became of a new recording's words. Those there are, are in the note's text by now. */
-export type WordsAreIn = (words: RecordingWords, missing: "some-missing" | "missing" | null) => Promise<void>;
+export type WordsAreIn = (what: { words: RecordingWords; missing: "some-missing" | "missing" | null; before: string; partly: string }) => Promise<void>;
 
 /**
  * Keeps a new recording in this browser and shows it on its note. Rejects when there's no room. It's sent once what this
@@ -109,10 +115,10 @@ export function addRecording(recording: Omit<KeptRecording, "words" | "refusal">
       .request(lockOf(id), async () => {
         await keepRecording(kept);
         await new Promise<void>((done) => {
-          resolve(async (words, missing) => {
+          resolve(async ({ words, missing, before, partly }) => {
             await changeKept(id, { words }).finally(done);
             const shown = find(id);
-            if (shown) change(id, { words: missing, attachment: { ...shown.attachment, recordingWords: words } });
+            if (shown) change(id, { words: missing, before, partly, attachment: { ...shown.attachment, recordingWords: words } });
             await until(() => {
               const now = find(id);
               return !now || now.sent || now.refusal !== null;
@@ -133,6 +139,16 @@ const io: SendRecordingIo<{ attachment: AttachmentView }> = {
   noteIsMade: (id) => changeKept(id, { newIn: null }),
   attach: ({ id, noteId, name, sound, seconds, words, madeAt }) => attachFile(id, { kind: "note", id: noteId }, new File([sound], name), { seconds, words, madeAt }),
 };
+
+/** Says what became of a recording's words once they were written from its sound. Of one that AI Multi doesn't have yet, it goes along. */
+export async function sayWordsAre(id: string, words: RecordingWords) {
+  // Not while it's on its way, with what was said of them before.
+  await navigator.locks.request(lockOf(id), async () => {
+    if (!(await changeKept(id, { words }))) await sayRecordingWords(id, words);
+  });
+  const shown = find(id);
+  if (shown) change(id, { words: null, attachment: { ...shown.attachment, recordingWords: words } });
+}
 
 /** After failures one after another. */
 const RETRY_MS = [5_000, 20_000, 60_000, 5 * 60_000];
@@ -171,10 +187,13 @@ async function sendAll() {
   }
   failures = again ? failures + 1 : 0;
   if (again) timer = setTimeout(sendRecordings, RETRY_MS[Math.min(failures, RETRY_MS.length) - 1]);
+  // Words can wait for AI Multi to have the note.
+  writeWaitingWords();
 }
 
 /** Deletes a recording for everyone. Its words stay in the note. */
 export async function deleteRecording(id: string) {
+  dropWords(id);
   const recording = find(id);
   if (!recording || recording.sent) {
     await deleteAttachment(id);

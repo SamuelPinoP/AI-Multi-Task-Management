@@ -20,13 +20,18 @@ import {
   wordsStoppedText,
 } from "./core";
 
-test("the sound and its words where the browser can do both at once, and a choice where it can't", () => {
-  const ways = (records: boolean, writes: boolean, atOnce: boolean) => waysToRecord({ records, writes, atOnce });
-  assert.deepEqual(ways(true, true, true), ["both"], "Chrome and Edge on a computer");
-  assert.deepEqual(ways(true, true, false), ["sound", "words"], "phones, Safari, and Firefox on a computer");
-  assert.deepEqual(ways(true, false, false), ["sound"], "Firefox on Android");
-  assert.deepEqual(ways(false, true, false), ["words"]);
-  assert.deepEqual(ways(false, false, false), []);
+test("the sound and its words where the browser can do both, at once or one after the other, and a choice where it can't", () => {
+  const ways = (records: boolean, writes: boolean, atOnce: boolean, later: boolean) => waysToRecord({ records, writes, atOnce, later });
+  assert.deepEqual(ways(true, true, true, true), ["both"], "Chrome and Edge on a computer");
+  assert.deepEqual(ways(true, true, false, true), ["later"], "phones, Safari, and Firefox on a computer");
+  assert.deepEqual(ways(true, false, false, true), ["later"], "Firefox on Android");
+  // The device can't write them from the sound, or its person said not now.
+  assert.deepEqual(ways(true, true, true, false), ["both"]);
+  assert.deepEqual(ways(true, true, false, false), ["sound", "words"]);
+  assert.deepEqual(ways(true, false, false, false), ["sound"]);
+  // Without a recorder there's no sound to write them from.
+  assert.deepEqual(ways(false, true, false, true), ["words"]);
+  assert.deepEqual(ways(false, false, false, true), []);
 });
 
 test("the page says what a voice note is before it records", () => {
@@ -34,6 +39,7 @@ test("the page says what a voice note is before it records", () => {
   assert.equal(aboutWay("sound", true), "Play it again any time.\nThis browser can’t write the words.");
   assert.match(aboutWay("words", false), /The sound isn’t kept\.$/);
   assert.match(aboutWay("both", true), /Its words are the note’s text\.$/);
+  assert.equal(aboutWay("later", true), aboutWay("both", true));
 });
 
 test("words that stop say so, and that the recording goes on", () => {
@@ -138,7 +144,10 @@ test("a new recording's number isn't one that the note had before", () => {
 
 test("what a recording is called", () => {
   assert.deepEqual([recordingFileName(1, ".webm"), recordingFileName(2, ".m4a")], ["Voice note.webm", "Recording 2.m4a"]);
-  assert.deepEqual([recordingHeading(1, "3:15 PM"), recordingHeading(2, "3:15 PM")], [null, "Recording 2, 3:15 PM"]);
+  assert.deepEqual([recordingHeading(1, "3:15 PM", "Buy milk."), recordingHeading(2, "3:15 PM", "")], [null, "Recording 2, 3:15 PM"]);
+  // The first one's words were written after the second one's. It says so however often it's asked.
+  const text = "Buy milk.\n\nRecording 2, 3:15 PM\nAnd bread.";
+  assert.deepEqual([recordingHeading(1, "9:41 AM", text), recordingHeading(1, "9:41 AM", text)], ["Recording 1, 9:41 AM", "Recording 1, 9:41 AM"]);
 });
 
 test("a length of time is read out in words", () => {

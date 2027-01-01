@@ -3,11 +3,11 @@ import { createRecognizer, isInstalledApp, isTouchScreen } from "@/lib/dictation
 import { dictationMessage, type DictationProblem } from "@/lib/dictation-core";
 import { isBlank } from "@/lib/note-saver";
 import { hold, type Saver } from "@/lib/open-notes";
-import { formatInstant } from "@/lib/user-time";
-import { asText, joinWords, nextRecordingNumber, recordingFileName, recordingHeading, stopwatch, VOICE_NOTE, type Way, withLastWords, withWords } from "@/lib/voice-notes/core";
+import { asText, hasOnlyThatName, joinWords, nextRecordingNumber, recordingFileName, recordingHeading, recordingTime, stopwatch, VOICE_NOTE, type Way, withLastWords, withWords } from "@/lib/voice-notes/core";
 import { addRecording, type WordsAreIn } from "@/lib/voice-notes/recordings-here";
 import { recordSound, type Sound, type SoundRecorder } from "@/lib/voice-notes/sound";
 import { listenOn, type WordsListener, type WordsSoFar } from "@/lib/voice-notes/words";
+import { askForWords } from "@/lib/voice-notes/words-from-sound";
 
 /** What the page shows of a voice note while it's made. A new object after every change. */
 export type RecordingView = {
@@ -26,8 +26,9 @@ export type EndedEarly = "full" | "gone";
 export type VoiceRecording = ReturnType<typeof startRecording>;
 
 /**
- * Starts a voice note (#784): the sound with its words, or one of the two. It goes in `saver`'s note once it's saved. None of
- * the functions it's given is called before this returns.
+ * Starts a voice note (#784): the sound with its words, or one of the two. It goes in `saver`'s note once it's saved, where
+ * the words of one with the way "later" are written from the sound (#802). None of the functions it's given is called before
+ * this returns.
  */
 export function startRecording({ way, saver, recordings, before, timeZone, onLevel, onSaved, onFailed }: {
   way: Way;
@@ -142,18 +143,23 @@ export function startRecording({ way, saver, recordings, before, timeZone, onLev
   const textOf = (heard: string) => asText(joinWords(before, heard));
 
   /** Puts the recording's words in the note as they are by now, then the last ones, and says what became of them. */
-  async function writeWords(heading: string | null, wordsAreIn: WordsAreIn) {
+  async function writeWords(id: string, number: number, wordsAreIn: WordsAreIn) {
     const letGo = hold(saver);
     const put = (content: string) => content !== saver.getView().fields.content && saver.change({ content });
     try {
+      const time = recordingTime(startedAt, timeZone);
+      const heading = recordingHeading(number, time, saver.getView().fields.content);
       const soFar = textOf(joinWords(view.words.said, view.words.changing));
+      if (way === "later") askForWords(id, { noteId: saver.id, number, time, before: soFar, partly: soFar, isNamed: !soFar && hasOnlyThatName(saver.getView().fields) });
       put(withWords(saver.getView().fields.content, soFar, heading));
       const heard = (await lastWords) ?? "";
-      put(withLastWords(saver.getView().fields.content, soFar, textOf(heard), heading));
+      const partly = textOf(heard);
+      put(withLastWords(saver.getView().fields.content, soFar, partly, heading));
       // AI Multi keeps no note without a title or text.
       if (isBlank(saver.getView().fields)) saver.change({ title: VOICE_NOTE });
       const missing = view.wordsStopped === null ? null : heard ? "some-missing" : "missing";
-      await wordsAreIn(way === "sound" || missing ? "PENDING" : heard ? "WRITTEN" : "NONE_HEARD", missing);
+      const listened = way === "both" && !missing;
+      await wordsAreIn({ words: listened ? (heard ? "WRITTEN" : "NONE_HEARD") : "PENDING", missing, before: textOf(""), partly });
     } catch (error) {
       console.error("A recording's words weren't finished:", error);
     } finally {
@@ -180,13 +186,12 @@ export function startRecording({ way, saver, recordings, before, timeZone, onLev
     if (isOver) return;
     if (!sound) return fail("That was too short to keep. Record a little longer.");
     const { stored, fields } = saver.getView();
+    const id = crypto.randomUUID();
     const number = nextRecordingNumber(recordings, fields.content);
-    // A narrow space before "PM" is Intl's, and no one types it.
-    const time = formatInstant(startedAt, timeZone, { hour: "numeric", minute: "2-digit" }).replace("\u202f", " ");
     let wordsAreIn: WordsAreIn;
     try {
       wordsAreIn = await addRecording({
-        id: crypto.randomUUID(),
+        id,
         noteId: saver.id,
         newIn: stored ? null : fields.projectId,
         name: recordingFileName(number, sound.extension),
@@ -202,7 +207,7 @@ export function startRecording({ way, saver, recordings, before, timeZone, onLev
       return show({ status: "unsaved", problem });
     }
     isOver = true;
-    void writeWords(recordingHeading(number, time), wordsAreIn);
+    void writeWords(id, number, wordsAreIn);
     onSaved(early);
   }
 

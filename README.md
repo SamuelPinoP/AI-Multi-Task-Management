@@ -682,17 +682,37 @@ one on, their words go at the end of the text, under a line such as "Recording 2
 3:15 PM".
 
 **The words** come from the browser's own speech recognition, as they do for the AI,
-so they cost nothing and have no limit. What a browser can do decides what the page
-offers:
+or are written from the sound on the device. Both cost nothing and have no limit. What
+a browser can do decides what the page offers:
 
 | Browser | A voice note has |
 | --- | --- |
-| Chrome and Edge on a computer | The sound and its words |
-| Safari, Firefox on a computer, and the browsers of phones and tablets | The sound or the words. The page asks before it records, and remembers the answer |
-| A browser without speech recognition, such as Firefox on Android or before version 160 | The sound |
+| Chrome and Edge on a computer | The sound and its words, which show while the person speaks |
+| Safari, Firefox, and the browsers of phones and tablets | The sound and its words, which are written when the recording stops |
+| One of those that can't write them from the sound, or was told **Not now** | The sound or the words. The page asks before it records, and remembers the answer. Without speech recognition, as in Firefox on Android, only the sound |
 
 When speech recognition stops, for example because it needs a connection, the
 recording goes on and the note says that its words couldn't be written.
+
+**Words from the sound** (#802) are written by a speech model that runs in the browser:
+OpenAI's Whisper in its base size, with
+[Transformers.js](https://github.com/huggingface/transformers.js). No service gets the
+recording, so there's no key, no account and no daily limit.
+
+- The model comes once, about 85 MB with what runs it. The note asks under the player
+  first: **Download now**, **Not now**, or **Wait for Wi-Fi** while a browser that can
+  tell is on something else. The browser gets it from Hugging Face and keeps it, so
+  after that it works without a connection. A download that stops keeps the files that
+  were whole, and goes on with **Try again** or on the next page.
+- A recording without words, such as one that the phone app made, has **Write the
+  words** under its player in any browser that has the sound and can write them.
+- Nothing is lost when the page closes in the middle: the next page of AI Multi goes on
+  from there. If the text changed meanwhile, the words go at its end.
+- The words are in the browser's language. Silence and noise give "No words heard".
+- It takes about 600 MB of memory while it writes, so a browser that says the device has
+  less than 2 GB doesn't offer it. Neither does one without WebAssembly's SIMD
+  instructions, such as Safari before 16.4, or one where it failed twice in a row, until
+  its next version.
 
 **Saving.** The browser keeps the sound before anything else happens. Then the note
 opens, its last words join it, and once AI Multi has the text the sound follows as an

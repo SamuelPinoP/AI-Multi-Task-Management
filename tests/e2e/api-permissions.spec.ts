@@ -629,6 +629,12 @@ test("note links follow note access; attaching an event needs edit rights", asyn
   const projectNote = await json<{ id: string }>(
     await api.owner.post("/api/notes", { data: { title: "Project note", content: "See [[Other]]", projectId } }),
   );
+  await expectStatuses("GET project note", (client) => client.get(`/api/notes/${projectNote.id}`), {
+    owner: 200,
+    admin: 200,
+    editor: 200,
+    outsider: 404,
+  });
   await expectStatuses("GET project note links", (client) => client.get(`/api/notes/${projectNote.id}/links`), {
     owner: 200,
     admin: 200,
@@ -655,6 +661,12 @@ test("note links follow note access; attaching an event needs edit rights", asyn
 });
 
 test("personal notes stay private, even to teammates", async () => {
+  await expectStatuses("GET personal note", (client) => client.get(`/api/notes/${ownerPersonalNoteId}`), {
+    owner: 200,
+    admin: 404,
+    editor: 404,
+    outsider: 404,
+  });
   await expectStatuses(
     "PATCH personal note",
     (client) =>
@@ -769,6 +781,7 @@ test("signed-out requests are rejected", async ({ baseURL }) => {
     ["PATCH task", () => anonymous.patch(`/api/tasks/${projectTaskId}`, { data: { title: "x" } })],
     ["POST task to GitHub", () => anonymous.post(`/api/tasks/${projectTaskId}/github-issue`)],
     ["GET notes", () => anonymous.get("/api/notes")],
+    ["GET note", () => anonymous.get(`/api/notes/${ownerPersonalNoteId}`)],
     ["GET events", () => anonymous.get("/api/events")],
     ["GET search", () => anonymous.get("/api/search?q=x")],
     ["GET description search", () => anonymous.get("/api/search/descriptions?q=x")],

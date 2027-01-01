@@ -90,6 +90,26 @@ export function saverOf(id: string): Saver | null {
   return [...open, ...held].find((saver) => saver.id === id) ?? null;
 }
 
+/**
+ * The saver to write in a note that needn't be open. AI Multi may have a newer copy of one that isn't than this page, so it's
+ * asked. "not-wanted" when it's in the Trash or `isWanted` says so of that copy, and null when it can't be written now: there's
+ * no connection, or this browser has text of it that isn't saved, which whoever opens it here sees and decides about.
+ */
+export async function saverToWrite(id: string, isWanted: (note: Note) => boolean): Promise<Saver | "not-wanted" | null> {
+  const saver = saverOf(id);
+  if (saver) return saver;
+  if (readDraft(noteBox(id), keptNote)) return null;
+  try {
+    const response = await fetch(`/api/notes/${id}`);
+    if (response.status === 404) return "not-wanted";
+    if (!response.ok) return null;
+    const note = (await response.json()) as Note;
+    return isWanted(note) ? saverFor(id, note, null) : "not-wanted";
+  } catch {
+    return null;
+  }
+}
+
 /** The saver to write a note with: the one it has, or a new one. `note` is the server's copy, or null for a new note in `projectId`. */
 export function saverFor(id: string, note: Note | null, projectId: string | null): Saver {
   return saverOf(id) ?? new NoteSaver<Note>(io, note ?? { id, projectId, isNew: true });

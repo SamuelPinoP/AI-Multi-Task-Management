@@ -40,6 +40,8 @@ type Element = { id: number; from: number; to: number; endless: boolean };
 type Block = { time: number; track: number; written: Bytes; sound: Bytes };
 /** About a second of sound, which players jump to. */
 type Cluster = { time: number; blocks: Block[] };
+/** What a file is made of. `scale` is how many nanoseconds its clock counts at a time. */
+type Parts = { header: Bytes; tracks: Bytes; scale: number; clusters: Cluster[] };
 
 // ---------------------------------------------------------------------------
 // Reading what the browser wrote
@@ -76,7 +78,7 @@ function childOf(bytes: Bytes, parent: Element, id: number): Element | null {
 }
 
 /** The file's parts, or null when it isn't a WebM file with sound. What was cut off at its end is left out. */
-function read(bytes: Bytes) {
+function read(bytes: Bytes): Parts | null {
   let header: Bytes | null = null;
   let tracks: Bytes | null = null;
   let scale = MILLISECOND_NS;
@@ -158,14 +160,7 @@ function placesFrom(first: number, things: readonly Bytes[]) {
   return things.map((thing) => (next += thing.length) - thing.length);
 }
 
-/**
- * A browser's recording with its length and an index, and how many seconds it lasts. Null when it isn't a WebM file with
- * sound in it, such as the MP4 files of an older Safari, which stay as they are.
- */
-export function finishWebm(recorded: Bytes): { bytes: Bytes; seconds: number } | null {
-  const file = read(recorded);
-  if (!file) return null;
-  const { header, tracks, scale, clusters } = file;
+function write({ header, tracks, scale, clusters }: Parts): { bytes: Bytes; seconds: number } {
   const blocks = clusters.flatMap((cluster) => cluster.blocks);
   const last = blocks[blocks.length - 1];
   const isOpus = new TextDecoder("latin1").decode(tracks).includes("A_OPUS");
@@ -198,4 +193,30 @@ export function finishWebm(recorded: Bytes): { bytes: Bytes; seconds: number } |
   const places = placesFrom(seekHead([0, 0, 0]).length, parts);
   const segment = element(SEGMENT, seekHead(places), info, tracks, cues(places.slice(3)), ...sound);
   return { bytes: joined([header, segment]), seconds: (lasts * scale) / SECOND_NS };
+}
+
+/**
+ * A browser's recording with its length and an index, and how many seconds it lasts. Null when it isn't a WebM file with
+ * sound in it, such as the MP4 files of an older Safari, which stay as they are.
+ */
+export function finishWebm(recorded: Bytes) {
+  const file = read(recorded);
+  return file && write(file);
+}
+
+/**
+ * A recording as files of about `seconds` each, and the second of it that each starts at, so that a long one can be decoded
+ * bit by bit (#802): all of it at once takes hundreds of megabytes. Null when it isn't a WebM file with sound in it.
+ */
+export function cutWebm(recorded: Bytes, seconds: number) {
+  const file = read(recorded);
+  if (!file) return null;
+  const secondsBetween = (from: Cluster, to: Cluster) => ((to.time - from.time) * file.scale) / SECOND_NS;
+  const pieces: Cluster[][] = [];
+  for (const cluster of file.clusters) {
+    const piece = pieces.at(-1);
+    if (piece && secondsBetween(piece[0], cluster) < seconds) piece.push(cluster);
+    else pieces.push([cluster]);
+  }
+  return pieces.map((clusters) => ({ bytes: write({ ...file, clusters }).bytes, startsAt: secondsBetween(file.clusters[0], clusters[0]) }));
 }

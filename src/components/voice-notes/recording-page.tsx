@@ -19,15 +19,17 @@ import { useUserTimeZone } from "@/components/user-time-zone";
 import { canKeepFiles } from "@/lib/attachments/device-files";
 import { formatDuration } from "@/lib/attachments/display";
 import { cn } from "@/lib/cn";
-import { hasRecognizer, hearsBesideRecognizer, isTouchScreen } from "@/lib/dictation";
+import { hasRecognizer, hearsBesideRecognizer } from "@/lib/dictation";
 import { stillChanging } from "@/lib/dictation-core";
 import { giveKeyboardTo } from "@/lib/give-keyboard";
+import { useScreenStaysOn } from "@/lib/use-screen-stays-on";
 import { openNotePath } from "@/lib/note-page";
 import { hold, isOpen, saverFor, saverOf, whenOpen, type Saver } from "@/lib/open-notes";
 import { useWideScreen } from "@/lib/use-wide-screen";
 import { aboutWay, asText, ASKS_FROM_MS, joinWords, spokenDuration, waysToRecord, wordsStoppedText, type Way } from "@/lib/voice-notes/core";
 import { canRecordSound } from "@/lib/voice-notes/sound";
 import { startRecording, type EndedEarly, type RecordingView, type VoiceRecording } from "@/lib/voice-notes/voice-recording";
+import { writesWordsLater } from "@/lib/voice-notes/words-from-sound";
 import { uncoverPage, type NewVoiceNote } from "@/lib/workspace-events";
 import { setLevel, SoundWave } from "./sound-wave";
 
@@ -39,7 +41,7 @@ const OPENS_WITHIN_MS = 10_000;
 const wordsClass = "text-[1.125rem] leading-7 wrap-anywhere";
 
 function waysHere() {
-  return waysToRecord({ records: canRecordSound() && canKeepFiles(), writes: hasRecognizer(), atOnce: hearsBesideRecognizer() });
+  return waysToRecord({ records: canRecordSound() && canKeepFiles(), writes: hasRecognizer(), atOnce: hearsBesideRecognizer(), later: writesWordsLater() });
 }
 
 function lastWay(ways: readonly Way[]) {
@@ -93,33 +95,6 @@ function useBackCloses(onBack: () => boolean) {
     isOver.current = true;
     return isStep.current;
   };
-}
-
-/** Keeps a phone's screen on: once it goes off, many stop the microphone. */
-function useScreenStaysOn(on: boolean) {
-  useEffect(() => {
-    if (!on || !isTouchScreen() || !("wakeLock" in navigator)) return;
-    let lock: WakeLockSentinel | null = null;
-    let isOver = false;
-    const ask = async () => {
-      if (document.hidden) return;
-      try {
-        const got = await navigator.wakeLock.request("screen");
-        if (isOver) void got.release();
-        else lock = got;
-      } catch {
-        // Not with a low battery.
-      }
-    };
-    void ask();
-    // The browser lets go of it whenever the page is hidden.
-    document.addEventListener("visibilitychange", ask);
-    return () => {
-      isOver = true;
-      document.removeEventListener("visibilitychange", ask);
-      void lock?.release();
-    };
-  }, [on]);
 }
 
 export function RecordingPage({ voiceNote, byKeyboard, onClose }: {
@@ -486,6 +461,8 @@ function SpokenWords({ recording, view, before }: { recording: VoiceRecording; v
         ) : null}
         {recording.way === "sound" ? (
           <Hint>The words aren&rsquo;t written.</Hint>
+        ) : recording.way === "later" ? (
+          <Hint>The words are written when you stop.</Hint>
         ) : wordsStopped ? (
           <Hint isNews>{wordsStoppedText(wordsStopped)}</Hint>
         ) : text ? null : (

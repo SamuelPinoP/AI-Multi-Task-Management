@@ -18,8 +18,10 @@ import type { AttachmentView } from "@/lib/attachments/core";
 import { formatDuration } from "@/lib/attachments/display";
 import { cn } from "@/lib/cn";
 import { formatInstant } from "@/lib/user-time";
-import { recordingNumbers, soundFileName, spokenDuration } from "@/lib/voice-notes/core";
-import { deleteRecording, forgetRecording, sendRecordings, useRecordingsHere, type RecordingHere } from "@/lib/voice-notes/recordings-here";
+import { recordingNumbers, recordingTime, soundFileName, spokenDuration } from "@/lib/voice-notes/core";
+import { deleteRecording, forgetRecording, sendRecordings, useRecordingsHere } from "@/lib/voice-notes/recordings-here";
+import { dropWords, writeWaitingWords } from "@/lib/voice-notes/words-from-sound";
+import { WordsUnderPlayer } from "./words-under-player";
 
 const SPEEDS = [1, 1.5, 2];
 /** How often the line follows the sound. */
@@ -55,6 +57,12 @@ function Players({ view, className }: { view: OpenNoteView; className?: string }
   useEffect(() => {
     if (isWaiting && (editor.status === "saved" || editor.status === "new")) sendRecordings();
   }, [editor.status, isWaiting]);
+
+  // Words that waited for the note to open are written now, unless another device wrote them meanwhile.
+  useEffect(() => {
+    for (const { id, recordingWords } of recordings) if (recordingWords !== "PENDING") dropWords(id);
+  }, [recordings]);
+  useEffect(() => writeWaitingWords(), []);
 
   function awayOf({ id }: AttachmentView): Away | null {
     if (files.held === null || files.held.has(id)) return null;
@@ -95,7 +103,15 @@ function Players({ view, className }: { view: OpenNoteView; className?: string }
               fileName={soundFileName(editor.fields.title, recording.name)}
               onDelete={() => setToDelete(recording)}
             />
-            <UnderPlayer recording={recording} made={made} isBlank={!editor.fields.content.trim()} />
+            <WordsUnderPlayer
+              recording={recording}
+              made={made}
+              noteId={editor.id}
+              number={numbers[index]}
+              time={recordingTime(recording.createdAt, timeZone)}
+              hasSound={url !== null}
+              fields={editor.fields}
+            />
           </div>
         );
       })}
@@ -109,43 +125,6 @@ function Players({ view, className }: { view: OpenNoteView; className?: string }
         onConfirm={() => toDelete && void removeSound(toDelete)}
       />
     </div>
-  );
-}
-
-/** AI Multi knows that a recording is without words. Why, only the page that made it does. */
-const WITHOUT_WORDS = {
-  unwritten: "Its words aren’t written.",
-  missing: "Its words couldn’t be written.",
-  "some-missing": "Some of its words couldn’t be written.",
-};
-
-/** How far a recording's words are, and whether AI Multi has it. */
-function UnderPlayer({ recording, made, isBlank }: { recording: AttachmentView; made: RecordingHere | null; isBlank: boolean }) {
-  if (made?.words === "coming") {
-    return (
-      <div role="status">
-        <p className="mb-3.5 mt-4.5 flex items-center gap-2.25 text-[0.90625rem] font-[550] leading-5.5 text-accent">
-          <span aria-hidden="true" className="h-3.75 w-3.75 animate-spin rounded-full border-2 border-accent/25 border-t-accent motion-reduce:animate-none" />
-          Writing the words…
-        </p>
-        {isBlank ? [96, 88, 93, 41].map((width) => <div key={width} aria-hidden="true" className="mt-3.25 h-3.25 rounded-full bg-sunken" style={{ width: `${width}%` }} />) : null}
-      </div>
-    );
-  }
-  const wordsText = recording.recordingWords === "PENDING" ? WITHOUT_WORDS[made?.words ?? "unwritten"] : null;
-  return (
-    <>
-      {made?.refusal ? (
-        <p role="alert" className="mt-2.5 text-[0.8125rem] leading-4.5 text-warning">
-          {made.refusal}
-        </p>
-      ) : made?.isWaiting ? (
-        <p role="status" className="mt-2.5 text-[0.8125rem] leading-4.5 text-muted">
-          The sound is kept in this browser until AI Multi has it.
-        </p>
-      ) : null}
-      {wordsText ? <p className="mt-2.5 text-[0.8125rem] leading-4.5 text-muted">{wordsText}</p> : null}
-    </>
   );
 }
 

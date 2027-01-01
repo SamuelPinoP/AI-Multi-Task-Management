@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { finishWebm } from "./webm";
+import { cutWebm, finishWebm } from "./webm";
 
 // Files like the ones browsers write while they record, made of the elements in https://www.matroska.org/technical/elements.html.
 
@@ -124,4 +124,20 @@ test("an index takes no more than 32 bytes for each second", () => {
   });
   const grown = (long.after - long.before - (short.after - short.before)) / 5_000;
   assert.ok(grown <= 32, `${grown} bytes for each`);
+});
+
+test("a long recording is cut into files of their own, with all of its sound in them", () => {
+  const second = (index: number) => cluster(5_000 + index * 1_000, [element(SIMPLE_BLOCK, block(0, packet(index))), element(SIMPLE_BLOCK, block(980, packet(index, 1)))]);
+  const long = recorded(...Array.from({ length: 7 }, (_, index) => second(index)));
+  const pieces = cutWebm(long, 3)!;
+  assert.deepEqual(pieces.map(({ startsAt }) => startsAt), [0, 3, 6]);
+  // Each is a recording like any other, from 0 on.
+  assert.deepEqual(pieces.map(({ bytes }) => finishWebm(bytes)!.seconds), [3, 3, 1]);
+  assert.deepEqual(pieces.map(({ bytes }) => numbersAfter(bytes, [...TIMESTAMP, 0x84])), [[0, 1_000, 2_000], [0, 1_000, 2_000], [0]]);
+  // Every second's sound is in one of them.
+  const holders = Array.from({ length: 7 }, (_, index) => pieces.flatMap(({ bytes }, piece) => placesOf(bytes, [...packet(index, 1)]).map(() => piece)));
+  assert.deepEqual(holders, [[0], [0], [0], [1], [1], [1], [2]]);
+
+  assert.deepEqual(cutWebm(long, 60), [{ bytes: finishWebm(long)!.bytes, startsAt: 0 }]);
+  assert.equal(cutWebm(new TextEncoder().encode("not a recording"), 60), null);
 });

@@ -1,5 +1,6 @@
 // A text box that's as tall as its text, inside a page that scrolls (#782): where the line being typed is, and typing for
 // the person. Only for the browser.
+import { flushSync } from "react-dom";
 
 /** What a copy of the text needs to break its lines where the text box does. */
 const COPIED_STYLES = ["boxSizing", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight", "paddingBottom", "paddingLeft", "paddingRight", "paddingTop", "tabSize", "textTransform", "wordSpacing"] as const;
@@ -26,6 +27,18 @@ function caretLine(box: HTMLTextAreaElement) {
   const top = word.offsetTop;
   copy.remove();
   return { top, bottom: top + height };
+}
+
+/**
+ * Changes what the page has in a text box while someone may be typing in it, without moving the caret: React puts a new text
+ * there whole, which would send it to the end.
+ */
+export function keepCaret(change: () => void) {
+  const box = document.activeElement;
+  if (!(box instanceof HTMLTextAreaElement)) return change();
+  const { selectionStart, selectionEnd, selectionDirection } = box;
+  flushSync(change);
+  box.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
 }
 
 /** Scrolls `scroller`, by as little as it takes, until the line being typed in `box` shows with `room` around it. */

@@ -1,6 +1,18 @@
 import type { NextConfig } from "next";
 
+/**
+ * The library that runs the speech model (#802) asks for the runtime that also uses the graphics chip: 29 MB. The one for the
+ * processor alone is 15 MB, and has the same functions.
+ */
+const SPEECH_RUNTIME = { asked: "onnxruntime-web/webgpu", used: "onnxruntime-web/wasm" };
+
 const nextConfig: NextConfig = {
+  // Turbopack builds on Vercel and in CI, and webpack in local worktrees and for Playwright.
+  turbopack: { resolveAlias: { [SPEECH_RUNTIME.asked]: SPEECH_RUNTIME.used } },
+  webpack(config) {
+    config.resolve.alias[`${SPEECH_RUNTIME.asked}$`] = SPEECH_RUNTIME.used;
+    return config;
+  },
   // The dev-only route badge sat on top of the sidebar's Collapse button and
   // the phone Home tab. Build and runtime errors still open the dev overlay.
   devIndicators: false,
