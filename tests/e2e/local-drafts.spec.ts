@@ -35,6 +35,8 @@ async function comeBackUntilLogIn(page: Page) {
  * can come between fill()'s select-all and its typing, which then adds to the text instead of replacing it.
  */
 async function typeAtEnd(field: Locator, text: string) {
+  // The page shows before it takes typing: on a slow computer the words went to its shortcuts, and "n" opened New task.
+  await expect(field).toBeEditable();
   await field.focus();
   await field.press("ControlOrMeta+End");
   await field.pressSequentially(text);
