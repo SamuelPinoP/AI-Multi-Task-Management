@@ -3,6 +3,7 @@
 import { CalendarDays, ChevronDown, ChevronRight, Flag, Repeat, Tag, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { DictateButton, DictationPanel, DictationStatus, useDictation } from "@/components/dictation";
 import { SessionEndedText } from "@/components/session-ended-text";
 import { DueDatePicker, dueDayName } from "@/components/tasks/due-date-picker";
 import { LabelChip } from "@/components/tasks/label-chip";
@@ -88,6 +89,7 @@ export function NewTaskDialog({
 }) {
   const router = useRouter();
   const titleRef = useRef<HTMLTextAreaElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [members, setMembers] = useState<{ projectId: string; list: Member[] } | null>(null);
   const [title, setTitle] = useState("");
@@ -199,6 +201,19 @@ export function NewTaskDialog({
     keepDraft(NEW_TASK_BOX, kept);
   }, [keeping, open, title, description, status, priority, projectId, sectionId, assigneeId, labelIds, dueDate, recurrence]);
 
+  // Its words go in the description (#796).
+  const dictation = useDictation([{ box: descriptionRef, change: setDescription }]);
+  const stopListening = useEffectEvent(dictation.cancel);
+  useEffect(() => {
+    if (open) return () => stopListening();
+  }, [open]);
+
+  /** Esc or a click outside, which keeps what was written, and what was being said too. */
+  function onDialogChange(next: boolean) {
+    if (!next) dictation.leave();
+    onOpenChange(next);
+  }
+
   /** Discard: what was brought back goes, and the pop-up starts over. */
   function discardRestored() {
     startFrom(draft);
@@ -262,6 +277,9 @@ export function NewTaskDialog({
       return;
     }
     if (saving) return;
+    // What's being said goes with the task: it's in the box at once, and in `description` only from the next render on.
+    dictation.leave();
+    const details = descriptionRef.current?.value ?? description;
     setSaving(true);
     setError(null);
     setSessionEnded(false);
@@ -271,7 +289,7 @@ export function NewTaskDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: name,
-          description: description.trim(),
+          description: details.trim(),
           status,
           priority,
           dueDate: dueDate || undefined,
@@ -323,7 +341,7 @@ export function NewTaskDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onDialogChange}>
       <DialogContent
         ref={keepAboveKeyboard}
         hideClose
@@ -445,18 +463,23 @@ export function NewTaskDialog({
             <label htmlFor="new-task-description" className="sr-only">
               Description
             </label>
-            <textarea
-              id="new-task-description"
-              value={description}
-              onChange={(event) => {
-                setDescription(event.target.value);
-                setRestored(false);
-              }}
-              rows={2}
-              placeholder="Add a description…"
-              // One line to start with on a phone, where the keyboard leaves little room; it grows as it's written.
-              className="mt-2 block min-h-20 w-full resize-none bg-transparent text-[0.9375rem] leading-6 text-ink outline-none [field-sizing:content] placeholder:text-muted max-sm:mt-1 max-sm:min-h-0 max-sm:text-base"
-            />
+            <div className="mt-2 flex items-start max-sm:mt-1">
+              <textarea
+                id="new-task-description"
+                ref={descriptionRef}
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setRestored(false);
+                }}
+                rows={2}
+                placeholder="Add a description…"
+                // One line to start with on a phone, where the keyboard leaves little room; it grows as it's written.
+                className="block min-h-20 min-w-0 flex-1 resize-none bg-transparent text-[0.9375rem] leading-6 text-ink outline-none [field-sizing:content] placeholder:text-muted max-sm:min-h-0 max-sm:text-base"
+              />
+              {/* Beside the first line, without making it taller: drawn 36 px, and 44 to a finger. It stays in sight while a long description scrolls. */}
+              <DictateButton dictation={dictation} className="sticky top-0 -my-1.5 -mr-2 h-9 w-9 after:absolute after:-inset-1" />
+            </div>
             <DialogDescription id="new-task-hint" className="sr-only">
               Add a title, then set any of the properties below; every one can stay empty.
             </DialogDescription>
@@ -561,6 +584,8 @@ export function NewTaskDialog({
             ) : null}
           </div>
 
+          <DictationPanel dictation={dictation} className="mx-3 mb-2 mt-1 sm:mx-5 sm:mb-3" />
+          <DictationStatus dictation={dictation} />
           {/* On a phone, room for the home bar unless the keyboard covers it. On the narrowest phones the buttons take a
               row of their own rather than squeeze their words onto two lines. */}
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 max-sm:pb-[max(0.75rem,calc(env(safe-area-inset-bottom)_-_var(--keyboard-inset,0px)))] sm:px-5">

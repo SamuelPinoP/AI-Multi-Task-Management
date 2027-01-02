@@ -152,6 +152,33 @@ test("a browser that can't write words at all only has the sound", async ({ page
   expect((await saved(page, id, 1)).attachments[0]).toMatchObject({ recordingWords: "PENDING" });
 });
 
+test("when it pauses, the page shows the time it paused at, and the time stands still", async ({ page }) => {
+  await fakeMicrophone(page);
+  await withoutSpeech(page);
+  await withoutMemory(page);
+  // The page looks at its clock ten times a second. A busy device can keep it from that, and here the test does.
+  await page.addInitScript(() => {
+    const every = window.setInterval.bind(window);
+    const clock = Object.assign(window, { held: false });
+    window.setInterval = ((look: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => every(() => clock.held || look(...args), ms)) as typeof window.setInterval;
+  });
+  const hold = (held: boolean) => page.evaluate((held) => void Object.assign(window, { held }), held);
+  await signUpAndLogIn(page, "Voice note");
+  await openRecorder(page, await addNote(page, { title: "On the bus" }));
+  const time = recorder(page).getByRole("timer");
+  await untilItShows(page, 1);
+  await hold(true);
+  const before = await time.textContent();
+  await page.waitForTimeout(1_100);
+  await press(page, "Pause");
+  await expect(recorder(page).getByText("Paused", { exact: true })).toBeVisible();
+  const paused = await time.textContent();
+  expect(paused).not.toBe(before);
+  await hold(false);
+  await page.waitForTimeout(300);
+  expect(await time.textContent()).toBe(paused);
+});
+
 test("a player plays, moves, changes its speed, and saves, shares and deletes the sound", async ({ page }) => {
   test.setTimeout(90_000);
   await fakeMicrophone(page);

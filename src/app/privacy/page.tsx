@@ -41,8 +41,9 @@ export default function PrivacyPage() {
             subtasks get one automatically. AI Multi keeps your last 20 chats with it until you delete them.
           </li>
           <li>
-            If you speak to the assistant instead of typing, your browser turns what you say into text. AI Multi never gets
-            the sound.
+            If you speak instead of typing, in a note, in a new task or to the assistant, your browser turns what you say
+            into text, and AI Multi never gets the sound. A voice note is different: it&apos;s a recording, kept with the
+            note.
           </li>
           <li>
             If you connect an AI app such as Claude or ChatGPT, it can read your work when you ask it to, and change it if
@@ -98,15 +99,20 @@ export default function PrivacyPage() {
           AI Multi also keeps how long it is, when it was made, and whether its words are written.
         </p>
         <p>
+          <strong>Speaking instead of typing.</strong> The microphone in a note, in a new task and in the assistant&apos;s
+          message box works only after you allow it in your browser, and listens only from when you tap it until you stop
+          or pause. Your browser, not AI Multi, turns what you say into text. To do that, most browsers send the sound to
+          the company that makes them, under its own privacy terms: Chrome to Google, Edge to Microsoft and Safari to
+          Apple. Some browsers and devices do it themselves, as Firefox does. The sound never reaches AI Multi&apos;s
+          servers. The text does once it&apos;s saved with the note or the task, or once you send it to the assistant.
+        </p>
+        <p>
           <strong>Voice notes.</strong> Recording one here uses your microphone, once you allow it in your browser, from
           when the page says that it records until you stop or pause. The sound is kept as a file on the note, as above.
           AI Multi&apos;s servers never write the words. Where the page shows them while you speak, your browser does, the
-          same way as when you{" "}
-          <a href="#ai" className={legalLinkClass}>
-            speak to the assistant
-          </a>
-          : most browsers send the sound to the company that makes them for that, under its own privacy terms. Where the
-          page asks you to choose, Sound writes no words and Words keeps no sound.
+          same way as when you speak instead of typing: most browsers send the sound to the company that makes them for
+          that, under its own privacy terms. Where the page asks you to choose, Sound writes no words and Words keeps no
+          sound.
         </p>
         <p>
           <strong>Words written on your device.</strong> Where the page says that the words are written when you stop, and
@@ -394,12 +400,11 @@ export default function PrivacyPage() {
             estimate, it sends only the task&apos;s title and description and the titles of its subtasks.
           </li>
           <li>
-            <strong>Speaking instead of typing:</strong> the microphone in the assistant&apos;s message box works only
-            after you allow it in your browser, and listens only from when you tap it until you stop or pause. Your
-            browser, not AI Multi, turns what you say into text. To do that, most browsers send the sound to the company
-            that makes them, under its own privacy terms: Chrome to Google, Edge to Microsoft and Safari to Apple. Some
-            browsers and devices do it themselves, as Firefox does. The sound never reaches AI Multi&apos;s servers, and
-            neither does the text until you send it.
+            <strong>Speaking instead of typing:</strong> your browser turns what you say into text, as{" "}
+            <a href="#collect" className={legalLinkClass}>
+              What AI Multi collects
+            </a>{" "}
+            says. The sound never reaches AI Multi&apos;s servers, and neither does the text until you send it.
           </li>
           <li>
             <strong>Estimates:</strong> on a task without an estimate, Estimate asks how long it will take and adds the

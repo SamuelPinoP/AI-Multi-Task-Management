@@ -3,6 +3,7 @@
 import { AudioLines, ListPlus, Maximize2, Minimize2, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Attachments } from "@/components/attachments/attachments";
+import { DictateButton, DictationPanel, DictationStatus, useDictation } from "@/components/dictation";
 import { uiButtonClass, uiPrimaryButtonClass } from "@/components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { NoteRecordings } from "@/components/voice-notes/note-recordings";
@@ -48,6 +49,7 @@ export function NoteSheet({ view, focus, onOpenPage }: { view: OpenNoteView; foc
             <button
               type="button"
               onClick={view.askToDelete}
+              aria-haspopup="dialog"
               aria-label="Delete note"
               title="Delete note"
               className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
@@ -74,6 +76,10 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
   const textBox = useRef<HTMLTextAreaElement>(null);
   // SMART-05: the words marked in the text.
   const [selection, setSelection] = useState("");
+  const dictation = useDictation([
+    { box: textBox, change: (content) => editor.change({ content }) },
+    { box: titleInput, change: (title) => editor.change({ title }) },
+  ]);
 
   // After the sheet, which first takes the keyboard itself.
   useEffect(() => {
@@ -113,6 +119,8 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
         placeholder={view.isWriting ? undefined : "Start writing..."}
         className="min-h-64 w-full flex-1 resize-none bg-transparent text-base leading-7 text-ink outline-none placeholder:text-muted/70"
       />
+      <DictationPanel dictation={dictation} />
+      <DictationStatus dictation={dictation} />
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
         <label className="flex items-center gap-2">
           Project
@@ -137,6 +145,7 @@ function NoteFields({ view, focus }: { view: OpenNoteView; focus: "title" | "con
           <ListPlus aria-hidden="true" className="h-3.5 w-3.5" />
           Turn selection into task
         </button>
+        <DictateButton words dictation={dictation} />
         <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => view.recordVoiceNote(event.currentTarget)} className={cn(uiButtonClass, "px-2.5 py-1 text-xs")}>
           <AudioLines aria-hidden="true" className="h-3.5 w-3.5" />
           Voice note

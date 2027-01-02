@@ -19,6 +19,7 @@ More in [Screenshots](#screenshots).
 - Project collaboration with invitations and Owner, Admin and Editor roles enforced server-side: everyone edits, admins invite, remove and promote members, and only the owner dismisses or removes an admin
 - Project chat with file attachments using local, Vercel Blob, or private AWS S3 storage
 - Attachments on notes and tasks, picked, dropped or pasted, that are on every device of everyone who can see them before they open them
+- Speaking to type in a note and in a new task: the words go where the cursor is, and no sound is kept
 - Voice notes: a recording on a note, with its words under it as the note's text
 - A sidebar where each project opens to its Overview, Board and Chat, with unread chat counts
 - A Chats page with every project chat and your direct messages with anyone you share a project with, unread first, synced across devices
@@ -757,6 +758,20 @@ Without a bucket, as in development and the e2e tests, files wait in a temporary
 folder that the app serves itself, through links signed for one file, like the
 bucket's. On a Vercel preview with its own database they have nowhere to wait, so
 they stay on the device that added them.
+
+## Speaking to type
+
+**Speak to type**, the microphone in a note's tools and beside a new task's
+description, writes what the person says where the cursor is (#796), as in the
+Android app. A panel shows the words as they come, and they go in the text once
+the person taps again, presses Esc, pauses or leaves the page. What was written
+before stays, and Undo takes back one dictation at a time. A phone's keyboard
+stays as it was, up or down. No sound is kept: a voice note (below) is for that.
+
+The browser turns the speech into text, as it does for the AI, so one that can't,
+such as Firefox on Android, doesn't show the microphone. What goes in is what the
+browser heard, with a space where one is needed and a capital where a sentence
+starts.
 
 ## Voice notes
 

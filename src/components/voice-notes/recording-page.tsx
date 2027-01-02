@@ -431,8 +431,14 @@ function Status({ status, way }: { status: RecordingView["status"]; way: Way }) 
 function Time({ recording }: { recording: VoiceRecording }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    const timer = window.setInterval(() => setSeconds(Math.floor(recording.elapsed() / 1000)), 100);
-    return () => window.clearInterval(timer);
+    const look = () => setSeconds(Math.floor(recording.elapsed() / 1000));
+    const timer = window.setInterval(look, 100);
+    // Also right when it pauses: a look that came after "Paused" could still move the time on.
+    const unsubscribe = recording.subscribe(look);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribe();
+    };
   }, [recording]);
   return (
     <p role="timer" aria-label={spokenDuration(seconds)} className="mt-1.5 font-mono text-[3rem] font-semibold leading-14 tracking-[-0.02em]">
