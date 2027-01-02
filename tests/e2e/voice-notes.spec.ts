@@ -476,6 +476,7 @@ test("without a connection a recording is kept here, plays, and goes once there'
   await expect(page).toHaveURL(/\/tasks$/);
   await closeTabOffline(page);
   const later = await context.newPage();
+  expect((await notesOf(later)).map(({ title }) => title), "nothing went as the tab closed").toEqual(["On the train"]);
   await later.goto("/goals");
   await expect.poll(async () => (await notesOf(later)).find(({ title }) => title === "Voice note")?.attachments.length, { timeout: 20_000 }).toBe(1);
   await later.goto("/notes");

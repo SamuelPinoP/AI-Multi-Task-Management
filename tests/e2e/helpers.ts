@@ -247,12 +247,16 @@ export async function closeNote(page: Page) {
 }
 
 /**
- * Closes a tab that's offline, and brings the connection back. Playwright's offline mode ends with its tab: one that
- * closes in the app is online again for a last moment, and can save what was typed. So it leaves the app first.
+ * Closes a tab that's offline, and brings the connection back. Playwright's offline mode ends just before its page does:
+ * the page is online again for a last moment, whether the tab closes or goes somewhere else, and the app then saves what
+ * was typed (#882). So from here on every `fetch` in the page fails, as it does offline. That's enough: notes go with
+ * `fetch` alone, and a recording's file goes to an address that a `fetch` has to bring first.
  */
 export async function closeTabOffline(page: Page) {
   const context = page.context();
-  await page.goto("about:blank");
+  await page.evaluate(() => {
+    window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+  });
   await page.close();
   await context.setOffline(false);
 }
