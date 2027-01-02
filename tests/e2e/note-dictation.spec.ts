@@ -14,7 +14,8 @@ const titleBox = (page: Page) => openNote(page).getByLabel("Title", { exact: tru
 const textBox = (page: Page) => openNote(page).getByRole("textbox", { name: "Note", exact: true });
 const inList = (page: Page, title: string) => page.getByRole("main").getByRole("button", { name: title });
 const newTask = (page: Page) => page.getByRole("dialog", { name: "New task", exact: true });
-const announced = (page: Page) => page.locator('p[aria-live="polite"]');
+/** What a screen reader says. */
+const announced = (page: Page) => openNote(page).or(newTask(page)).getByRole("status").and(page.locator(".sr-only"));
 /** What the panel shows. A note's page has one for phones and one for computers. */
 const shown = (page: Page, words: string) => page.getByText(words, { exact: true }).and(page.locator(":not(.sr-only)")).filter({ visible: true });
 
@@ -245,6 +246,8 @@ test("Delete note asks once the words are in, and no more come", async ({ page, 
   await speech.hear("and milk");
   await expect(await askToDeleteNote(page, isMobile)).toBeVisible();
   expect((await speech.calls()).at(-1)).toBe("abort");
+  // Behind the question, a screen reader finds nothing of the note.
+  await expect(openNote(page)).toHaveCount(0);
   await expect.poll(async () => (await savedNotes(page))[0].content).toBe("Buy bread and milk");
 });
 

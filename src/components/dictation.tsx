@@ -29,8 +29,8 @@ export type BoxDictation = {
   now: Listening | null;
   /** For a few seconds after it ended without words: why. */
   problem: string | null;
-  /** What a screen reader says: never the words, which would talk over the person. */
-  said: string;
+  /** What a screen reader says: never the words, which would talk over the person. Null before the first tap. */
+  said: string | null;
   /** Starts to listen, or stops and types what was heard. */
   toggle: () => void;
   /** Ends it at once and types what was heard so far. */
@@ -46,7 +46,7 @@ export type BoxDictation = {
 export function useDictation(boxes: readonly SpokenBox[], onTyped?: (box: TextBox) => void): BoxDictation {
   const [now, setNow] = useState<Listening | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState<string | null>(null);
   const dictation = useRef<Dictation | null>(null);
   const writtenIn = useRef<Element | null>(null);
   const leavingPage = useRef(false);
@@ -232,11 +232,16 @@ export function DictationPanel({ dictation: { now, problem }, className }: { dic
   );
 }
 
-/** For screen readers: that it listens, that it stopped, or what went wrong. It's always there, or they wouldn't say it. */
-export function DictationStatus({ dictation }: { dictation: BoxDictation }) {
+/**
+ * For screen readers: that it listens, that it stopped, or what went wrong. It's there from the first tap on, before there's
+ * anything to say, or they wouldn't say it. Not `aria-live`: Radix leaves that, and the note or the pop-up around it, readable
+ * behind a dialog that opens over them.
+ */
+export function DictationStatus({ dictation: { said } }: { dictation: BoxDictation }) {
+  if (said === null) return null;
   return (
-    <p aria-live="polite" className="sr-only">
-      {dictation.said}
+    <p role="status" className="sr-only">
+      {said}
     </p>
   );
 }
