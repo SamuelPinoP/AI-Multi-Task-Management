@@ -163,6 +163,16 @@ test("Esc stops it, keeps what was said, and leaves the note open", async ({ pag
   await expect(openNote(page)).toHaveCount(0);
 });
 
+/** The person goes to another tab, or to another app on a phone. With `words`, as they are heard: before the page has drawn them. */
+const goAway = (page: Page, words = "") =>
+  page.evaluate((words) => {
+    const { now } = (window as unknown as { speech: { now: { onresult: (event: unknown) => void } } }).speech;
+    if (words) now.onresult({ results: [Object.assign([{ transcript: words }], { isFinal: false })] });
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Reflect.deleteProperty(document, "hidden");
+  }, words);
+
 test("leaving the note, the page or the tab stops it and keeps what was said", async ({ page }) => {
   const speech = await fakeSpeech(page);
   await signUpAndLogIn(page, "E2E dictation");
@@ -175,27 +185,27 @@ test("leaving the note, the page or the tab stops it and keeps what was said", a
     await expect(shown(page, words)).toBeVisible();
   };
 
-  // Another tab, or another app on a phone.
+  // The words are in at once: the browser may stop a page that nobody sees.
   await hear("and milk");
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", { value: true, configurable: true });
-    document.dispatchEvent(new Event("visibilitychange"));
-    Reflect.deleteProperty(document, "hidden");
-  });
-  await expect(textBox(page)).toHaveValue("Buy bread and milk");
+  await goAway(page);
+  expect(await textBox(page).inputValue()).toBe("Buy bread and milk");
+  await expect(microphone(page)).toBeVisible();
+  await microphone(page).click();
+  await goAway(page, "and cheese");
+  expect(await textBox(page).inputValue()).toBe("Buy bread and milk and cheese");
   await expect(microphone(page)).toBeVisible();
 
   await hear("and eggs");
   await closeNote(page);
-  await expect.poll(content).toBe("Buy bread and milk and eggs");
+  await expect.poll(content).toBe("Buy bread and milk and cheese and eggs");
   expect((await speech.calls()).at(-1)).toBe("abort");
 
   await inList(page, title).click();
-  await expect(textBox(page)).toHaveValue("Buy bread and milk and eggs");
+  await expect(textBox(page)).toHaveValue("Buy bread and milk and cheese and eggs");
   await hear("and tea");
   await page.reload();
-  await expect.poll(content).toBe("Buy bread and milk and eggs and tea");
-  await expect(textBox(page)).toHaveValue("Buy bread and milk and eggs and tea");
+  await expect.poll(content).toBe("Buy bread and milk and cheese and eggs and tea");
+  await expect(textBox(page)).toHaveValue("Buy bread and milk and cheese and eggs and tea");
 });
 
 test("the words go in before something opens over the text: a picker, or the page that records", async ({ page }) => {

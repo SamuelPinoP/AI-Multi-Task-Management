@@ -48,6 +48,7 @@ export function useDictation(boxes: readonly SpokenBox[], onTyped?: (box: TextBo
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const dictation = useRef<Dictation | null>(null);
+  const isOn = useRef(false);
   const writtenIn = useRef<Element | null>(null);
   const leavingPage = useRef(false);
 
@@ -92,7 +93,7 @@ export function useDictation(boxes: readonly SpokenBox[], onTyped?: (box: TextBo
     const recognizer = createRecognizer();
     if (!recognizer) return;
     const from = document.activeElement;
-    let wasOn = false;
+    isOn.current = false;
     setNow(STARTING);
     setProblem(null);
     setSaid("");
@@ -102,12 +103,12 @@ export function useDictation(boxes: readonly SpokenBox[], onTyped?: (box: TextBo
       isOnline: () => navigator.onLine,
       onChange: (next) => {
         setNow(next);
-        if (next.on && !wasOn) setSaid("Listening");
-        wasOn = next.on;
+        if (next.on && !isOn.current) setSaid("Listening");
+        isOn.current = next.on;
       },
       onEnd: (heard) => {
         setNow(null);
-        if (wasOn) setSaid("Stopped");
+        if (isOn.current) setSaid("Stopped");
         if (!heard) return;
         if ("words" in heard) return type(heard.words, from);
         const message = dictationMessage(heard.problem, { touch: isTouchScreen(), installed: isInstalledApp() });
@@ -132,34 +133,27 @@ export function useDictation(boxes: readonly SpokenBox[], onTyped?: (box: TextBo
     const onPress = (event: Event) => {
       if (event.target instanceof Element && event.target.closest("select, [aria-haspopup]")) leave();
     };
+    // The person goes to another tab or app. Not while it starts: a phone may ask for the microphone over the page.
+    const onAway = (event: Event) => {
+      if (isOn.current && (event.type === "pagehide" || document.hidden)) leave();
+    };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("pointerdown", onPress, true);
     window.addEventListener("click", onPress, true);
     // The recording page needs the microphone.
     window.addEventListener(OPEN_VOICE_NOTE_EVENT, leave, true);
+    // These hear of it before the note does, which is sent then.
+    document.addEventListener("visibilitychange", onAway, true);
+    window.addEventListener("pagehide", onAway, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("pointerdown", onPress, true);
       window.removeEventListener("click", onPress, true);
       window.removeEventListener(OPEN_VOICE_NOTE_EVENT, leave, true);
-    };
-  }, [listening]);
-
-  // The person goes to another tab or app. Not while it starts: a phone may ask for the microphone over the page. It hears of it
-  // before the note does, which is sent then.
-  const on = now?.on ?? false;
-  useEffect(() => {
-    if (!on) return;
-    const onAway = (event: Event) => {
-      if (event.type === "pagehide" || document.hidden) dictation.current?.leave();
-    };
-    document.addEventListener("visibilitychange", onAway, true);
-    window.addEventListener("pagehide", onAway, true);
-    return () => {
       document.removeEventListener("visibilitychange", onAway, true);
       window.removeEventListener("pagehide", onAway, true);
     };
-  }, [on]);
+  }, [listening]);
 
   // The note closes, or another page opens. In a layout effect, so the words are there before the note is saved on its way out.
   useLayoutEffect(() => {
@@ -188,13 +182,14 @@ export function DictateButton({ dictation, words = false, className }: { dictati
       type="button"
       aria-label={label}
       title={label}
-      // The text keeps the keyboard, and its cursor. One that was put away on a phone stays away.
-      onMouseDown={(event) => {
-        event.preventDefault();
+      // The text keeps the keyboard, and its cursor.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        // On a phone, one that was put away stays away.
         keepKeyboardDown();
+        // Only a first click: the second of a double click would stop it before a word.
+        if (event.detail <= 1) dictation.toggle();
       }}
-      // Only a first click: the second of a double click would stop it before a word.
-      onClick={(event) => (event.detail > 1 ? undefined : dictation.toggle())}
       className={cn(
         words
           ? [uiButtonClass, "hidden px-2.5 py-1 text-xs speech:inline-flex", listening && "border-accent bg-accent text-accent-ink hover:bg-accent-hover"]
