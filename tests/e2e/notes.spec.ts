@@ -23,6 +23,8 @@ test("notes: a link opens the editor; project changes save; delete moves to Tras
   await closeNote(page);
   await expect(page).toHaveURL(/\/notes$/);
 
+  // Closing saves it. A reload that gets ahead of the save shows the note as it was (#883).
+  await expect.poll(async () => (await (await page.request.get(`/api/notes/${note.id}`)).json()).projectId).toBeNull();
   await page.reload();
   // The card is the list item; its title button covers the whole card.
   const card = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: title }) });
