@@ -240,8 +240,17 @@ export function openNote(page: Page) {
   return page.locator("[data-note-page]").getByRole("article").or(sheet);
 }
 
+/**
+ * Waits until the open note is in its place: on a computer it slides in. On a busy machine Playwright can take a button that
+ * still slides for one that stands still, and the click is lost when the button moves away before the release (#883).
+ */
+async function noteInPlace(page: Page) {
+  await openNote(page).evaluate((note) => Promise.all(note.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
+}
+
 /** Closes the open note: Back on a phone, Done on a computer. */
 export async function closeNote(page: Page) {
+  await noteInPlace(page);
   await openNote(page).getByRole("button", { name: /^(Back|Done)$/ }).click();
   await expect(openNote(page)).toHaveCount(0);
 }
@@ -273,6 +282,7 @@ export async function chooseNoteProject(page: Page, isMobile: boolean, name: str
 
 /** Asks for the open note to be deleted, up to the question whether to. */
 export async function askToDeleteNote(page: Page, isMobile: boolean) {
+  await noteInPlace(page);
   if (isMobile) await openNote(page).getByRole("button", { name: "More" }).click();
   await page.getByRole(isMobile ? "menuitem" : "button", { name: "Delete note" }).click();
   return page.getByRole("dialog", { name: "Delete this note?" });
